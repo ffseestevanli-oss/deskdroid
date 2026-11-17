@@ -609,6 +609,14 @@ case ";$xsockets;" in
     *) if kwin_x; then x11_scale; else start_x; fi ;;
   esac ;;
 esac
+# Started from the desktop's menu, the app's folder is Android's / (which
+# apps can't read): Linux desktops start apps in the home folder, and KDE's
+# file dialog opens in the current folder ("The specified folder does not
+# exist or was not readable", VLC's File > Open). From a terminal, its folder.
+case "$(pwd 2>/dev/null)" in
+  ''|/) cd "${HOME:-$F}" 2>/dev/null || true ;;
+  *) [ -r . ] || cd "${HOME:-$F}" 2>/dev/null || true ;;
+esac
 export PATH=/app/bin:/usr/bin
 echo "$SID: starting $prog $* (${FPID:-?}, ${RTPKG:-${RT:-no runtime}}, $gpu)" >&2
 # The runtime's sh starts the command, so ddflatpak handles it like any
