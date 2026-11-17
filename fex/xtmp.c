@@ -15,8 +15,12 @@
  * Every path that is /tmp or under it (and /var/tmp) is taken to
  * $DESKDROID_TMP instead (steam-x86.sh: the app's own temporary folder), in
  * the C library calls that take a path, and in Unix socket addresses.
- * Nothing else changes. Programs that make system calls themselves, not
- * through these, still miss /tmp.
+ * /dev/shm, where shm_open and sem_open keep shared memory and named
+ * semaphores, isn't there either: it's $DESKDROID_TMP/shm, and shm_open,
+ * shm_unlink, sem_open, sem_close and sem_unlink use it (the C library's own
+ * open them inside itself, where the calls above don't reach; Steam stops at
+ * "semaphore creation failed"). Nothing else changes. Programs that make
+ * system calls themselves, not through these, still miss /tmp.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -24,10 +28,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <semaphore.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
@@ -49,12 +55,13 @@ static const char *under(const char *path, const char *prefix) {
 
 /* path, or the same path under $DESKDROID_TMP (written into buf). */
 static const char *map(const char *path, char *buf) {
-    const char *rest, *tmp;
+    const char *rest, *tmp, *sub = "";
     if (!path || path[0] != '/') return path;
-    if (!(rest = under(path, "/tmp")) && !(rest = under(path, "/var/tmp"))) return path;
+    if ((rest = under(path, "/dev/shm"))) sub = "/shm";
+    else if (!(rest = under(path, "/tmp")) && !(rest = under(path, "/var/tmp"))) return path;
     tmp = getenv("DESKDROID_TMP");
     if (!tmp || !*tmp) return path;
-    int n = snprintf(buf, PATH_MAX, "%s%s", tmp, rest);
+    int n = snprintf(buf, PATH_MAX, "%s%s%s", tmp, sub, rest);
     return n > 0 && n < PATH_MAX ? buf : path;
 }
 
@@ -160,3 +167,75 @@ static const struct sockaddr *map_addr(const struct sockaddr *a, socklen_t *len,
 
 EXPORT int bind(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, bind, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); return real(s, a, l); }
 EXPORT int connect(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, connect, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); return real(s, a, l); }
+
+/* POSIX shared memory and named semaphores: files in $DESKDROID_TMP/shm, as
+ * the C library keeps them in /dev/shm ("sem." before a semaphore's name). */
+static int shm_path(const char *name, const char *prefix, char *out) {
+    const char *tmp = getenv("DESKDROID_TMP");
+    char dir[PATH_MAX];
+    while (name && *name == '/') name++;
+    if (!name || !*name || strchr(name, '/') || !tmp || !*tmp) { errno = EINVAL; return -1; }
+    snprintf(dir, sizeof dir, "%s/shm", tmp);
+    mkdir(dir, 01777);
+    int n = snprintf(out, PATH_MAX, "%s/%s%s", dir, prefix, name);
+    if (n <= 0 || n >= PATH_MAX) { errno = ENAMETOOLONG; return -1; }
+    return 0;
+}
+
+EXPORT int shm_open(const char *name, int flags, mode_t mode) {
+    char p[PATH_MAX];
+    if (shm_path(name, "", p)) return -1;
+    return open(p, flags | O_NOFOLLOW | O_CLOEXEC, mode);
+}
+
+EXPORT int shm_unlink(const char *name) {
+    char p[PATH_MAX];
+    if (shm_path(name, "", p)) return -1;
+    return unlink(p);
+}
+
+/* A named semaphore is a sem_t in a shared mapping of its file. The one that
+ * makes the file sets its value (sem_init, shared between processes); until
+ * then it reads as a semaphore at 0. */
+EXPORT sem_t *sem_open(const char *name, int flags, ...) {
+    char p[PATH_MAX];
+    mode_t mode = 0;
+    unsigned int value = 0;
+    int fd = -1, made = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = va_arg(ap, mode_t);
+        value = va_arg(ap, unsigned int);
+        va_end(ap);
+        if (value > SEM_VALUE_MAX) { errno = EINVAL; return SEM_FAILED; }
+    }
+    if (shm_path(name, "sem.", p)) return SEM_FAILED;
+    for (int tries = 0; fd < 0 && tries < 10; tries++) {
+        fd = open(p, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+        if (fd >= 0) {
+            if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) { close(fd); errno = EEXIST; return SEM_FAILED; }
+            break;
+        }
+        if (errno != ENOENT || !(flags & O_CREAT)) return SEM_FAILED;
+        fd = open(p, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+        if (fd >= 0) made = 1;
+        else if (errno != EEXIST) return SEM_FAILED;
+    }
+    if (fd < 0) return SEM_FAILED;
+    if (made && ftruncate(fd, sizeof(sem_t)) != 0) { int e = errno; close(fd); unlink(p); errno = e; return SEM_FAILED; }
+    sem_t *s = mmap(NULL, sizeof(sem_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    int e = errno;
+    close(fd);
+    if (s == MAP_FAILED) { if (made) unlink(p); errno = e; return SEM_FAILED; }
+    if (made) sem_init(s, 1, value);
+    return s;
+}
+
+EXPORT int sem_close(sem_t *s) { return munmap(s, sizeof(sem_t)); }
+
+EXPORT int sem_unlink(const char *name) {
+    char p[PATH_MAX];
+    if (shm_path(name, "sem.", p)) return -1;
+    return unlink(p);
+}
