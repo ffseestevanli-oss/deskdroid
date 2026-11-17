@@ -822,6 +822,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             padMenu()
             padAppDrawer()
             fitSurface()
+            unwantedBars(insets)
             v.onApplyWindowInsets(insets)
         }
         systemBars(false) // full screen, unless the menu's Android bars are on
@@ -2930,8 +2931,28 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      * Not while the DD menu is open (it shows the bars) or the bars are kept.
      */
     private val hideBars = Runnable {
-        if (Build.VERSION.SDK_INT >= 30 && !keepBars() && menu.visibility != android.view.View.VISIBLE && !appDrawerOpen)
+        if (Build.VERSION.SDK_INT >= 30 && !wantBars())
             window.insetsController?.hide(WindowInsets.Type.systemBars())
+    }
+
+    /**
+     * Android's bars show only when DeskDroid asks for them: the DD menu, the
+     * app drawer, the phone's keyboard, or "Show Android bars". A swipe from
+     * the bottom edge (the app drawer's, from its middle) or the top that
+     * brings them up anyway has them hidden again at once.
+     */
+    private fun wantBars(): Boolean {
+        if (keepBars() || appDrawerOpen) return true
+        if (::menu.isInitialized && menu.visibility == android.view.View.VISIBLE) return true
+        return Build.VERSION.SDK_INT >= 30 && lastInsets?.isVisible(WindowInsets.Type.ime()) == true
+    }
+    private fun unwantedBars(insets: WindowInsets) {
+        if (Build.VERSION.SDK_INT < 30 || external) return
+        val shown = insets.isVisible(WindowInsets.Type.navigationBars()) || insets.isVisible(WindowInsets.Type.statusBars())
+        if (!shown || wantBars()) return
+        main.removeCallbacks(hideBars)
+        main.post(hideBars)
+        main.postDelayed(hideBars, 150)
     }
     private fun hideCornerBars() {
         if (Build.VERSION.SDK_INT < 30 || keepBars()) return
