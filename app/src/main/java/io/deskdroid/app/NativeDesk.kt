@@ -2412,29 +2412,31 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         v.setPadding(i?.left ?: 0, i?.top ?: 0, i?.right ?: 0, maxOf(i?.bottom ?: 0, ime))
     }
 
-    // ---- The DD menu: a sheet that slides up from the bottom, where the
-    // keyboard sits. Swipe up from the bottom right corner opens it (Back
-    // closes it); swipe up from the bottom left corner brings the keyboard.
+    // ---- The DD menu: a full-screen sheet of frosted glass that slides up
+    // from the bottom. Swipe up from the bottom right corner opens it; Back,
+    // or a swipe down while its list is at the top, closes it. Swipe up from
+    // the bottom left corner brings the keyboard.
 
     private lateinit var menu: FrameLayout
-    private lateinit var panel: LinearLayout
+    private lateinit var panel: io.deskdroid.app.ui.SwipeSheet
     /** The sheet's frosted-glass background: the desktop behind it, blurred. */
     private lateinit var glass: io.deskdroid.app.ui.FrostedGlass
 
     private fun buildMenu(): android.view.View {
         menu = FrameLayout(this).apply {
-            setBackgroundColor(0x40000000)
+            setBackgroundColor(0x40000000) // dims the desktop as the sheet is swiped away
             visibility = android.view.View.GONE
-            setOnClickListener { showMenu(false) } // a tap outside the sheet closes it
         }
-        panel = LinearLayout(this).apply {
+        panel = io.deskdroid.app.ui.SwipeSheet(this).apply {
             orientation = LinearLayout.VERTICAL
             // See-through, so no elevation: its shadow would show through the glass.
             isClickable = true // touches don't fall through to the desktop
+            onDismiss = { showMenu(false) }
         }
-        glass = io.deskdroid.app.ui.FrostedGlass(panel, surfaceView)
+        // The glass runs under Android's bars too; the contents stay clear of them (padPanel).
+        glass = io.deskdroid.app.ui.FrostedGlass(panel, surfaceView, edge = false)
         panel.background = glass
-        menu.addView(panel, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL))
+        menu.addView(panel, FrameLayout.LayoutParams(-1, -1))
         return menu
     }
 
@@ -2449,18 +2451,15 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val wide = resources.configuration.screenWidthDp >= 600
         val P = io.deskdroid.app.ui.Party
         panel.removeAllViews()
-        panel.setPadding(dp(16), dp(10), dp(16), dp(14))
+        padPanel()
 
-        // A grab handle, like a bottom sheet: drag it to make the sheet taller
-        // or shorter (down past its smallest closes it).
-        panel.addView(FrameLayout(this).apply {
-            addView(android.view.View(context).apply {
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(2f); setColor(0xFF4A4A66.toInt())
-                }
-            }, FrameLayout.LayoutParams(dp(48), dp(4), android.view.Gravity.CENTER))
-            setOnTouchListener(::dragHandle)
-        }, LinearLayout.LayoutParams(-1, dp(24)).apply { topMargin = -dp(8) })
+        // A grab handle, like a bottom sheet: a swipe down from it (or from
+        // anywhere, with the list at the top) puts the sheet away.
+        panel.addView(android.view.View(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(2f); setColor(0xFF4A4A66.toInt())
+            }
+        }, LinearLayout.LayoutParams(dp(48), dp(4)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; bottomMargin = dp(8) })
         panel.addView(ui.row {
             addView(ui.text("DESKDROID", 15f).apply { typeface = P.orbitron(context); letterSpacing = 0.08f })
             spacer()
@@ -2559,7 +2558,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             isVerticalScrollBarEnabled = true
             isVerticalFadingEdgeEnabled = true
             setFadingEdgeLength(dp(24))
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER // at the top, a pull down closes the sheet instead
             addView(settings, FrameLayout.LayoutParams(-1, -2))
+            panel.scroller = this
         }, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val actions = listOfNotNull(
@@ -2599,55 +2600,18 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }
         panel.addView(ui.row(6) { session.forEach { addView(ui.weight(it)) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-
-        // About half the screen (most of it when the screen is wide and
-        // short), or the height the handle was dragged to; the settings
-        // scroll inside it.
-        val dm = resources.displayMetrics
-        (panel.layoutParams as FrameLayout.LayoutParams).apply {
-            width = if (wide) minOf(dp(720), dm.widthPixels) else -1
-            height = menuHeight()
-        }
-        panel.requestLayout()
     }
 
-    private val landscape get() = resources.displayMetrics.let { it.widthPixels > it.heightPixels }
-    /** The room the sheet has: the screen, less the system bars (the menu's padding). */
-    private fun menuRoom() = (if (menu.visibility == android.view.View.VISIBLE && menu.height > 0) menu.height
-        else resources.displayMetrics.heightPixels) - menu.paddingTop - menu.paddingBottom
-    private fun menuMinHeight() = minOf(dp(260), menuRoom())
-    private fun menuHeight(): Int {
-        val saved = Prefs.menuHeight(this, landscape)
-        val dm = resources.displayMetrics
-        val h = if (saved > 0f) (menuRoom() * saved).toInt()
-                else (dm.heightPixels * if (landscape) 0.85f else 0.5f).toInt()
-        return h.coerceIn(menuMinHeight(), menuRoom())
-    }
-
-    private var dragY = 0f
-    private var dragH = 0
-    /** The handle: the sheet follows the finger up to full height; below its smallest it slides away, and closes if let go far enough down. */
-    @Suppress("UNUSED_PARAMETER")
-    private fun dragHandle(v: android.view.View, e: MotionEvent): Boolean {
-        val lp = panel.layoutParams as FrameLayout.LayoutParams
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { dragY = e.rawY; dragH = panel.height; panel.animate().cancel() }
-            MotionEvent.ACTION_MOVE -> {
-                val want = (dragH + dragY - e.rawY).toInt()
-                val min = menuMinHeight()
-                val h = want.coerceIn(min, menuRoom())
-                panel.translationY = (min - want).coerceAtLeast(0).toFloat()
-                if (h != lp.height) { lp.height = h; panel.requestLayout() }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (panel.translationY > dp(72f)) showMenu(false)
-                else {
-                    panel.animate().translationY(0f).setDuration(120).start()
-                    Prefs.setMenuHeight(this, landscape, lp.height.toFloat() / menuRoom())
-                }
-            }
-        }
-        return true
+    /**
+     * The sheet's contents keep clear of Android's bars (shown while it's
+     * open) and, on a wide screen, stay a readable width in the middle.
+     */
+    private fun padPanel() {
+        val i = if (Build.VERSION.SDK_INT >= 30)
+            lastInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else null
+        val w = resources.displayMetrics.widthPixels
+        val side = maxOf(dp(16), (w - dp(760)) / 2)
+        panel.setPadding(side + (i?.left ?: 0), dp(10) + (i?.top ?: 0), side + (i?.right ?: 0), dp(14) + (i?.bottom ?: 0))
     }
 
     private fun scaleStepper(ui: io.deskdroid.app.ui.Ui): android.view.View {
@@ -3185,9 +3149,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     private fun padMenu() {
         if (!::menu.isInitialized) return
-        val i = if (Build.VERSION.SDK_INT >= 30)
-            lastInsets?.getInsets(WindowInsets.Type.systemBars()) else null
-        menu.setPadding(i?.left ?: 0, i?.top ?: 0, i?.right ?: 0, i?.bottom ?: 0)
+        padPanel()
     }
 
     private fun showMenu(open: Boolean) {
@@ -3202,7 +3164,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             panel.translationY = resources.displayMetrics.heightPixels.toFloat()
             panel.animate().translationY(0f).setDuration(200).start()
         } else if (menu.visibility == android.view.View.VISIBLE) {
-            panel.animate().translationY(panel.height.toFloat()).setDuration(150)
+            panel.animate().translationY(menu.height.toFloat()).setDuration(150)
                 .withEndAction { menu.visibility = android.view.View.GONE; glass.clear() }.start()
         }
     }
