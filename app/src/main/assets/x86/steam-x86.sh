@@ -47,6 +47,9 @@ clean_env() {
   # source is fex/xtmp.c) maps /tmp to $DESKDROID_TMP in the C library's
   # calls. glibc picks the 32- or 64-bit build ($LIB) for each program.
   export DESKDROID_TMP="$TMPDIR"
+  # One line per x86 program on stderr saying the library is in it, while
+  # Steam is being brought up on FEX.
+  export DESKDROID_TMP_VERBOSE=1
   export LD_PRELOAD="${DESKDROID_X86:-$(dirname "$0")/..}/bin/\$LIB/deskdroid-tmp.so"
   # Software OpenGL (llvmpipe): Android's GPU drivers aren't x86 ones.
   export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
