@@ -158,6 +158,8 @@ expect "a user folder the app can't open is DeskDroid's own instead, for that ap
   "^XDG_VIDEOS_DIR=\"$F/Movies\"$" "^XDG_MUSIC_DIR=\"$T/phone/Music\"$" "^XDG_TEMPLATES_DIR=\"\\\$HOME/Templates\"$" \
   "kid3: it can't open /nonexistent/phone/Movies; it gets $F/Movies instead" "^made$"
 expect "...laid over the desktop's file" "$out" "^DDFLATPAK_MOUNTS=.*;$T/desk-config/user-dirs.dirs=$F/flatpak-tmp/user-dirs.kid3.dirs(;|$)"
+expect "started from Android's /, the app starts in the home folder (KDE's file dialog opens there)" "$(cd / && run kid3 2>&1)" "^PWD=$T/home$"
+expect "...from a terminal's folder, it stays there" "$(cd "$T" && run kid3 2>&1)" "^PWD=$T$"
 expect "the menu entry for the taskbar's icon and notifications (BAMF_DESKTOP_FILE_HINT)" "$out" \
   "^BAMF_DESKTOP_FILE_HINT=$T/home/.local/share/applications/kid3.desktop$"
 expect "the Android user in /etc/passwd and /etc/group, after the runtime's" \
