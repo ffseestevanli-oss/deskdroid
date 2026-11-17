@@ -431,14 +431,39 @@ ContainmentItem {
         }
     }
 
-    // Page controls while the desktop is in edit mode (hold the pager, or
-    // right-click the desktop > Enter Edit Mode).
+    // Page controls: the corner button (shown while the mouse is over the
+    // pager) or a tap on the current page's dot opens them. Not in the
+    // desktop's edit mode: there Plasma disables a widget's insides while the
+    // mouse is over it (so it can be moved), which greyed these out. The
+    // right-click menu has the same things.
+    property bool controlsOpen: false
+    onEditingChanged: if (editing) controlsOpen = false
+    Timer {
+        interval: 8000
+        running: root.controlsOpen && !hover.hovered
+        onTriggered: root.controlsOpen = false
+    }
+
+    PlasmaComponents3.ToolButton {
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: Kirigami.Units.smallSpacing
+        visible: !root.editing && !Plasmoid.immutable && !root.controlsOpen && hover.hovered && root.pageCount > 0
+        display: PlasmaComponents3.AbstractButton.IconOnly
+        icon.name: "view-more-horizontal-symbolic"
+        text: "Page Controls"
+        PlasmaComponents3.ToolTip.text: text
+        PlasmaComponents3.ToolTip.visible: hovered
+        PlasmaComponents3.ToolTip.delay: Kirigami.Units.toolTipDelay
+        onClicked: root.controlsOpen = true
+    }
+
     PageToolbar {
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.topMargin: Kirigami.Units.smallSpacing
         pager: root
-        visible: root.editing && !Plasmoid.immutable
+        visible: root.controlsOpen && !root.editing && !Plasmoid.immutable
     }
 
     // The page dots.

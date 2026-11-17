@@ -103,7 +103,7 @@ Item {
     // In edit mode a blank page says what it is.
     PlasmaComponents3.Label {
         anchors.centerIn: parent
-        visible: page.blank && page.pager && page.pager.editing
+        visible: page.blank && page.pager && (page.pager.editing || page.pager.controlsOpen)
         textFormat: Text.PlainText
         text: "Blank page"
         opacity: 0.8
