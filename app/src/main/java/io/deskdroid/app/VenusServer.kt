@@ -87,6 +87,9 @@ object VenusServer {
                     remove("LD_PRELOAD"); remove("LD_LIBRARY_PATH")
                     put("TMPDIR", work.path)
                     put("RENDER_SERVER_EXEC_PATH", link.path)
+                    // Its OpenGL and GLSL levels in the app's log ("gl_version 32 - es
+                    // profile", "GLSL feature level"): what Linux apps can be offered.
+                    put("VIRGL_LOG_LEVEL", "info")
                 }
             }.start()
         log(p)
