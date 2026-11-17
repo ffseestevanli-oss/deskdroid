@@ -26,6 +26,7 @@ object Gestures {
     const val RIGHT = "right"               // swipe in from the right edge
     const val TOP = "top"                   // swipe down from the top edge
     const val THREE_FINGER_TAP = "three_finger_tap" // three fingers tapped once, together
+    const val TWO_FINGER_TAP = "two_finger_tap" // two fingers tapped once, together (Do nothing: Touchpad's right click)
 
     // Actions (the file's values). The same list is in native/plasma/gestures/gesturemodule.h.
     const val NONE = "none"                 // nothing: the touch goes to the desktop (and Android) as usual
@@ -39,7 +40,11 @@ object Gestures {
     const val BACK = "back"                 // the phone's Back: Escape, or out of edit mode
     const val APP_DRAWER = "app_drawer"     // the phone's app drawer (PhoneAppDrawer), while the APP_DRAWER switch is on
 
-    val ACTIONS = setOf(NONE, DD_MENU, KEYBOARD, TOUCH_MODE, START_MENU, OVERVIEW, SHOW_DESKTOP, SWITCH_WINDOW, BACK, APP_DRAWER)
+    const val MOVE_WINDOW = "move_window"   // the next drag moves the window under it (Meta+drag)
+    const val RESIZE_WINDOW = "resize_window" // the next drag resizes it from the nearest corner or edge (Meta+right-drag)
+
+    val ACTIONS = setOf(NONE, DD_MENU, KEYBOARD, TOUCH_MODE, START_MENU, OVERVIEW, SHOW_DESKTOP, SWITCH_WINDOW, BACK, APP_DRAWER,
+        MOVE_WINDOW, RESIZE_WINDOW)
 
     /** Before anything is set: the corner swipes DeskDroid always had, a three-finger tap switches the touch mode. */
     val DEFAULTS = mapOf(
@@ -50,6 +55,7 @@ object Gestures {
         RIGHT to NONE,
         TOP to NONE,    // Android's own: its status bar
         THREE_FINGER_TAP to TOUCH_MODE,
+        TWO_FINGER_TAP to NONE,
     )
 
     // On/off switches (the file's true/false values), also in System Settings › Gestures.
@@ -61,8 +67,15 @@ object Gestures {
     // Off, the drawer leaves it out and Plasma's menus list it as before (Android Apps › Private Space).
     const val PRIVATE_SPACE = "private_space"
 
+    // Enhanced Touchpad Mode (System Settings › Mouse & Touchpad › Touchpad): while one finger
+    // rests, another finger's tap clicks and its hold holds the left button; three of its taps
+    // right-click, two taps then a hold holds the right button. Two-finger scrolling and the
+    // two-finger tap need both fingers down together. Off: Touchpad mode as before.
+    const val ENHANCED_TOUCHPAD = "enhanced_touchpad"
+
     val SWITCH_DEFAULTS = mapOf(
         MODE_INDICATOR to true,
+        ENHANCED_TOUCHPAD to true,
         APP_DRAWER_ON to true,
         PRIVATE_SPACE to true,
     )

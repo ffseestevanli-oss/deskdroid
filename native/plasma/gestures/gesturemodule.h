@@ -88,6 +88,8 @@ public:
             {QStringLiteral("switch_window"), QStringLiteral("Switch to the previous window")},
             {QStringLiteral("back"), QStringLiteral("Back (Escape)")},
             {QStringLiteral("app_drawer"), QStringLiteral("Open the app drawer")},
+            {QStringLiteral("move_window"), QStringLiteral("Move a window (then drag it)")},
+            {QStringLiteral("resize_window"), QStringLiteral("Resize a window (then drag near a corner or edge)")},
         };
         for (const auto &a : actions) {
             m_actionList << QVariantMap{{QStringLiteral("id"), a.first}, {QStringLiteral("label"), a.second}};

@@ -37,6 +37,9 @@ private const val SIDE_DP = 20f // how far in from an edge an edge swipe may sta
 private const val SWIPE_MS = 500L // a swipe in from an edge or corner is clear by then, or it isn't one
 private const val THREE_DOWN_MS = 250L // a three-finger tap's third finger lands this soon after the first
 private const val THREE_TAP_MS = 500L // and all three are up again this soon
+private const val TWO_DOWN_MS = 150L // a two-finger tap's (or scroll's) second finger lands this soon after the first
+private const val TWO_TAP_MS = 400L // and both are up again this soon
+private const val WINDOW_DRAG_MS = 6000L // a Move/Resize window gesture waits this long for its drag
 private const val TAP_SLOP_DP = 16f // a tap moves less
 
 /**
@@ -2179,6 +2182,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     private val touchpad = Touchpad()
     private val touchScreen by lazy { NativeTouch(surfaceView) }
+    private val windowDrag = WindowDrag()
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!started) return false
@@ -2186,10 +2190,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val mode = Prefs.touchMode(this)
         when {
             e.isFromSource(InputDevice.SOURCE_MOUSE) -> mouse(e)
+            // A Move/Resize window gesture's drag (direct touch: where the finger is).
+            mode == "direct" && windowDrag.onTouch(e) -> {}
             // Direct touch: the fingers themselves, to KDE (NativeTouch).
             mode == "direct" -> touchScreen.onTouch(e)
             else -> {
                 touchpad.wheel = Prefs.scrollWheel(this)
+                touchpad.enhanced = Gestures.switch(Gestures.ENHANCED_TOUCHPAD)
                 touchpad.onTouch(e, surfaceView.width.toFloat(), surfaceView.height.toFloat())
             }
         }
@@ -2696,19 +2703,22 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     // A third finger landing soon after the first takes the touch from the
     // desktop (it gets a cancel, so no click); if all three lift soon without
     // moving, that's the three-finger tap, and otherwise nothing.
-    private var hold = 0 // 0 passing through, 1 maybe an edge swipe, 3 three fingers down, -1 gesture done (rest of the touch ignored)
+    // Two fingers landing together, when the two-finger tap has an action: held
+    // back until they lift (the tap: the desktop gets a cancel) or move or stay
+    // (not a tap: the desktop gets the touch as it happened, a scroll or pinch).
+    private var hold = 0 // 0 passing through, 1 maybe an edge swipe, 2 maybe a two-finger tap, 3 three fingers down, -1 gesture done (rest of the touch ignored)
     private var holdZone = ""
     private var downX = 0f
     private var downY = 0f
     private val held = ArrayList<MotionEvent>()
-    // Three fingers: where each was when the third landed (by pointer id), and whether that's still a tap.
+    // Two or three fingers: where each was when the last landed (by pointer id), and whether that's still a tap.
     private val threeAt = HashMap<Int, android.graphics.PointF>()
     private var threeTap = false
     // A finger that rests where a gesture could start, without moving: once
     // it's clearly not a gesture, the desktop gets it (a press and hold).
     private val releaseHeld = Runnable {
-        if (hold != 1) return@Runnable
-        hideCornerBars()
+        if (hold != 1 && hold != 2) return@Runnable
+        if (hold == 1) hideCornerBars()
         hold = 0
         replayHeld()
     }
@@ -2731,7 +2741,32 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         when (hold) {
             0 -> {
                 if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 3 && !appDrawerOpen && startThreeFingers(e)) return true
+                if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2 && !appDrawerOpen && startTwoFingers(e)) return true
                 return super.dispatchTouchEvent(e)
+            }
+            2 -> {
+                if (act == MotionEvent.ACTION_POINTER_DOWN) {
+                    // A third finger: not a two-finger tap, maybe a three-finger one.
+                    hold = 0
+                    replayHeld()
+                    if (e.pointerCount == 3 && startThreeFingers(e)) return true
+                    return super.dispatchTouchEvent(e)
+                }
+                if (act == MotionEvent.ACTION_CANCEL || e.eventTime - e.downTime > TWO_TAP_MS || fingersMoved(e)) return replayWith(e)
+                if (act == MotionEvent.ACTION_UP) {
+                    // The tap: the desktop's first finger is cancelled, the rest it never saw.
+                    main.removeCallbacks(releaseHeld)
+                    held.forEach { it.recycle() }; held.clear()
+                    val cancel = MotionEvent.obtain(e)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    hold = 0
+                    runGesture(Gestures.action(Gestures.TWO_FINGER_TAP))
+                    return true
+                }
+                held.add(MotionEvent.obtain(e))
+                return true
             }
             -1 -> { if (end) hold = 0; return true }
             3 -> {
@@ -2781,7 +2816,25 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         return true
     }
 
-    /** One of the three fingers moved further than a tap does. */
+    /**
+     * A second finger just landed together with the first, and the two-finger
+     * tap has an action: the touch is held back from here until it's clearly
+     * a tap or clearly not (releaseHeld after TWO_TAP_MS).
+     */
+    private fun startTwoFingers(e: MotionEvent): Boolean {
+        if (!started || menu.visibility == android.view.View.VISIBLE ||
+                e.eventTime - e.downTime > TWO_DOWN_MS ||
+                Gestures.action(Gestures.TWO_FINGER_TAP) == Gestures.NONE) return false
+        hold = 2
+        held.forEach { it.recycle() }; held.clear()
+        held.add(MotionEvent.obtain(e))
+        threeAt.clear()
+        for (i in 0 until e.pointerCount) threeAt[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
+        main.postDelayed(releaseHeld, TWO_TAP_MS - (e.eventTime - e.downTime))
+        return true
+    }
+
+    /** One of the two or three fingers moved further than a tap does. */
     private fun fingersMoved(e: MotionEvent): Boolean {
         for (i in 0 until e.pointerCount) {
             val p = threeAt[e.getPointerId(i)] ?: return true // a finger that wasn't there
@@ -2835,6 +2888,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         when (action) {
             Gestures.APP_DRAWER -> showAppDrawer()
             Gestures.DD_MENU -> showMenu(true)
+            Gestures.MOVE_WINDOW, Gestures.RESIZE_WINDOW -> {
+                val button = if (action == Gestures.MOVE_WINDOW) 1 else 2
+                if (Prefs.touchMode(this) == "direct") windowDrag.arm(button) else touchpad.armWindowDrag(button)
+                windowDragToast(this, button)
+            }
             Gestures.KEYBOARD ->
                 if (Build.VERSION.SDK_INT >= 30 && surfaceView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true) softKeyboard(false)
                 else toggleKeyboard()
@@ -3101,6 +3159,41 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         var wheel = true
         private var wheelSteps = 0f
 
+        /**
+         * Enhanced Touchpad Mode (Gestures.ENHANCED_TOUCHPAD): a finger that
+         * lands while another already rests (or moves) is a mouse button,
+         * the resting one keeps moving the pointer. That finger's tap clicks
+         * (two taps double-click), and held it holds the left button for a
+         * drag; its third tap right-clicks, and two taps then a hold holds the
+         * right button. Its clicks wait DOUBLE_TAP_MS for a next tap. Two
+         * fingers that land together still scroll and right-click.
+         */
+        var enhanced = false
+        private var buttonMode = false
+        private var anchorId = -1     // the finger that moves the pointer
+        private var anchorX = 0f
+        private var anchorY = 0f
+        private var buttonId = -1     // the finger that's the button, while it's down
+        private var buttonTaps = 0    // its taps so far, this one included while it's down
+        private var buttonUpAt = 0L
+        private var buttonHeld = 0    // the button it holds now (1 left, 2 right)
+        private val buttonHold = Runnable {
+            buttonHeld = if (buttonTaps >= 3) 2 else 1 // tap, tap, hold: the right button
+            buttonTaps = 0
+            NativeDesk.nativePointer(px, py, buttonHeld)
+        }
+        private val buttonClicks = Runnable {
+            repeat(buttonTaps) { click(1) }
+            buttonTaps = 0
+        }
+
+        // Move/Resize window (a gesture): the next touch drags with Meta and
+        // this button held (1 moves the window, 2 resizes it).
+        private var windowArmed = 0
+        private var windowArmedAt = 0L
+        private var windowHeld = 0
+        fun armWindowDrag(button: Int) { windowArmed = button; windowArmedAt = android.os.SystemClock.uptimeMillis() }
+
         fun moveTo(x: Float, y: Float) { px = x; py = y }
 
         /** A captured mouse's relative movement (each sample's distance since the one before), on a w × h desktop. */
@@ -3119,6 +3212,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
         fun onTouch(e: MotionEvent, w: Float, h: Float) {
             if (px < 0) { px = w / 2; py = h / 2 }
+            if (windowTouch(e, w, h)) return
+            if (enhancedTouch(e, w, h)) return
             val n = e.pointerCount
             val cx = (0 until n).map { e.getX(it) }.average().toFloat()
             val cy = (0 until n).map { e.getY(it) }.average().toFloat()
@@ -3176,6 +3271,125 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             // Re-anchor after the finger count changes, so the pointer doesn't jump.
             lastX = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) avgWithout(e, e.actionIndex) { e.getX(it) } else cx
             lastY = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) avgWithout(e, e.actionIndex) { e.getY(it) } else cy
+        }
+
+        /** A Move/Resize window drag: one touch, Meta and a button held, the pointer following the finger(s). */
+        private fun windowTouch(e: MotionEvent, w: Float, h: Float): Boolean {
+            val cx = (0 until e.pointerCount).map { e.getX(it) }.average().toFloat()
+            val cy = (0 until e.pointerCount).map { e.getY(it) }.average().toFloat()
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                if (windowArmed == 0 || e.eventTime - windowArmedAt > WINDOW_DRAG_MS) { windowArmed = 0; return false }
+                windowHeld = windowArmed; windowArmed = 0
+                handler.removeCallbacks(pendingTap)
+                NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, true)
+                NativeDesk.nativePointer(px, py, windowHeld)
+            } else if (windowHeld == 0) {
+                return false
+            } else when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    px = (px + (cx - lastX) * SPEED).coerceIn(0f, w - 1)
+                    py = (py + (cy - lastY) * SPEED).coerceIn(0f, h - 1)
+                    NativeDesk.nativePointer(px, py, windowHeld)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    NativeDesk.nativePointer(px, py, 0)
+                    NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
+                    windowHeld = 0
+                }
+            }
+            lastX = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) avgWithout(e, e.actionIndex) { e.getX(it) } else cx
+            lastY = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) avgWithout(e, e.actionIndex) { e.getY(it) } else cy
+            return true
+        }
+
+        /**
+         * Enhanced Touchpad Mode's button finger (see enhanced). True while
+         * this touch is in button mode: the usual touchpad handling skips it.
+         */
+        private fun enhancedTouch(e: MotionEvent, w: Float, h: Float): Boolean {
+            val act = e.actionMasked
+            if (act == MotionEvent.ACTION_DOWN) {
+                buttonMode = false
+                anchorId = e.getPointerId(0)
+                anchorX = e.x; anchorY = e.y
+                buttonId = -1
+                return false
+            }
+            if (!buttonMode) {
+                // A second finger on a finger already resting or moving: button mode.
+                if (enhanced && act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2 && !middle && !dragging &&
+                        (e.eventTime - downAt > TWO_DOWN_MS || travel >= TAP_SLOP)) {
+                    buttonMode = true
+                    handler.removeCallbacks(pendingTap)
+                    lastTapAt = 0L
+                    val a = e.findPointerIndex(anchorId)
+                    if (a >= 0) { anchorX = e.getX(a); anchorY = e.getY(a) }
+                } else {
+                    // Keep the resting finger's place, for when the second one comes.
+                    val a = e.findPointerIndex(anchorId)
+                    if (a >= 0) { anchorX = e.getX(a); anchorY = e.getY(a) }
+                    return false
+                }
+            }
+            val id = e.getPointerId(e.actionIndex)
+            when (act) {
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (id == anchorId || buttonId >= 0) return true // a third finger: nothing
+                    buttonId = id
+                    handler.removeCallbacks(buttonClicks)
+                    buttonTaps = if (e.eventTime - buttonUpAt < DOUBLE_TAP_MS) buttonTaps + 1 else 1
+                    handler.postDelayed(buttonHold, TAP_MS)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val a = e.findPointerIndex(anchorId)
+                    if (a >= 0) {
+                        px = (px + (e.getX(a) - anchorX) * SPEED).coerceIn(0f, w - 1)
+                        py = (py + (e.getY(a) - anchorY) * SPEED).coerceIn(0f, h - 1)
+                        anchorX = e.getX(a); anchorY = e.getY(a)
+                        NativeDesk.nativePointer(px, py, buttonHeld)
+                    }
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    if (id == buttonId) {
+                        buttonUp(e.eventTime)
+                    } else if (id == anchorId) {
+                        // The pointer finger lifted first: the other one moves the pointer now.
+                        if (buttonId >= 0) { handler.removeCallbacks(buttonHold); releaseButton(); buttonTaps = 0 }
+                        val other = (0 until e.pointerCount).firstOrNull { it != e.actionIndex }
+                        if (other != null) { anchorId = e.getPointerId(other); anchorX = e.getX(other); anchorY = e.getY(other) }
+                        buttonId = -1
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(buttonHold)
+                    if (act == MotionEvent.ACTION_CANCEL) { handler.removeCallbacks(buttonClicks); buttonTaps = 0 }
+                    else if (id == buttonId) buttonUp(e.eventTime)
+                    releaseButton()
+                    buttonId = -1
+                    buttonMode = false
+                    lastTapAt = 0L; lastDoubleTapAt = 0L
+                    dragging = false; middle = false
+                }
+            }
+            lastX = (0 until e.pointerCount).map { e.getX(it) }.average().toFloat()
+            lastY = (0 until e.pointerCount).map { e.getY(it) }.average().toFloat()
+            return true
+        }
+
+        /** The button finger lifted: the end of its hold, or a tap (the third right-clicks, others wait for more). */
+        private fun buttonUp(at: Long) {
+            handler.removeCallbacks(buttonHold)
+            buttonId = -1
+            if (buttonHeld != 0) { releaseButton(); buttonTaps = 0; buttonUpAt = 0L; return }
+            buttonUpAt = at
+            if (buttonTaps >= 3) { click(2); buttonTaps = 0; buttonUpAt = 0L; return }
+            handler.postDelayed(buttonClicks, DOUBLE_TAP_MS)
+        }
+
+        private fun releaseButton() {
+            if (buttonHeld == 0) return
+            NativeDesk.nativePointer(px, py, 0)
+            buttonHeld = 0
         }
 
         /** Two-finger scroll, kept to the axis the swipe starts along unless it's clearly diagonal. */
@@ -3600,6 +3814,11 @@ class PhoneTouchpadActivity : Activity() {
             // Touchpad <-> Direct touch is for the phone's own desktop: this screen is always a touchpad.
             Gestures.TOUCH_MODE -> android.widget.Toast.makeText(this,
                 "The phone is the touchpad while the desktop is on a monitor", android.widget.Toast.LENGTH_SHORT).show()
+            Gestures.MOVE_WINDOW, Gestures.RESIZE_WINDOW -> {
+                val button = if (action == Gestures.MOVE_WINDOW) 1 else 2
+                touchpad.armWindowDrag(button)
+                windowDragToast(this, button)
+            }
             else -> desktopGesture(action)
         }
     }
@@ -3744,6 +3963,7 @@ class PhoneTouchpadActivity : Activity() {
         if (drawerOpen || menuOpen) return false
         if (NativeDesk.surfaceW <= 0f) return false
         touchpad.wheel = Prefs.scrollWheel(this)
+        touchpad.enhanced = Gestures.switch(Gestures.ENHANCED_TOUCHPAD)
         touchpad.onTouch(e, NativeDesk.surfaceW, NativeDesk.surfaceH)
         return true
     }
@@ -3926,6 +4146,49 @@ class NativeTouch(private val view: android.view.View) {
 }
 
 /** The gesture actions the desktop itself does, the same on the phone's screen and its touchpad screen. */
+/** Move/Resize window armed: what the next drag does. */
+fun windowDragToast(c: android.content.Context, button: Int) {
+    android.widget.Toast.makeText(c, if (button == 1) "Drag a window to move it"
+        else "Drag near a window's corner or edge to resize it", android.widget.Toast.LENGTH_SHORT).show()
+}
+
+/**
+ * Move/Resize window in Direct touch: the next one-finger drag is a mouse
+ * drag with Meta held, KWin's window actions modifier: the left button
+ * moves the window under the finger, the right one resizes it from the
+ * corner or edge nearest to where the drag starts. Unused for WINDOW_DRAG_MS,
+ * it's let go. (Touchpad mode: Touchpad.armWindowDrag.)
+ */
+class WindowDrag {
+    private var armed = 0
+    private var armedAt = 0L
+    private var held = 0
+
+    fun arm(button: Int) { armed = button; armedAt = android.os.SystemClock.uptimeMillis() }
+
+    /** True while this touch is the window drag (the desktop doesn't get it as touches). */
+    fun onTouch(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (armed == 0 || e.eventTime - armedAt > WINDOW_DRAG_MS) { armed = 0; return false }
+            held = armed; armed = 0
+            NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, true)
+            NativeDesk.nativePointer(e.x, e.y, 0)
+            NativeDesk.nativePointer(e.x, e.y, held)
+            return true
+        }
+        if (held == 0) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> NativeDesk.nativePointer(e.x, e.y, held)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                NativeDesk.nativePointer(e.x, e.y, 0)
+                NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
+                held = 0
+            }
+        }
+        return true
+    }
+}
+
 fun desktopGesture(action: String) {
     when (action) {
         Gestures.START_MENU -> NativeDesk.nativeAction(NativeDesk.ACTION_LAUNCHER)
