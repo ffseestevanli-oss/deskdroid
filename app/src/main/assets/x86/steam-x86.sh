@@ -157,11 +157,36 @@ start_x() {
   die "Xwayland didn't get ready in 2 minutes"
 }
 
+# Steam hands its arguments to the Steam that's already running and exits
+# ("Steam is already running, exiting (command line was forwarded)") when
+# ~/.steam/steam.pid names a live process. Android reuses process numbers
+# quickly, so after Steam stops without cleaning up (a crash, the desktop
+# closing) that number is often some other program by now. Only a process
+# that is Steam's client keeps the file.
+stale_pid() {
+  local f="$HOME/.steam/steam.pid" pid cmd
+  [ -f "$f" ] || return 0
+  pid=$(tr -cd '0-9' <"$f" 2>/dev/null)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    cmd=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null)
+    case "$cmd" in
+      *ubuntu12_32/steam* | *ubuntu12_64/steam* | *steamrt64/steam*)
+        say "Steam is already running (process $pid: $cmd)"
+        return 0 ;;
+    esac
+    say "~/.steam/steam.pid names process $pid, which isn't Steam (${cmd:-unknown}): removing it"
+  else
+    say "~/.steam/steam.pid names process ${pid:-?}, which has stopped: removing it"
+  fi
+  rm -f "$f"
+}
+
 run() {
   [ -f "$STEAMDIR/steam.sh" ] || die "Steam isn't set up (run deskdroid-steam in Konsole)"
   local extra=""
   [ -f "$HOME/.config/deskdroid-steam-args" ] && extra=$(head -n 1 "$HOME/.config/deskdroid-steam-args")
   XPID=""
+  stale_pid
   start_x
   # Steam's windows go to Xwayland, not straight to the desktop's Wayland.
   unset WAYLAND_DISPLAY
