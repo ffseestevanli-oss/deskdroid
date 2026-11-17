@@ -30,7 +30,11 @@ runtime = org.kde.Platform/aarch64/6.11
 
 [Environment]
 QT_PLUGIN_PATH = /app/lib/plugins:/usr/share/runtime/lib/plugins
-KDE_FORK_SLAVES = 1'
+KDE_FORK_SLAVES = 1
+
+[Extension org.freedesktop.Platform.GL]
+versions=25.08;25.08-extra;1.4
+version=1.4'
 pkg runtime-mesa-25.08 ''
 pkg kid3 '[Application]
 name=org.kde.kid3
@@ -150,6 +154,9 @@ expect "apps that draw through Wayland get no X server" "$(run kid3 2>&1 | grep 
 expect "...the same each start" "$(grep -c "^gtk-theme=" "$T/desk-config/glib-2.0/settings/keyfile")" "^1$"
 expect "Android's fonts beside the runtime's" "$(cat "$F/flatpak-tmp/fonts.conf")" "<include ignore_missing=\"yes\">/etc/fonts/fonts.conf</include>" "<dir>/system/fonts</dir>"
 expect "full FFmpeg (codecs-extra) ahead of the runtime's" "$out" "^DDMASK_GLIBC_LD_LIBRARY_PATH=$F/glibc/lib:$S/kid3/program/files/lib:$S/runtime-mesa-25.08/program/codecs-extra/lib:"
+pkg runtime-mesa-26.08 ''
+expect "the Mesa the runtime names (25.08 for KDE 6.11), not the newest installed" "$(run kid3 2>&1)" "^DDMASK_GLIBC_LD_LIBRARY_PATH=.*:$S/runtime-mesa-25.08/program/gl/lib$"
+rm -rf "$S/runtime-mesa-26.08"
 if [ -r /proc/version ]; then
   expect "a readable /proc/version and /proc/stat are left alone" "$out" "^DDFLATPAK_MOUNTS=[^ ]*/dev/shm=$F/flatpak-tmp(;/proc/sys[^;]*)?;/etc/passwd=[^;]*;/etc/group=[^;]*;/run/host/font-dirs.xml=[^;]*;/usr/bin/bwrap=[^;]*(;[^;]*/user-dirs.dirs=[^;]*)?$"
 fi

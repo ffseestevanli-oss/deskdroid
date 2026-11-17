@@ -120,6 +120,18 @@ cli() {
 # Whether folder $1 (ending in /) holds shared libraries.
 has_libs() { for f in "$1"*.so*; do [ -e "$f" ] && return 0; done; return 1; }
 
+# The files of the runtime extension point $1 (as installed under the name
+# $2) at the first version installed: the runtime's choice, then $3...
+ext() {
+  point="$1" name="$2"; shift 2
+  rtmeta="$FLATPAK_USER_DIR/runtime/$rtref/active/metadata"
+  vs="$(sed -n "/^\[Extension $point\]/,/^\[/{s/^versions* *= *//p}" "$rtmeta" 2>/dev/null | tr ';' ' ')"
+  for v in $vs "$@"; do
+    d="$(readlink -f "$FLATPAK_USER_DIR/runtime/$name/$ARCH/$v/active/files" 2>/dev/null)"
+    [ -n "$d" ] && [ -d "$d" ] && { echo "$d"; return 0; }
+  done
+}
+
 # flatpak run [--branch=B] [--arch=A] [--command=C] [other options] <app> [args]
 run() {
   branch="" cmd=""
@@ -151,14 +163,12 @@ run() {
   RT="$(readlink -f "$FLATPAK_USER_DIR/runtime/$rtref/active/files" 2>/dev/null)"
   [ -d "$RT" ] || die "runtime $rtref isn't installed"
   rtbranch="${rtref##*/}"
-  # Extensions Flatpak would mount: the GL driver (Mesa) and the full FFmpeg.
-  GL="$(readlink -f "$FLATPAK_USER_DIR/runtime/org.freedesktop.Platform.GL.default/$ARCH/$rtbranch/active/files" 2>/dev/null)"
-  [ -d "$GL" ] || GL=""
-  CX=""
-  for b in "$rtbranch-extra" "$rtbranch"; do
-    c="$(readlink -f "$FLATPAK_USER_DIR/runtime/org.freedesktop.Platform.codecs-extra/$ARCH/$b/active/files" 2>/dev/null)"
-    [ -n "$c" ] && [ -d "$c" ] && { CX="$c"; break; }
-  done
+  # Extensions Flatpak would mount: the GL driver (Mesa) and the full FFmpeg,
+  # at the versions the runtime names ([Extension ...] versions/version in its
+  # metadata): KDE's runtimes (6.10, 5.15-25.08) take the Freedesktop
+  # branch they're built on (25.08), not their own. Then the runtime's branch.
+  GL="$(ext org.freedesktop.Platform.GL org.freedesktop.Platform.GL.default "$rtbranch")"
+  CX="$(ext org.freedesktop.Platform.codecs-extra org.freedesktop.Platform.codecs-extra "$rtbranch-extra" "$rtbranch")"
   # The rest is what starting a store package does (adpk-run.sh): the
   # desktop's home folder and look (DD Party), fonts, the GPU, Electron's
   # Wayland flags, Firefox's Etherium settings, x86-64 apps through FEX-Emu,

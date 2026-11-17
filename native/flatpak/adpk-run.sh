@@ -72,6 +72,12 @@ elif [ "$ARCH" = x86_64 ]; then
   for d in "$S"/runtime-mesa-*x86_64*; do [ -e "$d/app.txt" ] && MESAPKG="${d##*/}"; done
 else
   for d in "$S"/runtime-mesa-*; do case "$d" in *x86_64*) continue ;; esac; [ -e "$d/app.txt" ] && MESAPKG="${d##*/}"; done
+  # The Mesa the runtime is built for, when it's installed ([Extension
+  # org.freedesktop.Platform.GL] versions: KDE 6.10 and Freedesktop 25.08
+  # both take 25.08): a newer one needs newer libraries than the runtime has.
+  for v in $(sed -n '/^\[Extension org.freedesktop.Platform.GL\]/,/^\[/{s/^versions* *= *//p}' "$S/$RTPKG/program/metadata" 2>/dev/null | tr ';' ' '); do
+    [ -e "$S/runtime-mesa-$v/app.txt" ] && { MESAPKG="runtime-mesa-$v"; break; }
+  done
   [ -n "$MESAPKG" ] || MESAPKG=runtime-mesa-25.08
 fi
 D="${DDAPP_STATE:-$S/$SID}"
