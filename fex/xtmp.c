@@ -243,6 +243,75 @@ EXPORT int sem_unlink(const char *name) {
 }
 
 /*
+ * Temporary names: mkstemp and the like make the file inside the C library,
+ * where the calls above don't reach (Steam: "RunCommandGetOutput: mkstemp
+ * /tmp/cmd-stdout.XXXXXX: errno Permission denied"). The template is taken
+ * to $DESKDROID_TMP, and the name that was made is copied back into the
+ * caller's template, whose /tmp spelling stays as it was.
+ */
+static void unmap_name(char *tmpl, const char *mapped) {
+    /* map() only changes the prefix: the end, with the X's, is the same length. */
+    size_t tl = strlen(tmpl), ml = strlen(mapped), n = 0;
+    while (n < tl && n < ml && tmpl[tl - 1 - n] != '/') n++;
+    memcpy(tmpl + tl - n, mapped + ml - n, n);
+}
+
+#define TEMPNAME(ret, name, fail, params, args, ...) \
+    EXPORT ret name params { \
+        char b[PATH_MAX]; \
+        static ret (*real)(__VA_ARGS__); \
+        if (!real) real = (ret (*)(__VA_ARGS__))dlsym(RTLD_NEXT, #name); \
+        if (!real) { errno = ENOSYS; return fail; } \
+        const char *m = map(t, b); \
+        if (m == t) return real args; \
+        char *orig = t; t = b; \
+        ret r = real args; \
+        if (r != fail) unmap_name(orig, b); \
+        return r; \
+    }
+
+TEMPNAME(int, mkstemp, -1, (char *t), (t), char *)
+TEMPNAME(int, mkstemp64, -1, (char *t), (t), char *)
+TEMPNAME(int, mkstemps, -1, (char *t, int s), (t, s), char *, int)
+TEMPNAME(int, mkstemps64, -1, (char *t, int s), (t, s), char *, int)
+TEMPNAME(int, mkostemp, -1, (char *t, int f), (t, f), char *, int)
+TEMPNAME(int, mkostemp64, -1, (char *t, int f), (t, f), char *, int)
+TEMPNAME(int, mkostemps, -1, (char *t, int s, int f), (t, s, f), char *, int, int)
+TEMPNAME(int, mkostemps64, -1, (char *t, int s, int f), (t, s, f), char *, int, int)
+EXPORT char *mkdtemp(char *t) {
+    char b[PATH_MAX];
+    static char *(*real)(char *);
+    if (!real) real = (char *(*)(char *))dlsym(RTLD_NEXT, "mkdtemp");
+    if (!real) { errno = ENOSYS; return NULL; }
+    if (map(t, b) == t) return real(t);
+    if (!real(b)) return NULL;
+    unmap_name(t, b);
+    return t;
+}
+
+/* tmpfile: an unnamed file in $DESKDROID_TMP (the C library's own uses /tmp). */
+static FILE *tmpfile_(void) {
+    const char *tmp = getenv("DESKDROID_TMP");
+    char p[PATH_MAX];
+    if (!tmp || !*tmp) {
+        static FILE *(*real)(void);
+        if (!real) real = (FILE *(*)(void))dlsym(RTLD_NEXT, "tmpfile");
+        return real ? real() : NULL;
+    }
+    snprintf(p, sizeof p, "%s/tmpfXXXXXX", tmp);
+    static int (*mk)(char *);
+    if (!mk) mk = (int (*)(char *))dlsym(RTLD_NEXT, "mkstemp");
+    int fd = mk ? mk(p) : -1;
+    if (fd < 0) return NULL;
+    unlink(p);
+    FILE *f = fdopen(fd, "w+");
+    if (!f) close(fd);
+    return f;
+}
+EXPORT FILE *tmpfile(void) { return tmpfile_(); }
+EXPORT FILE *tmpfile64(void) { return tmpfile_(); }
+
+/*
  * System V shared memory and semaphores (shmget, shmat, semget, semop...).
  * Android's seccomp filter blocks those system calls for apps, and FEX passes
  * them straight through, so they fail with "Function not implemented". Steam

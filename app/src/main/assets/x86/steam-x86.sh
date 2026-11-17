@@ -47,9 +47,6 @@ clean_env() {
   # source is fex/xtmp.c) maps /tmp to $DESKDROID_TMP in the C library's
   # calls. glibc picks the 32- or 64-bit build ($LIB) for each program.
   export DESKDROID_TMP="$TMPDIR"
-  # One line per x86 program on stderr saying the library is in it, while
-  # Steam is being brought up on FEX.
-  export DESKDROID_TMP_VERBOSE=1
   export LD_PRELOAD="${DESKDROID_X86:-$(dirname "$0")/..}/bin/\$LIB/deskdroid-tmp.so"
   # Software OpenGL (llvmpipe): Android's GPU drivers aren't x86 ones.
   export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
@@ -184,12 +181,28 @@ stale_pid() {
   rm -f "$f"
 }
 
+# Steam's new 64-bit client (steamrt64, "SteamRT3") re-runs itself inside
+# pressure-vessel, a bubblewrap container, which can't be made on Android
+# (pressure-vessel-wrap: "opendir(/proc/self/root): Permission denied"), so
+# Steam ends with exit 2 straight after its update. Valve's own opt-out file
+# keeps the client that runs without a container. ~/.config/deskdroid-steam-rt3
+# lets the new client try anyway.
+steamrt_off() {
+  local f="$STEAMDIR/.steam-disable-steamrt64-client"
+  if [ -e "$HOME/.config/deskdroid-steam-rt3" ]; then
+    rm -f "$f"
+  elif [ ! -e "$f" ]; then
+    : >"$f" && say "using Steam's client without a container ($f)"
+  fi
+}
+
 run() {
   [ -f "$STEAMDIR/steam.sh" ] || die "Steam isn't set up (run deskdroid-steam in Konsole)"
   local extra=""
   [ -f "$HOME/.config/deskdroid-steam-args" ] && extra=$(head -n 1 "$HOME/.config/deskdroid-steam-args")
   XPID=""
   stale_pid
+  steamrt_off
   start_x
   # Steam's windows go to Xwayland, not straight to the desktop's Wayland.
   unset WAYLAND_DISPLAY
