@@ -1,6 +1,6 @@
-// The Widget Pager's page controls, shown while the desktop is in edit mode
-// (hold the pager, or the desktop's Enter Edit Mode). The same things are in
-// the pager's right-click menu.
+// The Widget Pager's page controls, opened from its corner button or by
+// tapping the current page's dot. The same things are in the pager's
+// right-click menu.
 import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.components as PlasmaComponents3
@@ -78,6 +78,11 @@ Rectangle {
             icon.name: "edit-delete-remove"
             visible: bar.page !== null
             onClicked: bar.page.remove()
+        }
+        Tool {
+            text: "Close"
+            icon.name: "dialog-close"
+            onClicked: bar.pager.controlsOpen = false
         }
     }
 }

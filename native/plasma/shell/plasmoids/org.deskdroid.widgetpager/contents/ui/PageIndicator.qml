@@ -27,7 +27,7 @@ Item {
 
     readonly property bool shown: Plasmoid.configuration.showIndicator && pager.pageCount > 1
         && (!pager.currentIsBlank || !Plasmoid.configuration.fadeOnBlank
-            || awake || pager.moving || pager.editing || here.hovered)
+            || awake || pager.moving || pager.editing || pager.controlsOpen || here.hovered)
     opacity: shown ? 1 : 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: Kirigami.Units.longDuration } }
@@ -71,7 +71,11 @@ Item {
                 // A bigger target than the dot itself, for fingers.
                 TapHandler {
                     margin: indicator.gap
-                    onTapped: indicator.pager.goTo(d.index, true)
+                    // The current page's dot opens the page controls (for fingers).
+                    onTapped: {
+                        if (d.current && !Plasmoid.immutable && !indicator.pager.editing) indicator.pager.controlsOpen = !indicator.pager.controlsOpen;
+                        else indicator.pager.goTo(d.index, true);
+                    }
                 }
             }
         }
