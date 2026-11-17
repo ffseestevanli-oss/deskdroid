@@ -42,6 +42,10 @@ clean_env() {
   # files go to a folder in the app's files instead.
   export TMPDIR="$HOME/.cache/deskdroid-x86-tmp"
   mkdir -p "$TMPDIR"
+  # Steam's crash handler (breakpad) stops Steam when it can't make
+  # /tmp/dumps (or dumps01 to dumps09); it uses this folder instead.
+  export BREAKPAD_DUMP_LOCATION="$TMPDIR/dumps"
+  mkdir -p "$BREAKPAD_DUMP_LOCATION"
   # Software OpenGL (llvmpipe): Android's GPU drivers aren't x86 ones.
   export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 }
