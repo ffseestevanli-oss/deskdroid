@@ -42,10 +42,12 @@ clean_env() {
   # files go to a folder in the app's files instead.
   export TMPDIR="$HOME/.cache/deskdroid-x86-tmp"
   mkdir -p "$TMPDIR"
-  # Steam's crash handler (breakpad) stops Steam when it can't make
-  # /tmp/dumps (or dumps01 to dumps09); it uses this folder instead.
-  export BREAKPAD_DUMP_LOCATION="$TMPDIR/dumps"
-  mkdir -p "$BREAKPAD_DUMP_LOCATION"
+  # Programs that use /tmp by name (Steam's crash handler stops Steam when it
+  # can't make /tmp/dumps) get this folder instead: deskdroid-tmp.so (the
+  # source is fex/xtmp.c) maps /tmp to $DESKDROID_TMP in the C library's
+  # calls. glibc picks the 32- or 64-bit build ($LIB) for each program.
+  export DESKDROID_TMP="$TMPDIR"
+  export LD_PRELOAD="${DESKDROID_X86:-$(dirname "$0")/..}/bin/\$LIB/deskdroid-tmp.so"
   # Software OpenGL (llvmpipe): Android's GPU drivers aren't x86 ones.
   export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 }
