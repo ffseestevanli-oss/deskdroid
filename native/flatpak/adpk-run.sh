@@ -514,6 +514,21 @@ kwin_x() {
   done
   return 1
 }
+# KWin draws X11 windows at the size they ask for, in pixels, and tells
+# toolkits to scale themselves (Plasma's "Apply scaling themselves", KWin's
+# default): the scale it settles on is [Xwayland] Scale in kwinrc. A Plasma
+# session hands it to X11 apps through Xft.dpi (xrdb); here the toolkits get
+# it directly. Only X11-only apps: one that draws on Wayland would scale twice.
+x11_scale() {
+  xs="$(sed -n '/^\[Xwayland\]/,/^\[/{s/^Scale *= *//p}' "$XDG_CONFIG_HOME/kwinrc" 2>/dev/null | tail -n 1)"
+  case "$xs" in ''|1|1.0|*[!0-9.]*) return 0 ;; esac
+  # Qt (5 and 6) takes fractions; GTK only whole numbers, and the rest as text size.
+  export QT_SCALE_FACTOR="${QT_SCALE_FACTOR:-$xs}" QT_AUTO_SCREEN_SCALE_FACTOR=0
+  whole="${xs%%.*}"; [ "${whole:-0}" -ge 1 ] || whole=1
+  export GDK_SCALE="${GDK_SCALE:-$whole}"
+  export GDK_DPI_SCALE="${GDK_DPI_SCALE:-$(awk -v s="$xs" -v w="$whole" 'BEGIN { printf "%.3f", s / w }')}"
+  echo "$SID: X11 scale $xs (QT_SCALE_FACTOR $QT_SCALE_FACTOR, GDK_SCALE $GDK_SCALE)" >&2
+}
 start_x() {
   CLI="${DESKDROID_FLATPAK_CLI:-$F/flatpak-cli}"
   XW="${DESKDROID_XWAYLAND:-$CLI/usr/bin/Xwayland}"
@@ -591,7 +606,7 @@ case ";$xsockets;" in
     # Wine) has KWin's X server. Never the X server in a window of its own.
     *";wayland;"*) kwin_x "X11 too" || true ;;
     *";fallback-x11;"*) ;;
-    *) kwin_x || start_x ;;
+    *) if kwin_x; then x11_scale; else start_x; fi ;;
   esac ;;
 esac
 export PATH=/app/bin:/usr/bin
