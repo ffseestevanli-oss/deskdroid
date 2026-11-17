@@ -19,7 +19,9 @@
  * semaphores, isn't there either: it's $DESKDROID_TMP/shm, and shm_open,
  * shm_unlink, sem_open, sem_close and sem_unlink use it (the C library's own
  * open them inside itself, where the calls above don't reach; Steam stops at
- * "semaphore creation failed"). Nothing else changes. Programs that make
+ * "semaphore creation failed"). System V shared memory and semaphores, which
+ * Android blocks, are emulated with files there too (see the end). Nothing
+ * else changes. Programs that make
  * system calls themselves, not through these, still miss /tmp.
  */
 #define _GNU_SOURCE
@@ -238,4 +240,41 @@ EXPORT int sem_unlink(const char *name) {
     char p[PATH_MAX];
     if (shm_path(name, "sem.", p)) return -1;
     return unlink(p);
+}
+
+/*
+ * System V shared memory and semaphores (shmget, shmat, semget, semop...).
+ * Android's seccomp filter blocks those system calls for apps, and FEX passes
+ * them straight through, so they fail with "Function not implemented". Steam
+ * makes its named locks with them ("semaphore creation failed", "Thread
+ * synchronization object is unuseable"). ddmask's emulation for Linux
+ * programs on the desktop (native/ddmask/sysv-ipc.c) serves here too: each
+ * segment or set is a file in $DESKDROID_TMP/shm/sysv, shared by every x86
+ * process.
+ */
+#include <sched.h>
+#include <signal.h>
+#include <stdint.h>
+#include <sys/syscall.h>
+#include <time.h>
+
+static const char *shm_fallback(char *buf, size_t size) {
+    const char *tmp = getenv("DESKDROID_TMP");
+    if (!tmp || !*tmp) tmp = getenv("TMPDIR");
+    snprintf(buf, size, "%s/shm", tmp && *tmp ? tmp : "/tmp");
+    mkdir(buf, 01777);
+    return buf;
+}
+
+#include "../native/ddmask/sysv-ipc.c"
+
+/* DESKDROID_TMP_VERBOSE=1: say in each program that the library is there. */
+__attribute__((constructor)) static void xtmp_hello(void) {
+    const char *v = getenv("DESKDROID_TMP_VERBOSE");
+    if (!v || *v != '1') return;
+    char exe[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    exe[n > 0 ? n : 0] = 0;
+    fprintf(stderr, "deskdroid-tmp: in %s (%d-bit), /tmp is %s\n", exe, (int)sizeof(void *) * 8,
+            getenv("DESKDROID_TMP") ? getenv("DESKDROID_TMP") : "(DESKDROID_TMP unset)");
 }

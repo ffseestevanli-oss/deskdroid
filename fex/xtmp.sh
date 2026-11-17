@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")/.."
 OUT=app/src/main/assets/x86/lib
-FLAGS="-shared -fPIC -O2 -s -fvisibility=hidden -Wall -Wl,--hash-style=both -Wl,-z,noexecstack"
+FLAGS="-shared -fPIC -O2 -s -fvisibility=hidden -Wall -Wno-format-truncation -Wl,--hash-style=both -Wl,-z,noexecstack"
 mkdir -p "$OUT/x86_64-linux-gnu" "$OUT/i386-linux-gnu"
 gcc $FLAGS -o "$OUT/x86_64-linux-gnu/deskdroid-tmp.so" fex/xtmp.c -ldl
 gcc -m32 $FLAGS -o "$OUT/i386-linux-gnu/deskdroid-tmp.so" fex/xtmp.c -ldl
