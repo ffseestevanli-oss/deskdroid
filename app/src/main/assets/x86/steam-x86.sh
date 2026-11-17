@@ -9,10 +9,10 @@
 #   steam-x86.sh wine FILE [ARGS]   a Windows program through Proton (or Wine)
 #   steam-x86.sh wine-tool winecfg|uninstaller|explorer [PREFIX]
 #
-# The native desktop has no X server, and Steam's windows are X11: Xwayland
-# from the x86 system runs as one window on the desktop ("rootful"), and Steam
-# draws inside it. Its size: ~/.config/deskdroid-steam-geometry (WIDTHxHEIGHT,
-# or "fullscreen"). Extra Steam arguments: ~/.config/deskdroid-steam-args.
+# Steam's windows are X11: they go to KWin's X server, as desktop windows,
+# when KWin has one. Otherwise Xwayland from the x86 system runs as one
+# window on the desktop ("rootful"), and Steam draws inside it. Its size:
+# ~/.config/deskdroid-steam-geometry (WIDTHxHEIGHT, or "fullscreen"). Extra Steam arguments: ~/.config/deskdroid-steam-args.
 # Extra variables (NAME=value lines, e.g. STEAM_FORCE_CLIENT=ubuntu12_32):
 # ~/.config/deskdroid-steam-env.
 
@@ -70,8 +70,40 @@ setup() {
   say "Steam bootstrap installed in $STEAMDIR"
 }
 
-# Xwayland as one window on the desktop, unless it's already up.
+# KWin's own X server (its Xwayland support, NativeDesk.kt): each X11 window
+# is a desktop window like any other, with KWin's title bar, in the taskbar.
+# Its lock files are in $XDG_RUNTIME_DIR (.X<n>-lock, holding Xwayland's
+# pid); X clients reach it at DISPLAY=:<n> (the same check as adpk-run.sh's
+# for Flatpak apps). KWin lets the desktop's user in without a key.
+kwin_x() {
+  local lock n lpid
+  [ -f "$HOME/.config/deskdroid-steam-own-x" ] && return 1
+  for lock in "${XDG_RUNTIME_DIR:-/nonexistent}"/.X*-lock; do
+    [ -f "$lock" ] || continue
+    n="${lock##*/.X}"; n="${n%-lock}"
+    case "$n" in '' | *[!0-9]*) continue ;; esac
+    lpid=$(tr -cd '0-9' <"$lock" 2>/dev/null)
+    [ -n "$lpid" ] && kill -0 "$lpid" 2>/dev/null || continue
+    export DISPLAY=":$n"
+    unset XAUTHORITY
+    say "using KWin's X server on :$n (Steam's windows are desktop windows)"
+    # KWin draws X11 windows at the size they ask for and leaves scaling to
+    # the program: the desktop's scale is [Xwayland] Scale in kwinrc.
+    local xs
+    xs=$(sed -n '/^\[Xwayland\]/,/^\[/{s/^Scale *= *//p}' "${XDG_CONFIG_HOME:-$HOME/.config}/kwinrc" 2>/dev/null | tail -n 1)
+    case "$xs" in '' | 1 | 1.0 | *[!0-9.]*) ;; *)
+      export STEAM_FORCE_DESKTOPUI_SCALING="${STEAM_FORCE_DESKTOPUI_SCALING:-$xs}"
+      say "desktop scale $xs (STEAM_FORCE_DESKTOPUI_SCALING)" ;;
+    esac
+    return 0
+  done
+  return 1
+}
+
+# Xwayland as one window on the desktop, unless it's already up: when KWin
+# has no X server (or ~/.config/deskdroid-steam-own-x exists).
 start_x() {
+  kwin_x && return 0
   export DISPLAY=:$DISPLAY_NUM
   # No /tmp here (see clean_env): Xwayland listens on its abstract socket,
   # which X clients try first, and keeps no lock file (-nolock). -pn: the X
