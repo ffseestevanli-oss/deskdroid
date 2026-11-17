@@ -100,7 +100,7 @@ X
 chmod +x "$T/cli/usr/bin/Xwayland"
 xrun() { # flatpak-cli folder
   env -i HOME="$T/home" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$T/run" DDAPP_PROGRAM="$S/vlc/program" DESKDROID_FLATPAK_CLI="$1" \
-    DESKDROID_FILES="$F" DESKDROID_LIBS="$L" DESKDROID_GLIBC_RUN="$T/loader" sh "$HERE/../adpk-run.sh" 2>&1 | grep -E '^(DISPLAY=|args:)'
+    DESKDROID_FILES="$F" DESKDROID_LIBS="$L" DESKDROID_GLIBC_RUN="$T/loader" sh "$HERE/../adpk-run.sh" 2>&1 | grep -E '^(DISPLAY=|args:|QT_SCALE_FACTOR=|GDK_SCALE=|GDK_DPI_SCALE=)'
   cat "$S/vlc/run.log"
 }
 xout="$(xrun "$T/cli")"
@@ -123,14 +123,21 @@ printf '%10d\n' "$kpid" > "$T/run/.X0-lock"
 xout="$(xrun "$T/cli")"
 expect "with KWin's X server, X11-only apps use it: desktop windows" "$xout" "^DISPLAY=:0$" "^vlc: X11 only: KWin's X server on :0$"
 expect "...and no X server of their own" "x$(cat "$T/xwayland.txt")" "^x$"
+expect "...at scale 1, no scaling of their own" "x$(grep -E '^(QT_SCALE_FACTOR|GDK_SCALE)=' <<<"$xout")" "^x$"
+mkdir -p "$T/home/.config"; printf '[Xwayland]\nScale=1.5\n\n[Other]\nScale=3\n' > "$T/home/.config/kwinrc"
+xout="$(xrun "$T/cli")"
+expect "...at KWin's scale, the toolkits scale themselves" "$xout" "^QT_SCALE_FACTOR=1.5$" "^GDK_SCALE=1$" "^GDK_DPI_SCALE=1.500$" \
+  "^vlc: X11 scale 1.5 "
 m="$S/vlc/program/metadata"; cp "$m" "$m.x11"
 sed -i 's/^sockets=.*/sockets=x11;wayland;/' "$m"
 xout="$(xrun "$T/cli")"
 expect "apps with both X11 and Wayland get KWin's X server too (Minecraft's GLFW in Prism)" "$xout" "^DISPLAY=:0$" "^vlc: X11 too: KWin's X server on :0$"
+expect "...and scale on Wayland (no QT_SCALE_FACTOR)" "x$(grep -E '^QT_SCALE_FACTOR=' <<<"$xout")" "^x$"
 kill "$kpid"; wait "$kpid" 2>/dev/null || true
 xout="$(xrun "$T/cli")"
 expect "...but never an X server of their own" "x$(grep '^DISPLAY=' <<<"$xout")$(cat "$T/xwayland.txt")" "^x$"
 mv "$m.x11" "$m"
+rm -f "$T/home/.config/kwinrc"
 xout="$(xrun "$T/none")"
 expect "...not once KWin's has gone" "$xout" "^vlc: X11 only, and this DeskDroid build has no X server"
 rm -f "$T/run/.X0-lock"
