@@ -39,6 +39,12 @@ public:
                             {QStringLiteral("private_space"), QStringLiteral("Private Space in the app drawer"),
                              QStringLiteral("Android's Private Space becomes a locked section at the bottom of the app drawer, and its apps leave the start menu and search. Unlocking asks for the phone's lock screen. Needs the app drawer on (off, its apps are in Android Apps › Private Space while unlocked)."),
                              true},
+                        },
+                        // Numbers (Gestures.kt's numbers).
+                        {
+                            {QStringLiteral("bottom_grace"), QStringLiteral("Bottom edge swipe area"),
+                             QStringLiteral("How far up from the very bottom a swipe up from the bottom edge (the app drawer) may start, so it needn't begin exactly at the edge."),
+                             8, 120, 32, QStringLiteral(" dp")},
                         })
     {
     }

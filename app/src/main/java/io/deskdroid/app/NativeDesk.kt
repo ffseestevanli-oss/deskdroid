@@ -2824,7 +2824,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (x < dp(SIDE_DP)) Gestures.LEFT else null,
             if (x > v.width - dp(SIDE_DP)) Gestures.RIGHT else null,
             if (y < dp(SIDE_DP)) Gestures.TOP else null,
-            if (y > bottom - dp(SIDE_DP)) Gestures.BOTTOM else null,
+            if (y > bottom - dp(Gestures.number(Gestures.BOTTOM_GRACE).toFloat())) Gestures.BOTTOM else null,
         )
         return zones.firstOrNull { Gestures.action(it) != Gestures.NONE }
     }
@@ -3586,7 +3586,7 @@ class PhoneTouchpadActivity : Activity() {
             if (x < px(SIDE_DP)) Gestures.LEFT else null,
             if (x > w - px(SIDE_DP)) Gestures.RIGHT else null,
             if (y < px(SIDE_DP)) Gestures.TOP else null,
-            if (y > h - px(SIDE_DP)) Gestures.BOTTOM else null,
+            if (y > h - px(Gestures.number(Gestures.BOTTOM_GRACE).toFloat())) Gestures.BOTTOM else null,
         )
         return zones.firstOrNull { Gestures.action(it) != Gestures.NONE }
     }
