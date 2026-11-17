@@ -34,6 +34,11 @@ private val KWIN_GRAPHICS_LINES = listOf(
     "Failed to compile", "Failed to link", "Driver does not recommend")
 private const val EDGE_DP = 56f // how far up from the bottom a corner swipe may start
 private const val SIDE_DP = 20f // how far in from an edge an edge swipe may start (Gestures)
+// Android's kept bars: a light tint over the blurred wallpaper, so it shows
+// through; a stronger one before the first snapshot. Snapshot every 5 s.
+private const val BAR_TINT = 0x330C0C16
+private const val BAR_TINT_SOLID = 0x800C0C16.toInt()
+private const val BAR_REFRESH_MS = 5000L
 private const val SWIPE_MS = 500L // a swipe in from an edge or corner is clear by then, or it isn't one
 private const val THREE_DOWN_MS = 250L // a three-finger tap's third finger lands this soon after the first
 private const val THREE_TAP_MS = 500L // and all three are up again this soon
@@ -96,7 +101,13 @@ object NativeDesk {
     @JvmStatic external fun nativeResized()
     @JvmStatic external fun nativeDetach()
     @JvmStatic external fun nativeSetScale(scale: Float)
-    @JvmStatic external fun nativeSetSafeArea(left: Float, top: Float, right: Float, bottom: Float)
+    /**
+     * Screen pixels for KWin to keep out of: [left] and [right], the cutout and
+     * rounded corners (panels dodge them sideways); [top], [bottom], [barLeft]
+     * and [barRight], Android's bars kept over the desktop (panels and windows
+     * stay clear of them, the wallpaper shows through them).
+     */
+    @JvmStatic external fun nativeSetSafeArea(left: Float, top: Float, right: Float, bottom: Float, barLeft: Float, barRight: Float)
     /** Screen pixels the phone's keyboard covers at the desktop's bottom (0: down); KWin fits the active window above it in portrait. */
     @JvmStatic external fun nativeSetKeyboard(height: Float)
     /** Android's clipboard has new text: desktop apps can paste it (SharedClipboard). */
@@ -692,8 +703,29 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             }
             e[0] = side; e[2] = side
         }
-        NativeDesk.nativeSetSafeArea(e[0], e[1], e[2], e[3])
+        val bars = keptBars()
+        NativeDesk.nativeSetSafeArea(e[0], bars.top.toFloat(), e[2], bars.bottom.toFloat(), bars.left.toFloat(), bars.right.toFloat())
     }
+
+    /**
+     * Where Android's bars sit over the desktop while "Show Android bars" keeps
+     * them: the status bar's height at the top (upright only: in landscape it
+     * hides, see systemBars) and the navigation bar's at its edge. Their full
+     * size whether they're showing this moment or not, so the DD menu
+     * bringing the status bar for a while doesn't move the desktop's windows.
+     */
+    private fun keptBars(): android.graphics.Rect {
+        val r = android.graphics.Rect()
+        val insets = lastInsets
+        if (Build.VERSION.SDK_INT < 30 || insets == null || !keepBars() || NativeDesk.onMonitor) return r
+        val nav = insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+        r.set(nav.left, nav.top, nav.right, nav.bottom)
+        if (!landscape()) r.top = maxOf(r.top, insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top)
+        return r
+    }
+
+    private fun landscape() =
+        resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     /**
      * How much of the desktop the phone's keyboard covers: KWin fits the
      * active window above it while it's up (portrait), and puts it back after.
@@ -762,10 +794,23 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         setContentView(FrameLayout(this).apply {
             addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
             addView(stats, FrameLayout.LayoutParams(-2, -2))
+            buildBarGlass().forEach { addView(it) }
             addView(buildAppDrawer(), FrameLayout.LayoutParams(-1, -1))
             addView(buildMenu(), FrameLayout.LayoutParams(-1, -1))
         })
         applyKeepAwake()
+        // Android's bars are see-through over the desktop (Android 15 and later
+        // draw them that way anyway): no colour, and no scrim behind the
+        // navigation bar's buttons. What shows through is barGlass.
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         // Samsung DeX: the Meta key opens the desktop's menu, not DeX's.
         if (external) MonitorGuard.dexMetaKeys(this, true)
         // Dodge display cutouts: tell KWin which screen edges the camera cutout
@@ -2902,6 +2947,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     override fun onResume() {
         super.onResume()
         inFront = true
+        main.removeCallbacks(refreshBarGlass)
+        main.postDelayed(refreshBarGlass, 700)
         if (monitorHasDesktop()) { backToTouchpad(); return }
         // The monitor went while this window waited behind the touchpad
         // screen with its surface: the desktop comes back here.
@@ -2911,7 +2958,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (started) { MonitorOverlay.replaced(); tookSurface(); NativeDesk.nativeResized(); main.post(tick) }
         }
     }
-    override fun onPause() { super.onPause(); inFront = false }
+    override fun onPause() { super.onPause(); inFront = false; main.removeCallbacks(refreshBarGlass) }
 
     /** The phone's window while the desktop is on a monitor that's still plugged in. */
     private fun monitorHasDesktop() =
@@ -2962,7 +3009,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private fun systemBars(show: Boolean) {
         if (Build.VERSION.SDK_INT < 30) return
         window.insetsController?.apply {
-            if (show || keepBars()) {
+            if (keepBars() && !show && landscape()) {
+                // Kept bars, sideways: the navigation bar stays and the status
+                // bar hides (a swipe down from the top shows it for a while).
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                show(WindowInsets.Type.navigationBars())
+                hide(WindowInsets.Type.statusBars())
+            } else if (show || keepBars()) {
                 systemBarsBehavior = WindowInsetsController.BEHAVIOR_DEFAULT
                 show(WindowInsets.Type.systemBars())
             } else {
@@ -2980,15 +3033,70 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      */
     private fun keepBars() = !external && Prefs.systemBars(this)
 
+    /**
+     * The desktop fills the whole screen, kept bars or not: the bars sit over
+     * it, see-through with the wallpaper blurred behind them (barGlass), and
+     * KWin keeps panels and windows out from under them (sendSafeArea).
+     */
     private fun fitSurface() {
         if (!::surfaceView.isInitialized) return
-        val i = if (Build.VERSION.SDK_INT >= 30 && keepBars())
-            lastInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else null
-        val lp = surfaceView.layoutParams as? FrameLayout.LayoutParams ?: return
-        val l = i?.left ?: 0; val t = i?.top ?: 0; val r = i?.right ?: 0; val b = i?.bottom ?: 0
-        if (lp.leftMargin == l && lp.topMargin == t && lp.rightMargin == r && lp.bottomMargin == b) return
-        lp.setMargins(l, t, r, b)
-        surfaceView.layoutParams = lp
+        sendSafeArea()
+        layoutBarGlass()
+    }
+
+    // ---- Frosted glass behind Android's kept bars: what's under them is the
+    // desktop's wallpaper (panels and windows keep clear), blurred. The
+    // desktop is its own surface, so it's a blurred snapshot (FrostedGlass),
+    // taken again whenever the bars move and every little while they show.
+    private val barGlass = ArrayList<android.view.View>() // top, bottom, left, right
+
+    private fun buildBarGlass(): List<android.view.View> {
+        val gravities = intArrayOf(android.view.Gravity.TOP, android.view.Gravity.BOTTOM,
+            android.view.Gravity.LEFT, android.view.Gravity.RIGHT)
+        for (g in gravities) {
+            val v = android.view.View(this)
+            v.background = io.deskdroid.app.ui.FrostedGlass(v, surfaceView, BAR_TINT, BAR_TINT_SOLID, edge = false)
+            v.visibility = android.view.View.GONE
+            v.layoutParams = FrameLayout.LayoutParams(0, 0, g)
+            barGlass += v
+        }
+        return barGlass
+    }
+
+    private fun layoutBarGlass() {
+        if (barGlass.isEmpty()) return
+        val b = keptBars()
+        val sizes = intArrayOf(b.top, b.bottom, b.left, b.right)
+        var any = false
+        for ((i, v) in barGlass.withIndex()) {
+            val lp = v.layoutParams as FrameLayout.LayoutParams
+            val (w, h) = if (i < 2) -1 to sizes[i] else sizes[i] to -1
+            if (lp.width != w || lp.height != h) { lp.width = w; lp.height = h; v.layoutParams = lp }
+            v.visibility = if (sizes[i] > 0) android.view.View.VISIBLE else android.view.View.GONE
+            any = any || sizes[i] > 0
+        }
+        main.removeCallbacks(refreshBarGlass)
+        // Once the desktop has redrawn for the new layout, then now and then.
+        if (any) main.postDelayed(refreshBarGlass, 700)
+    }
+
+    private val refreshBarGlass: Runnable = object : Runnable {
+        override fun run() {
+            if (!inFront) return // again on onResume
+            if (!started) { main.postDelayed(this, 1000); return } // the desktop isn't drawing yet
+            var any = false
+            for (v in barGlass) if (v.visibility == android.view.View.VISIBLE) {
+                (v.background as? io.deskdroid.app.ui.FrostedGlass)?.capture(); any = true
+            }
+            if (any) main.postDelayed(this, BAR_REFRESH_MS)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Turned: the status bar hides in landscape and comes back upright.
+        systemBars((::menu.isInitialized && menu.visibility == android.view.View.VISIBLE) || appDrawerOpen)
+        fitSurface()
     }
 
     /** Touches and the mouse come in window coordinates; the desktop starts where its view does. */
