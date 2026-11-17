@@ -57,11 +57,6 @@ object Prefs {
     fun externalScale(c: Context) = prefs(c).getFloat("external_scale", 1f)
     fun setExternalScale(c: Context, s: Float) = prefs(c).edit().putFloat("external_scale", s).apply()
 
-    /** The DD menu's height as a share of the room it has, set by dragging its handle; 0 = the usual size. One for each orientation. */
-    fun menuHeight(c: Context, landscape: Boolean) = prefs(c).getFloat(if (landscape) "menu_height_land" else "menu_height", 0f)
-    fun setMenuHeight(c: Context, landscape: Boolean, f: Float) =
-        prefs(c).edit().putFloat(if (landscape) "menu_height_land" else "menu_height", f).apply()
-
     /** The phone's touchpad screen (desktop on a monitor) goes pure black after this many seconds without a touch; 0 = never. A tap wakes it. */
     fun touchpadBlackout(c: Context) = prefs(c).getInt("touchpad_blackout", 60)
     fun setTouchpadBlackout(c: Context, s: Int) = prefs(c).edit().putInt("touchpad_blackout", s).apply()
