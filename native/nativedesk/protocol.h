@@ -180,7 +180,10 @@ struct ndesk_msg {
         struct { float dx, dy; uint32_t wheel; } scroll;
         struct { uint32_t kind; int32_t id; float x, y; } touch;
         struct { float scale; } scale;
-        struct { float left, top, right, bottom, keyboard; } safe;
+        /* left, right: the cutout and rounded corners (panels dodge them sideways);
+         * top, bottom, bar_left, bar_right: Android's bars, kept on screen over the
+         * desktop ("Show Android bars"), which panels and windows keep out from under. */
+        struct { float left, top, right, bottom, keyboard, bar_left, bar_right; } safe;
         struct { uint32_t action; } action;
         struct { uint8_t kind, more; uint16_t len; int32_t a, b; char text[NDESK_TEXT_CHUNK]; } text;
     };

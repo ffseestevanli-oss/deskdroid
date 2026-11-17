@@ -47,6 +47,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 
 #include "protocol.h"
@@ -1126,6 +1127,8 @@ void NativeDeskBackend::text(const ndesk_msg &m)
 }
 
 float deskdroidSafePx[4] = {};
+// Android's status and navigation bars kept over the desktop: left, top, right, bottom.
+float deskdroidBarPx[4] = {};
 
 // ---- the phone's keyboard ------------------------------------------------------
 
@@ -1211,8 +1214,11 @@ void NativeDeskBackend::restoreDodged()
 QMargins deskdroidSafeMargins(const Output *output)
 {
     const qreal s = output ? output->scale() : 1;
-    // Sideways only: panels may still touch the top and bottom edges.
-    return QMargins(std::ceil(deskdroidSafePx[0] / s), 0, std::ceil(deskdroidSafePx[2] / s), 0);
+    // The cutouts sideways only: panels may still touch the top and bottom
+    // edges, unless Android's bars are kept there (see-through, over the
+    // wallpaper, which still reaches every edge).
+    return QMargins(std::ceil(std::max(deskdroidSafePx[0], deskdroidBarPx[0]) / s), std::ceil(deskdroidBarPx[1] / s),
+                    std::ceil(std::max(deskdroidSafePx[2], deskdroidBarPx[2]) / s), std::ceil(deskdroidBarPx[3] / s));
 }
 
 // Windows (maximized, placed) keep out of the same margins as the panels,
@@ -1224,7 +1230,13 @@ QMargins deskdroidWindowMargins(const Output *output)
         return QMargins();
     }
     const QSize px = output->pixelSize();
-    return px.width() > px.height() ? deskdroidSafeMargins(output) : QMargins();
+    if (px.width() > px.height()) {
+        return deskdroidSafeMargins(output);
+    }
+    // Upright: Android's kept bars only.
+    const qreal s = output->scale();
+    return QMargins(std::ceil(deskdroidBarPx[0] / s), std::ceil(deskdroidBarPx[1] / s),
+                    std::ceil(deskdroidBarPx[2] / s), std::ceil(deskdroidBarPx[3] / s));
 }
 
 void NativeDeskBackend::readMessages()
@@ -1308,10 +1320,13 @@ void NativeDeskBackend::readMessages()
         case NDESK_SAFE:
             // Where the cutout and rounded corners are: panels (layer shell)
             // and maximized windows keep out of it, see add-to-kwin.py.
+            // Android's bars, when they're kept on screen: the same.
             deskdroidSafePx[0] = m.safe.left;
-            deskdroidSafePx[1] = m.safe.top;
             deskdroidSafePx[2] = m.safe.right;
-            deskdroidSafePx[3] = m.safe.bottom;
+            deskdroidBarPx[0] = m.safe.bar_left;
+            deskdroidBarPx[1] = m.safe.top;
+            deskdroidBarPx[2] = m.safe.bar_right;
+            deskdroidBarPx[3] = m.safe.bottom;
             if (Workspace::self()) {
                 Workspace::self()->scheduleRearrange();
             }

@@ -23,7 +23,16 @@ import android.view.View
  * sheet draws it stretched back to size, which smooths it further.
  * Without a snapshot (the copy failed), the tint alone is nearly opaque.
  */
-class FrostedGlass(private val host: View, private val source: SurfaceView) : Drawable() {
+class FrostedGlass(
+    private val host: View,
+    private val source: SurfaceView,
+    /** The see-through colour over the blur (the DD menu's is fairly dark; Android's bars, light). */
+    private val tint: Int = TINT,
+    /** Without a snapshot: the colour alone. */
+    private val tintSolid: Int = TINT_SOLID,
+    /** The faint light line along the top edge. */
+    private val edge: Boolean = true,
+) : Drawable() {
     private var blurred: Bitmap? = null
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val tintPaint = Paint()
@@ -64,10 +73,10 @@ class FrostedGlass(private val host: View, private val source: SurfaceView) : Dr
             canvas.drawBitmap(bmp, null, dst, bitmapPaint)
             canvas.restore()
         }
-        tintPaint.color = if (bmp != null) TINT else TINT_SOLID
+        tintPaint.color = if (bmp != null) tint else tintSolid
         canvas.drawRect(r, tintPaint)
         // A faint light edge along the top, where the glass meets the desktop.
-        canvas.drawRect(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.top + host.resources.displayMetrics.density, edgePaint)
+        if (edge) canvas.drawRect(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.top + host.resources.displayMetrics.density, edgePaint)
     }
 
     /** Let go of the snapshot (the sheet closed). Not recycled: a drawn frame may still hold it. */
