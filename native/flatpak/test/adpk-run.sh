@@ -136,8 +136,8 @@ expect "...not once KWin's has gone" "$xout" "^vlc: X11 only, and this DeskDroid
 rm -f "$T/run/.X0-lock"
 # xwayland.sh: flatpak-cli's Xwayland with its paths, as KWin starts it.
 : > "$T/xwayland.txt"
-env -i HOME="$F" PATH=/usr/bin:/bin DESKDROID_LIBS="$L" DESKDROID_FLATPAK_CLI="$T/cli" sh "$HERE/../xwayland.sh" :0 -rootless -displayfd 3 3>/dev/null
-expect "xwayland.sh starts it for KWin, keyboard maps through dash" "$(cat "$T/xwayland.txt")" "^xargs: :0 -rootless -displayfd 3$" \
+env -i HOME="$F" PATH=/usr/bin:/bin DESKDROID_LIBS="$L" DESKDROID_FLATPAK_CLI="$T/cli" DESKDROID_GLIBC_RUN=" " sh "$HERE/../xwayland.sh" :0 -rootless -displayfd 3 3>/dev/null
+expect "xwayland.sh starts it for KWin, keyboard maps through dash" "$(cat "$T/xwayland.txt")" "^xargs: :0 -rootless -displayfd 3 -shm$" \
   "^XWAYLAND_NO_GLAMOR=1$" "^DDFLATPAK_MOUNTS=/bin/sh=$T/cli/usr/bin/sh;/var/lib/xkb=$F/flatpak-tmp/xkb$" "^DDFLATPAK_RUNTIME=$T/cli/usr$"
 expect "apps that draw through Wayland get no X server" "$(run kid3 2>&1 | grep -c '^DISPLAY=' || true)" "^0$"
 expect "...the same each start" "$(grep -c "^gtk-theme=" "$T/desk-config/glib-2.0/settings/keyfile")" "^1$"
