@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Description": "How the phone's screen works as a touchpad",
+        "Icon": "input-touchpad",
+        "Name": "Touchpad"
+    },
+    "X-KDE-Keywords": "touchpad,mouse,enhanced,enhanced touchpad mode,click,right click,drag,two finger,scroll,tap",
+    "X-KDE-System-Settings-Parent-Category": "pointing-devices",
+    "X-KDE-Weight": 1
+}

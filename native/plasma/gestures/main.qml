@@ -60,7 +60,7 @@ KCM.SimpleKCM {
             // Phone features, on or off (gesturemodule.h's switches).
             Item {
                 Kirigami.FormData.isSection: true
-                visible: kcm.switches.length > 0
+                visible: kcm.switches.length > 0 && kcm.gestures.length > 0
             }
             Repeater {
                 model: kcm.switches
@@ -68,7 +68,7 @@ KCM.SimpleKCM {
                     id: sw
                     required property var modelData
                     required property int index
-                    Kirigami.FormData.label: index === 0 ? "Phone features:" : ""
+                    Kirigami.FormData.label: index !== 0 ? "" : kcm.gestures.length > 0 ? "Phone features:" : "Touchpad:"
                     spacing: Kirigami.Units.smallSpacing
 
                     QQC2.CheckBox {

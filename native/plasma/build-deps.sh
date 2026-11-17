@@ -1065,9 +1065,10 @@ build_kcm_gestures() {
   kde_cmake "$s"
   find "$PREFIX/plugins" -name '*kcm_gestureswipes*' | grep -q .
   find "$PREFIX/plugins" -name '*kcm_gesturetaps*' | grep -q .
+  find "$PREFIX/plugins" -name '*kcm_deskdroidtouchpad*' | grep -q .
   test -e "$PREFIX/share/systemsettings/categories/settings-gestures.desktop"
 }
-inputs_kcm_gestures() { cat "$HERE"/gestures/*.* "$HERE"/gestures/CMakeLists.txt "$HERE"/gestures/swipes/* "$HERE"/gestures/taps/*; }
+inputs_kcm_gestures() { cat "$HERE"/gestures/*.* "$HERE"/gestures/CMakeLists.txt "$HERE"/gestures/swipes/* "$HERE"/gestures/taps/* "$HERE"/gestures/touchpad/*; }
 # The Steam Installation Assistant (steamassistant/): DeskDroid's own app,
 # bin/steam-assistant, in the party look with the phone app's fonts.
 build_steam_assistant() {
