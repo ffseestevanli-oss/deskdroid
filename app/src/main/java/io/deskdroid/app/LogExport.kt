@@ -85,10 +85,15 @@ object LogExport {
             // Steam through FEX (X86.kt, assets/x86): setup, the FEX check, FEX's server, Steam itself.
             listOf("x86/install.log", "x86/run/fex-check.log", "x86/run/fexserver.log", "x86/steam.log", "x86/apps.log")
                 .map { java.io.File(files, it) }.filter { it.exists() } +
-            // Steam's own logs ($HOME/.local/share/Steam/logs): why its client stopped
-            // (bootstrap = the updater and starter, console = the client, webhelper = its UI).
-            listOf("bootstrap_log.txt", "console_log.txt", "stderr.txt", "webhelper.txt", "cef_log.txt")
-                .map { java.io.File(files, ".local/share/Steam/logs/$it") }.filter { it.exists() } +
+            // Steam's own logs: why its client stopped (bootstrap = the updater and
+            // starter, console-linux = everything steam.sh and the client print after
+            // steam.sh hands its output to Steam's logger, webhelper = its UI). steam.sh
+            // logs into $HOME/.steam/steam/logs, which needn't be the same folder as
+            // $HOME/.local/share/Steam/logs; whichever exist are saved.
+            listOf(".steam/steam/logs", ".local/share/Steam/logs").flatMap { dir ->
+                listOf("console-linux.txt", "bootstrap_log.txt", "console_log.txt", "stderr.txt", "webhelper.txt", "cef_log.txt")
+                    .map { java.io.File(files, "$dir/$it") }
+            }.filter { it.exists() }.distinctBy { it.canonicalPath } +
             (java.io.File(files, "store/apps").listFiles()?.sortedBy { it.name }
                 ?.flatMap { listOf(java.io.File(it, "run.log"), java.io.File(it, "xwayland.log")) }
                 ?.filter { it.exists() } ?: emptyList()) +
