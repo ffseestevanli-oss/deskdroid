@@ -1729,6 +1729,9 @@ build_plasma_desktop_folder() {
   rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
   cp -r "$s/containments/desktop/package" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
   test -e "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
+  # Desktop widgets dragged onto a Widget Pager go into it.
+  python3 "$HERE/desktopcontainment/pager-drop.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
+  grep -q "ddPagerDrop" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
   # The desktop containment alone is Plasma's "Desktop" layout, which shows
   # no files; "Folder View" (org.kde.plasma.folder) is its metadata with
   # the desktop containment's files as its root.
