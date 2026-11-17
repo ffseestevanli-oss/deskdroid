@@ -1,0 +1,162 @@
+/*
+ * deskdroid-tmp.so: a /tmp for x86 programs on DeskDroid's native desktop
+ * (Steam and what it starts, run by FEX-Emu; steam-x86.sh preloads it with
+ * LD_PRELOAD=".../$LIB/deskdroid-tmp.so", so each program gets its own
+ * build). The app ships it built, as app/src/main/assets/x86/lib/<triple>/
+ * deskdroid-tmp.so, from (on x86-64 Linux with gcc-multilib):
+ *   fex/xtmp.sh
+ *
+ * Android has no /tmp, and FEX's x86 system can't make one: FEX looks for a
+ * path in the x86 system first, but makes new folders (mkdir), removes and
+ * renames files on Android's side, where / is read-only. Steam stops at its
+ * first step ("Steam cannot run. Please delete some /tmp/dumps* directories"),
+ * and keeps sockets and locks in /tmp later.
+ *
+ * Every path that is /tmp or under it (and /var/tmp) is taken to
+ * $DESKDROID_TMP instead (steam-x86.sh: the app's own temporary folder), in
+ * the C library calls that take a path, and in Unix socket addresses.
+ * Nothing else changes. Programs that make system calls themselves, not
+ * through these, still miss /tmp.
+ */
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/statvfs.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <utime.h>
+
+#define EXPORT __attribute__((visibility("default")))
+
+static const char *under(const char *path, const char *prefix) {
+    size_t n = strlen(prefix);
+    if (strncmp(path, prefix, n) != 0) return NULL;
+    if (path[n] == '\0' || path[n] == '/') return path + n;
+    return NULL;
+}
+
+/* path, or the same path under $DESKDROID_TMP (written into buf). */
+static const char *map(const char *path, char *buf) {
+    const char *rest, *tmp;
+    if (!path || path[0] != '/') return path;
+    if (!(rest = under(path, "/tmp")) && !(rest = under(path, "/var/tmp"))) return path;
+    tmp = getenv("DESKDROID_TMP");
+    if (!tmp || !*tmp) return path;
+    int n = snprintf(buf, PATH_MAX, "%s%s", tmp, rest);
+    return n > 0 && n < PATH_MAX ? buf : path;
+}
+
+#define REAL(ret, name, ...) \
+    static ret (*real)(__VA_ARGS__); \
+    if (!real) real = (ret (*)(__VA_ARGS__))dlsym(RTLD_NEXT, #name); \
+    if (!real) { errno = ENOSYS; return (ret)-1; }
+
+/* One path argument; the rest are passed on. */
+#define P1(ret, name, params, args, ...) \
+    EXPORT ret name params { char b[PATH_MAX]; REAL(ret, name, __VA_ARGS__); return real args; }
+
+#define MODE(flags) mode_t mode = 0; \
+    if ((flags) & (O_CREAT | O_TMPFILE)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
+
+EXPORT int open(const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, open, const char *, int, mode_t); return real(map(p, b), f, mode); }
+EXPORT int open64(const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, open64, const char *, int, mode_t); return real(map(p, b), f, mode); }
+EXPORT int openat(int d, const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, openat, int, const char *, int, mode_t); return real(d, map(p, b), f, mode); }
+EXPORT int openat64(int d, const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, openat64, int, const char *, int, mode_t); return real(d, map(p, b), f, mode); }
+P1(int, __open_2, (const char *p, int f), (map(p, b), f), const char *, int)
+P1(int, __open64_2, (const char *p, int f), (map(p, b), f), const char *, int)
+EXPORT int __openat_2(int d, const char *p, int f) { char b[PATH_MAX]; REAL(int, __openat_2, int, const char *, int); return real(d, map(p, b), f); }
+EXPORT int __openat64_2(int d, const char *p, int f) { char b[PATH_MAX]; REAL(int, __openat64_2, int, const char *, int); return real(d, map(p, b), f); }
+P1(int, creat, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
+P1(int, creat64, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
+
+EXPORT FILE *fopen(const char *p, const char *m) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *); if (!real) real = dlsym(RTLD_NEXT, "fopen"); return real(map(p, b), m); }
+EXPORT FILE *fopen64(const char *p, const char *m) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *); if (!real) real = dlsym(RTLD_NEXT, "fopen64"); return real(map(p, b), m); }
+EXPORT FILE *freopen(const char *p, const char *m, FILE *s) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *, FILE *); if (!real) real = dlsym(RTLD_NEXT, "freopen"); return real(map(p, b), m, s); }
+EXPORT FILE *freopen64(const char *p, const char *m, FILE *s) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *, FILE *); if (!real) real = dlsym(RTLD_NEXT, "freopen64"); return real(map(p, b), m, s); }
+EXPORT DIR *opendir(const char *p) { char b[PATH_MAX]; static DIR *(*real)(const char *); if (!real) real = dlsym(RTLD_NEXT, "opendir"); return real(map(p, b)); }
+
+/* stat and friends: the plain names (glibc 2.33 and later) and the older
+ * __xstat ones that programs built against older glibc call. */
+P1(int, stat, (const char *p, struct stat *s), (map(p, b), s), const char *, struct stat *)
+P1(int, stat64, (const char *p, struct stat64 *s), (map(p, b), s), const char *, struct stat64 *)
+P1(int, lstat, (const char *p, struct stat *s), (map(p, b), s), const char *, struct stat *)
+P1(int, lstat64, (const char *p, struct stat64 *s), (map(p, b), s), const char *, struct stat64 *)
+EXPORT int fstatat(int d, const char *p, struct stat *s, int f) { char b[PATH_MAX]; REAL(int, fstatat, int, const char *, struct stat *, int); return real(d, map(p, b), s, f); }
+EXPORT int fstatat64(int d, const char *p, struct stat64 *s, int f) { char b[PATH_MAX]; REAL(int, fstatat64, int, const char *, struct stat64 *, int); return real(d, map(p, b), s, f); }
+EXPORT int __xstat(int v, const char *p, struct stat *s) { char b[PATH_MAX]; REAL(int, __xstat, int, const char *, struct stat *); return real(v, map(p, b), s); }
+EXPORT int __xstat64(int v, const char *p, struct stat64 *s) { char b[PATH_MAX]; REAL(int, __xstat64, int, const char *, struct stat64 *); return real(v, map(p, b), s); }
+EXPORT int __lxstat(int v, const char *p, struct stat *s) { char b[PATH_MAX]; REAL(int, __lxstat, int, const char *, struct stat *); return real(v, map(p, b), s); }
+EXPORT int __lxstat64(int v, const char *p, struct stat64 *s) { char b[PATH_MAX]; REAL(int, __lxstat64, int, const char *, struct stat64 *); return real(v, map(p, b), s); }
+EXPORT int __fxstatat(int v, int d, const char *p, struct stat *s, int f) { char b[PATH_MAX]; REAL(int, __fxstatat, int, int, const char *, struct stat *, int); return real(v, d, map(p, b), s, f); }
+EXPORT int __fxstatat64(int v, int d, const char *p, struct stat64 *s, int f) { char b[PATH_MAX]; REAL(int, __fxstatat64, int, int, const char *, struct stat64 *, int); return real(v, d, map(p, b), s, f); }
+EXPORT int statx(int d, const char *p, int f, unsigned int m, struct statx *s) { char b[PATH_MAX]; REAL(int, statx, int, const char *, int, unsigned int, struct statx *); return real(d, map(p, b), f, m, s); }
+P1(int, statfs, (const char *p, struct statfs *s), (map(p, b), s), const char *, struct statfs *)
+P1(int, statfs64, (const char *p, struct statfs64 *s), (map(p, b), s), const char *, struct statfs64 *)
+P1(int, statvfs, (const char *p, struct statvfs *s), (map(p, b), s), const char *, struct statvfs *)
+P1(int, statvfs64, (const char *p, struct statvfs64 *s), (map(p, b), s), const char *, struct statvfs64 *)
+
+P1(int, access, (const char *p, int m), (map(p, b), m), const char *, int)
+EXPORT int faccessat(int d, const char *p, int m, int f) { char b[PATH_MAX]; REAL(int, faccessat, int, const char *, int, int); return real(d, map(p, b), m, f); }
+P1(int, mkdir, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
+EXPORT int mkdirat(int d, const char *p, mode_t m) { char b[PATH_MAX]; REAL(int, mkdirat, int, const char *, mode_t); return real(d, map(p, b), m); }
+P1(int, rmdir, (const char *p), (map(p, b)), const char *)
+P1(int, unlink, (const char *p), (map(p, b)), const char *)
+EXPORT int unlinkat(int d, const char *p, int f) { char b[PATH_MAX]; REAL(int, unlinkat, int, const char *, int); return real(d, map(p, b), f); }
+P1(int, chmod, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
+EXPORT int fchmodat(int d, const char *p, mode_t m, int f) { char b[PATH_MAX]; REAL(int, fchmodat, int, const char *, mode_t, int); return real(d, map(p, b), m, f); }
+P1(int, chown, (const char *p, uid_t u, gid_t g), (map(p, b), u, g), const char *, uid_t, gid_t)
+P1(int, lchown, (const char *p, uid_t u, gid_t g), (map(p, b), u, g), const char *, uid_t, gid_t)
+EXPORT int fchownat(int d, const char *p, uid_t u, gid_t g, int f) { char b[PATH_MAX]; REAL(int, fchownat, int, const char *, uid_t, gid_t, int); return real(d, map(p, b), u, g, f); }
+P1(int, truncate, (const char *p, off_t l), (map(p, b), l), const char *, off_t)
+P1(int, truncate64, (const char *p, off64_t l), (map(p, b), l), const char *, off64_t)
+P1(int, mkfifo, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
+P1(int, mknod, (const char *p, mode_t m, dev_t v), (map(p, b), m, v), const char *, mode_t, dev_t)
+P1(int, utime, (const char *p, const struct utimbuf *t), (map(p, b), t), const char *, const struct utimbuf *)
+P1(int, utimes, (const char *p, const struct timeval t[2]), (map(p, b), t), const char *, const struct timeval *)
+EXPORT int utimensat(int d, const char *p, const struct timespec t[2], int f) { char b[PATH_MAX]; REAL(int, utimensat, int, const char *, const struct timespec *, int); return real(d, map(p, b), t, f); }
+P1(ssize_t, readlink, (const char *p, char *o, size_t n), (map(p, b), o, n), const char *, char *, size_t)
+EXPORT ssize_t readlinkat(int d, const char *p, char *o, size_t n) { char b[PATH_MAX]; REAL(ssize_t, readlinkat, int, const char *, char *, size_t); return real(d, map(p, b), o, n); }
+EXPORT char *realpath(const char *p, char *o) { char b[PATH_MAX]; static char *(*real)(const char *, char *); if (!real) real = dlsym(RTLD_NEXT, "realpath"); return real(map(p, b), o); }
+
+/* Two paths. */
+EXPORT int rename(const char *a, const char *z) { char b[PATH_MAX], c[PATH_MAX]; REAL(int, rename, const char *, const char *); return real(map(a, b), map(z, c)); }
+EXPORT int renameat(int da, const char *a, int dz, const char *z) { char b[PATH_MAX], c[PATH_MAX]; REAL(int, renameat, int, const char *, int, const char *); return real(da, map(a, b), dz, map(z, c)); }
+EXPORT int renameat2(int da, const char *a, int dz, const char *z, unsigned int f) { char b[PATH_MAX], c[PATH_MAX]; REAL(int, renameat2, int, const char *, int, const char *, unsigned int); return real(da, map(a, b), dz, map(z, c), f); }
+EXPORT int link(const char *a, const char *z) { char b[PATH_MAX], c[PATH_MAX]; REAL(int, link, const char *, const char *); return real(map(a, b), map(z, c)); }
+EXPORT int linkat(int da, const char *a, int dz, const char *z, int f) { char b[PATH_MAX], c[PATH_MAX]; REAL(int, linkat, int, const char *, int, const char *, int); return real(da, map(a, b), dz, map(z, c), f); }
+/* A link's target is text it keeps: only an absolute /tmp target moves. */
+EXPORT int symlink(const char *a, const char *z) { char b[PATH_MAX], c[PATH_MAX]; REAL(int, symlink, const char *, const char *); return real(map(a, b), map(z, c)); }
+EXPORT int symlinkat(const char *a, int d, const char *z) { char b[PATH_MAX], c[PATH_MAX]; REAL(int, symlinkat, const char *, int, const char *); return real(map(a, b), d, map(z, c)); }
+
+/* Unix sockets named by a path under /tmp (not abstract ones). */
+static const struct sockaddr *map_addr(const struct sockaddr *a, socklen_t *len, struct sockaddr_un *out) {
+    const struct sockaddr_un *u = (const struct sockaddr_un *)a;
+    char path[sizeof u->sun_path + 1], b[PATH_MAX];
+    if (!a || a->sa_family != AF_UNIX || *len <= offsetof(struct sockaddr_un, sun_path) || !u->sun_path[0]) return a;
+    size_t n = *len - offsetof(struct sockaddr_un, sun_path);
+    if (n > sizeof u->sun_path) n = sizeof u->sun_path;
+    memcpy(path, u->sun_path, n);
+    path[n] = '\0';
+    const char *m = map(path, b);
+    if (m == path || strlen(m) >= sizeof out->sun_path) return a;
+    memset(out, 0, sizeof *out);
+    out->sun_family = AF_UNIX;
+    strcpy(out->sun_path, m);
+    *len = offsetof(struct sockaddr_un, sun_path) + strlen(m) + 1;
+    return (const struct sockaddr *)out;
+}
+
+EXPORT int bind(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, bind, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); return real(s, a, l); }
+EXPORT int connect(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, connect, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); return real(s, a, l); }

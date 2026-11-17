@@ -46,7 +46,8 @@ object X86 {
     private const val ROOTFS = "deskdroid-x86-rootfs.tar.zst"
     // The rootfs unpacks to about 4 GB; the download is kept until it's unpacked.
     private const val NEED_BYTES = 6_000_000_000L
-    private val SCRIPTS = listOf("deskdroid-steam", "steam-x86.sh", "deskdroid-xroot.so")
+    private val SCRIPTS = listOf("deskdroid-steam", "steam-x86.sh", "deskdroid-xroot.so",
+        "lib/x86_64-linux-gnu/deskdroid-tmp.so", "lib/i386-linux-gnu/deskdroid-tmp.so")
 
     fun dir(c: Context) = File(c.filesDir, "x86")
     private fun fexDir(c: Context) = File(dir(c), "fex")
@@ -76,7 +77,7 @@ object X86 {
         try {
             val bin = File(dir(c), "bin").apply { mkdirs() }
             for (name in SCRIPTS) {
-                val f = File(bin, name)
+                val f = File(bin, name).apply { parentFile?.mkdirs() }
                 c.assets.open("x86/$name").use { input -> f.outputStream().use { input.copyTo(it) } }
                 f.setExecutable(true, false)
             }
