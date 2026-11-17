@@ -43,6 +43,9 @@
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
+#include <sys/time.h>
+#include <sys/xattr.h>
+#include <utime.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -208,6 +211,32 @@ int mkdir(const char *p, mode_t m) { char b[PATH_MAX]; REAL(mkdir); return real_
 int mkdirat(int d, const char *p, mode_t m) { char b[PATH_MAX]; REAL(mkdirat); return real_mkdirat(d, map(p, b), m); }
 int rename(const char *o, const char *n) { char b1[PATH_MAX], b2[PATH_MAX]; REAL(rename); return real_rename(map(o, b1), map(n, b2)); }
 int renameat(int od, const char *o, int nd, const char *n) { char b1[PATH_MAX], b2[PATH_MAX]; REAL(renameat); return real_renameat(od, map(o, b1), nd, map(n, b2)); }
+
+/* Everything else that takes a path: extended attributes (Python's
+ * shutil.copy2 lists them on the file it copies: reTux copying its data out
+ * of /app), permissions, owners and times (copystat), sizes, links.  */
+ssize_t listxattr(const char *p, char *l, size_t n) { char b[PATH_MAX]; REAL(listxattr); return real_listxattr(map(p, b), l, n); }
+ssize_t llistxattr(const char *p, char *l, size_t n) { char b[PATH_MAX]; REAL(llistxattr); return real_llistxattr(map(p, b), l, n); }
+ssize_t getxattr(const char *p, const char *k, void *v, size_t n) { char b[PATH_MAX]; REAL(getxattr); return real_getxattr(map(p, b), k, v, n); }
+ssize_t lgetxattr(const char *p, const char *k, void *v, size_t n) { char b[PATH_MAX]; REAL(lgetxattr); return real_lgetxattr(map(p, b), k, v, n); }
+int setxattr(const char *p, const char *k, const void *v, size_t n, int f) { char b[PATH_MAX]; REAL(setxattr); return real_setxattr(map(p, b), k, v, n, f); }
+int lsetxattr(const char *p, const char *k, const void *v, size_t n, int f) { char b[PATH_MAX]; REAL(lsetxattr); return real_lsetxattr(map(p, b), k, v, n, f); }
+int removexattr(const char *p, const char *k) { char b[PATH_MAX]; REAL(removexattr); return real_removexattr(map(p, b), k); }
+int lremovexattr(const char *p, const char *k) { char b[PATH_MAX]; REAL(lremovexattr); return real_lremovexattr(map(p, b), k); }
+int chmod(const char *p, mode_t m) { char b[PATH_MAX]; REAL(chmod); return real_chmod(map(p, b), m); }
+int fchmodat(int d, const char *p, mode_t m, int f) { char b[PATH_MAX]; REAL(fchmodat); return real_fchmodat(d, map(p, b), m, f); }
+int chown(const char *p, uid_t u, gid_t g) { char b[PATH_MAX]; REAL(chown); return real_chown(map(p, b), u, g); }
+int lchown(const char *p, uid_t u, gid_t g) { char b[PATH_MAX]; REAL(lchown); return real_lchown(map(p, b), u, g); }
+int fchownat(int d, const char *p, uid_t u, gid_t g, int f) { char b[PATH_MAX]; REAL(fchownat); return real_fchownat(d, map(p, b), u, g, f); }
+int utime(const char *p, const struct utimbuf *t) { char b[PATH_MAX]; REAL(utime); return real_utime(map(p, b), t); }
+int utimes(const char *p, const struct timeval t[2]) { char b[PATH_MAX]; REAL(utimes); return real_utimes(map(p, b), t); }
+int lutimes(const char *p, const struct timeval t[2]) { char b[PATH_MAX]; REAL(lutimes); return real_lutimes(map(p, b), t); }
+int utimensat(int d, const char *p, const struct timespec t[2], int f) { char b[PATH_MAX]; REAL(utimensat); return real_utimensat(d, map(p, b), t, f); }
+int truncate(const char *p, off_t n) { char b[PATH_MAX]; REAL(truncate); return real_truncate(map(p, b), n); }
+int truncate64(const char *p, off64_t n) { char b[PATH_MAX]; REAL(truncate64); return real_truncate64(map(p, b), n); }
+int symlink(const char *t, const char *p) { char b[PATH_MAX]; REAL(symlink); return real_symlink(t, map(p, b)); }
+int symlinkat(const char *t, int d, const char *p) { char b[PATH_MAX]; REAL(symlinkat); return real_symlinkat(t, d, map(p, b)); }
+int mkfifo(const char *p, mode_t m) { char b[PATH_MAX]; REAL(mkfifo); return real_mkfifo(map(p, b), m); }
 
 /* mkstemp and the like open the file inside glibc, where open() above
  * doesn't see it: make the name at the mapped path, then copy the random

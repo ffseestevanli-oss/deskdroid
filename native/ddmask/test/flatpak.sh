@@ -44,6 +44,12 @@ expect "/app reaches the app's files" "$out" "/app/share/probe/data fopen=app-da
 expect "/usr reaches the runtime's files" "$out" "/usr/share/probe/data fopen=runtime-data $ALL"
 expect "/etc reaches the runtime's /etc" "$out" "/etc/xdg/proberc fopen=runtime-etc $ALL"
 
+echo scratch-data > "$APP/share/probe/scratch"
+out="$(run "$APP/bin/probe" copystat:/app/share/probe/scratch)"
+expect "attributes, mode, times and size of /app files (Python's shutil.copy2)" "$out" \
+  "copystat listxattr=yes chmod=yes utimensat=yes truncate=yes"
+expect "...on the app's own file" "$(cat "$APP/share/probe/scratch")" "^scra$"
+
 out="$(run "$APP/bin/probe" /etc/hostname)"
 expect "/etc the runtime lacks stays the system's" "$out" "/etc/hostname fopen=[^n]"
 
