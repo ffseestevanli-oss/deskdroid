@@ -188,13 +188,43 @@ object NativeDesk {
         else Prefs.nativeScale(c).takeIf { it > 0f }
             ?: ((c.resources.displayMetrics.density / 1.75f * 4).toInt().coerceIn(4, 12) / 4f)
 
-    /** The monitor's next scale (the Scale button on the phone's touchpad screen and the menu), applied now. */
+    /** The monitor's next scale (the Scale button on the phone's touchpad screen), applied now. */
     fun nextExternalScale(c: android.content.Context): Float {
         val i = (EXTERNAL_SCALES.indexOf(Prefs.externalScale(c)) + 1) % EXTERNAL_SCALES.size
-        Prefs.setExternalScale(c, EXTERNAL_SCALES[i])
+        return setExternalScale(c, EXTERNAL_SCALES[i])
+    }
+
+    private fun setExternalScale(c: android.content.Context, s: Float): Float {
+        Prefs.setExternalScale(c, s)
         if (running && onMonitor) nativeSetScale(desktopScale(c))
-        AppLog.i("Native desktop: monitor scale ${scaleText(EXTERNAL_SCALES[i])}")
-        return EXTERNAL_SCALES[i]
+        AppLog.i("Native desktop: monitor scale ${scaleText(s)}")
+        return s
+    }
+
+    /**
+     * The DD menu's Scale [-] and [+]: one step down (dir -1) or up (+1) from
+     * the scale in use, applied now. The phone's automatic scale counts as
+     * the value it works out to, so - and + go either way from it; Auto
+     * itself comes back with a tap on the value. False at either end.
+     */
+    fun stepScale(c: android.content.Context, dir: Int): Boolean {
+        val steps = if (onMonitor) EXTERNAL_SCALES else SCALES.filter { it > 0f }
+        val now = desktopScale(c)
+        val next = (if (dir > 0) steps.firstOrNull { it > now + 0.001f } else steps.lastOrNull { it < now - 0.001f })
+            ?: return false
+        if (onMonitor) { setExternalScale(c, next); return true }
+        Prefs.setNativeScale(c, next)
+        if (running) nativeSetScale(desktopScale(c))
+        AppLog.i("Native desktop: scale ${scaleText(next)}")
+        return true
+    }
+
+    /** The phone's scale back to automatic (from the screen's density), applied now. */
+    fun autoScale(c: android.content.Context) {
+        if (onMonitor) return
+        Prefs.setNativeScale(c, 0f)
+        if (running) nativeSetScale(desktopScale(c))
+        AppLog.i("Native desktop: scale automatic (${scaleText(desktopScale(c))})")
     }
 
     fun scaleText(s: Float) = "%.2f".format(java.util.Locale.ROOT, s).trimEnd('0').trimEnd('.') + "×"
@@ -2335,19 +2365,22 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     private lateinit var menu: FrameLayout
     private lateinit var panel: LinearLayout
+    /** The sheet's frosted-glass background: the desktop behind it, blurred. */
+    private lateinit var glass: io.deskdroid.app.ui.FrostedGlass
 
     private fun buildMenu(): android.view.View {
         menu = FrameLayout(this).apply {
-            setBackgroundColor(0x55000000)
+            setBackgroundColor(0x40000000)
             visibility = android.view.View.GONE
             setOnClickListener { showMenu(false) } // a tap outside the sheet closes it
         }
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(io.deskdroid.app.ui.Party.PANEL)
-            elevation = dp(16f)
+            // See-through, so no elevation: its shadow would show through the glass.
             isClickable = true // touches don't fall through to the desktop
         }
+        glass = io.deskdroid.app.ui.FrostedGlass(panel, surfaceView)
+        panel.background = glass
         menu.addView(panel, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL))
         return menu
     }
@@ -2365,12 +2398,16 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         panel.removeAllViews()
         panel.setPadding(dp(16), dp(10), dp(16), dp(14))
 
-        // A grab handle, like a bottom sheet.
-        panel.addView(android.view.View(this).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(2f); setColor(P.BORDER)
-            }
-        }, LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
+        // A grab handle, like a bottom sheet: drag it to make the sheet taller
+        // or shorter (down past its smallest closes it).
+        panel.addView(FrameLayout(this).apply {
+            addView(android.view.View(context).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(2f); setColor(0xFF4A4A66.toInt())
+                }
+            }, FrameLayout.LayoutParams(dp(48), dp(4), android.view.Gravity.CENTER))
+            setOnTouchListener(::dragHandle)
+        }, LinearLayout.LayoutParams(-1, dp(24)).apply { topMargin = -dp(8) })
         panel.addView(ui.row {
             addView(ui.text("DESKDROID", 15f).apply { typeface = P.orbitron(context); letterSpacing = 0.08f })
             spacer()
@@ -2387,16 +2424,10 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             views.forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
         }
 
-        val scaleTile = ui.tile(scaleLabel(), P.YELLOW) {}
-        scaleTile.setOnClickListener {
-            // On a monitor: the monitor's own scale.
-            if (NativeDesk.onMonitor) { NativeDesk.nextExternalScale(this); scaleTile.text = scaleLabel(); return@setOnClickListener }
-            val i = (SCALES.indexOf(Prefs.nativeScale(this)) + 1) % SCALES.size
-            Prefs.setNativeScale(this, SCALES[i])
-            scaleTile.text = scaleLabel()
-            // Applied now: KWin lays the desktop out again at the new scale.
-            if (started) NativeDesk.nativeSetScale(NativeDesk.desktopScale(this))
-        }
+        // [-] Scale 2.0 [+]: a step down or up (on a monitor, the monitor's
+        // own scale). Applied now: KWin lays the desktop out again, and the
+        // glass takes a new picture of it. A tap on the value goes back to Auto.
+        val scaleTile = scaleStepper(ui)
         val sections = listOf(
             section("Touchscreen mode",
                 io.deskdroid.app.ui.Segmented(ui, Prefs.TOUCH_MODE_LABELS,
@@ -2516,14 +2547,83 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         panel.addView(ui.row(6) { session.forEach { addView(ui.weight(it)) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
 
-        // A fixed height, about half the screen (most of it when the screen is
-        // wide and short); the settings scroll inside it.
+        // About half the screen (most of it when the screen is wide and
+        // short), or the height the handle was dragged to; the settings
+        // scroll inside it.
         val dm = resources.displayMetrics
         (panel.layoutParams as FrameLayout.LayoutParams).apply {
             width = if (wide) minOf(dp(720), dm.widthPixels) else -1
-            height = (dm.heightPixels * if (dm.heightPixels > dm.widthPixels) 0.5f else 0.85f).toInt()
+            height = menuHeight()
         }
         panel.requestLayout()
+    }
+
+    private val landscape get() = resources.displayMetrics.let { it.widthPixels > it.heightPixels }
+    /** The room the sheet has: the screen, less the system bars (the menu's padding). */
+    private fun menuRoom() = (if (menu.visibility == android.view.View.VISIBLE && menu.height > 0) menu.height
+        else resources.displayMetrics.heightPixels) - menu.paddingTop - menu.paddingBottom
+    private fun menuMinHeight() = minOf(dp(260), menuRoom())
+    private fun menuHeight(): Int {
+        val saved = Prefs.menuHeight(this, landscape)
+        val dm = resources.displayMetrics
+        val h = if (saved > 0f) (menuRoom() * saved).toInt()
+                else (dm.heightPixels * if (landscape) 0.85f else 0.5f).toInt()
+        return h.coerceIn(menuMinHeight(), menuRoom())
+    }
+
+    private var dragY = 0f
+    private var dragH = 0
+    /** The handle: the sheet follows the finger up to full height; below its smallest it slides away, and closes if let go far enough down. */
+    @Suppress("UNUSED_PARAMETER")
+    private fun dragHandle(v: android.view.View, e: MotionEvent): Boolean {
+        val lp = panel.layoutParams as FrameLayout.LayoutParams
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { dragY = e.rawY; dragH = panel.height; panel.animate().cancel() }
+            MotionEvent.ACTION_MOVE -> {
+                val want = (dragH + dragY - e.rawY).toInt()
+                val min = menuMinHeight()
+                val h = want.coerceIn(min, menuRoom())
+                panel.translationY = (min - want).coerceAtLeast(0).toFloat()
+                if (h != lp.height) { lp.height = h; panel.requestLayout() }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (panel.translationY > dp(72f)) showMenu(false)
+                else {
+                    panel.animate().translationY(0f).setDuration(120).start()
+                    Prefs.setMenuHeight(this, landscape, lp.height.toFloat() / menuRoom())
+                }
+            }
+        }
+        return true
+    }
+
+    private fun scaleStepper(ui: io.deskdroid.app.ui.Ui): android.view.View {
+        val P = io.deskdroid.app.ui.Party
+        lateinit var minus: android.widget.TextView
+        lateinit var plus: android.widget.TextView
+        lateinit var value: android.widget.TextView
+        fun refresh() {
+            value.text = scaleLabel()
+            val now = NativeDesk.desktopScale(this)
+            val steps = if (NativeDesk.onMonitor) listOf(1f, 3f) else SCALES.filter { it > 0f }
+            minus.alpha = if (now > steps.first() + 0.001f) 1f else 0.35f
+            plus.alpha = if (now < steps.last() - 0.001f) 1f else 0.35f
+        }
+        fun changed() { refresh(); main.postDelayed({ if (menu.visibility == android.view.View.VISIBLE) glass.capture() }, 500) }
+        minus = ui.outlineButton("−", P.YELLOW, P.YELLOW) { if (NativeDesk.stepScale(this, -1)) changed() }
+        plus = ui.outlineButton("+", P.YELLOW, P.YELLOW) { if (NativeDesk.stepScale(this, +1)) changed() }
+        value = ui.text("", 14f, P.TEXT, 700).apply {
+            gravity = android.view.Gravity.CENTER
+            minHeight = dp(44)
+            setOnClickListener { if (!NativeDesk.onMonitor && Prefs.nativeScale(context) != 0f) { NativeDesk.autoScale(context); changed() } }
+        }
+        listOf(minus, plus).forEach { it.textSize = 20f }
+        refresh()
+        return ui.row(8) {
+            addView(minus, LinearLayout.LayoutParams(dp(56), dp(44)))
+            addView(value, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(plus, LinearLayout.LayoutParams(dp(56), dp(44)))
+        }
     }
 
     /** Up to 10 phone apps: tap opens one, long press takes it off, + adds one. */
@@ -2842,7 +2942,16 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         if (Prefs.keepAwake(this)) window.addFlags(flag) else window.clearFlags(flag)
     }
 
-    private fun scaleLabel() = if (NativeDesk.onMonitor) "Monitor scale ${NativeDesk.scaleText(Prefs.externalScale(this))}" else Prefs.nativeScale(this).let { if (it == 0f) "Scale: auto" else "Scale ${"%.2f".format(it).trimEnd('0').trimEnd('.')}×" }
+    /** "Scale 2.0", "Scale 1.25", "Scale 1.75 (auto)", "Monitor scale 1.0". */
+    private fun scaleLabel(): String {
+        val s = NativeDesk.desktopScale(this)
+        val n = "%.2f".format(java.util.Locale.ROOT, s).trimEnd('0').let { if (it.endsWith('.')) it + "0" else it }
+        return when {
+            NativeDesk.onMonitor -> "Monitor scale $n"
+            Prefs.nativeScale(this) == 0f -> "Scale $n (auto)"
+            else -> "Scale $n"
+        }
+    }
 
     /**
      * While the DD menu is open Android's status and navigation bars show
@@ -2901,12 +3010,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             softKeyboard(false) // the sheet takes the keyboard's place
             releaseMouse() // the mouse can reach the sheet
             fillMenu()
+            glass.capture() // the desktop behind the glass, blurred
             menu.visibility = android.view.View.VISIBLE
             panel.translationY = resources.displayMetrics.heightPixels.toFloat()
             panel.animate().translationY(0f).setDuration(200).start()
         } else if (menu.visibility == android.view.View.VISIBLE) {
             panel.animate().translationY(panel.height.toFloat()).setDuration(150)
-                .withEndAction { menu.visibility = android.view.View.GONE }.start()
+                .withEndAction { menu.visibility = android.view.View.GONE; glass.clear() }.start()
         }
     }
 
