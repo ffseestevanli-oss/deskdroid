@@ -93,6 +93,41 @@ KCM.SimpleKCM {
                     }
                 }
             }
+
+            // Numbers (gesturemodule.h's NumberInfo): a spin box each.
+            Repeater {
+                model: kcm.numbers
+                delegate: ColumnLayout {
+                    id: num
+                    required property var modelData
+                    Kirigami.FormData.label: modelData.label + ":"
+                    spacing: Kirigami.Units.smallSpacing
+
+                    QQC2.SpinBox {
+                        id: spin
+                        from: num.modelData.min
+                        to: num.modelData.max
+                        editable: true
+                        value: kcm.numbered[num.modelData.id] ?? from
+                        textFromValue: (v, locale) => v + num.modelData.suffix
+                        valueFromText: (t, locale) => parseInt(t)
+                        onValueModified: kcm.setNumber(num.modelData.id, value)
+                        Connections {
+                            target: kcm
+                            function onAssignedChanged() { spin.value = kcm.numbered[num.modelData.id] ?? spin.from }
+                        }
+                    }
+                    QQC2.Label {
+                        Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+                        Layout.bottomMargin: Kirigami.Units.smallSpacing
+                        text: num.modelData.hint
+                        visible: text.length > 0
+                        wrapMode: Text.WordWrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                    }
+                }
+            }
         }
     }
 }

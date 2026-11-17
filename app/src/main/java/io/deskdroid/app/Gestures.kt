@@ -67,6 +67,16 @@ object Gestures {
         PRIVATE_SPACE to true,
     )
 
+    // Numbers (the file's numbers), also in System Settings › Gestures (gesturemodule.h's NumberInfo).
+    const val BOTTOM_GRACE = "bottom_grace" // dp: how far up from the very bottom a bottom-edge swipe may start
+
+    /** Default, lowest and highest. */
+    val NUMBERS = mapOf(BOTTOM_GRACE to Triple(32, 8, 120))
+    @Volatile private var numbers: Map<String, Int> = NUMBERS.mapValues { it.value.first }
+
+    /** A number from the file, or its default. */
+    fun number(id: String): Int = numbers[id] ?: NUMBERS[id]?.first ?: 0
+
     /** The Private Space is in the app drawer only, not in Plasma's menus. */
     fun privateSpaceInDrawer() = switch(APP_DRAWER_ON) && switch(PRIVATE_SPACE)
     @Volatile private var switches: Map<String, Boolean> = SWITCH_DEFAULTS
@@ -104,6 +114,7 @@ object Gestures {
         val f = File(c.filesDir, FILE)
         val m = HashMap(DEFAULTS)
         val sw = HashMap(SWITCH_DEFAULTS)
+        val num = HashMap(NUMBERS.mapValues { it.value.first })
         try {
             if (f.exists()) {
                 val o = JSONObject(f.readText())
@@ -112,6 +123,7 @@ object Gestures {
                     if (a in ACTIONS) m[g] = a
                 }
                 for (k in SWITCH_DEFAULTS.keys) if (o.opt(k) is Boolean) sw[k] = o.getBoolean(k)
+                for ((k, d) in NUMBERS) (o.opt(k) as? Number)?.let { num[k] = it.toInt().coerceIn(d.second, d.third) }
             }
         } catch (e: Exception) {
             AppLog.i("Gestures: couldn't read $FILE: $e")
@@ -119,5 +131,6 @@ object Gestures {
         if (m != actions) AppLog.i("Gestures: " + m.entries.sortedBy { it.key }.joinToString { "${it.key}=${it.value}" })
         actions = m
         switches = sw
+        numbers = num
     }
 }

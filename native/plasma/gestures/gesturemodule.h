@@ -34,6 +34,17 @@ struct SwitchInfo {
     bool defaultOn;
 };
 
+// A number setting (a spin box under the switches), saved as a JSON number.
+struct NumberInfo {
+    QString id;
+    QString label;
+    QString hint;
+    int min;
+    int max;
+    int defaultValue;
+    QString suffix; // the unit after the number, like " dp"
+};
+
 class GestureModule : public KQuickConfigModule
 {
     Q_OBJECT
@@ -43,15 +54,22 @@ class GestureModule : public KQuickConfigModule
     Q_PROPERTY(QVariantMap assigned READ assigned NOTIFY assignedChanged)
     Q_PROPERTY(QVariantList switches MEMBER m_switchList CONSTANT)
     Q_PROPERTY(QVariantMap switched READ switched NOTIFY assignedChanged)
+    Q_PROPERTY(QVariantList numbers MEMBER m_numberList CONSTANT)
+    Q_PROPERTY(QVariantMap numbered READ numbered NOTIFY assignedChanged)
 
 public:
     GestureModule(QObject *parent, const KPluginMetaData &data, const QString &intro, const QList<GestureInfo> &gestures,
-                  const QList<SwitchInfo> &switches = {})
+                  const QList<SwitchInfo> &switches = {}, const QList<NumberInfo> &numbers = {})
         : KQuickConfigModule(parent, data)
         , m_intro(intro)
         , m_gestures(gestures)
         , m_switches(switches)
+        , m_numbers(numbers)
     {
+        for (const NumberInfo &n : numbers) {
+            m_numberList << QVariantMap{{QStringLiteral("id"), n.id}, {QStringLiteral("label"), n.label}, {QStringLiteral("hint"), n.hint},
+                                        {QStringLiteral("min"), n.min}, {QStringLiteral("max"), n.max}, {QStringLiteral("suffix"), n.suffix}};
+        }
         for (const SwitchInfo &s : switches) {
             m_switchList << QVariantMap{{QStringLiteral("id"), s.id}, {QStringLiteral("label"), s.label}, {QStringLiteral("hint"), s.hint}};
         }
@@ -95,6 +113,24 @@ public:
         return m;
     }
 
+    QVariantMap numbered() const
+    {
+        QVariantMap m;
+        for (auto it = m_num.cbegin(); it != m_num.cend(); ++it) {
+            m.insert(it.key(), it.value());
+        }
+        return m;
+    }
+
+    Q_INVOKABLE void setNumber(const QString &id, int value)
+    {
+        if (!m_num.contains(id) || m_num.value(id) == value) {
+            return;
+        }
+        m_num[id] = value;
+        changed();
+    }
+
     Q_INVOKABLE void setSwitch(const QString &id, bool on)
     {
         if (!m_on.contains(id) || m_on.value(id) == on) {
@@ -126,8 +162,14 @@ public:
             const QJsonValue v = o.value(s.id);
             m_on[s.id] = v.isBool() ? v.toBool() : s.defaultOn;
         }
+        m_num.clear();
+        for (const NumberInfo &n : std::as_const(m_numbers)) {
+            const QJsonValue v = o.value(n.id);
+            m_num[n.id] = v.isDouble() ? qBound(n.min, v.toInt(), n.max) : n.defaultValue;
+        }
         m_saved = m_assigned;
         m_savedOn = m_on;
+        m_savedNum = m_num;
         changed();
     }
 
@@ -141,12 +183,16 @@ public:
         for (auto it = m_on.cbegin(); it != m_on.cend(); ++it) {
             o.insert(it.key(), it.value());
         }
+        for (auto it = m_num.cbegin(); it != m_num.cend(); ++it) {
+            o.insert(it.key(), it.value());
+        }
         QSaveFile f(path());
         if (f.open(QIODevice::WriteOnly)) {
             f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
             if (f.commit()) {
                 m_saved = m_assigned;
                 m_savedOn = m_on;
+                m_savedNum = m_num;
             }
         }
         changed();
@@ -159,6 +205,9 @@ public:
         }
         for (const SwitchInfo &s : std::as_const(m_switches)) {
             m_on[s.id] = s.defaultOn;
+        }
+        for (const NumberInfo &n : std::as_const(m_numbers)) {
+            m_num[n.id] = n.defaultValue;
         }
         changed();
     }
@@ -190,7 +239,10 @@ private:
         for (const SwitchInfo &s : std::as_const(m_switches)) {
             isDefault = isDefault && m_on.value(s.id) == s.defaultOn;
         }
-        setNeedsSave(m_assigned != m_saved || m_on != m_savedOn);
+        for (const NumberInfo &n : std::as_const(m_numbers)) {
+            isDefault = isDefault && m_num.value(n.id) == n.defaultValue;
+        }
+        setNeedsSave(m_assigned != m_saved || m_on != m_savedOn || m_num != m_savedNum);
         setRepresentsDefaults(isDefault);
         Q_EMIT assignedChanged();
     }
@@ -206,4 +258,8 @@ private:
     QVariantList m_switchList;
     QMap<QString, bool> m_on;
     QMap<QString, bool> m_savedOn;
+    QList<NumberInfo> m_numbers;
+    QVariantList m_numberList;
+    QMap<QString, int> m_num;
+    QMap<QString, int> m_savedNum;
 };
