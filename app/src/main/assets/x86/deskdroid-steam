@@ -292,7 +292,9 @@ echo "=== $(date) deskdroid-steam: $(uname -srm), FEX $(cat "$X86/fex/share/desk
 if [ -d "$X86/rootfs/etc" ] && [ -d "$X86/bin/lib" ]; then
   pre="$X86/bin/\$LIB/deskdroid-tmp.so"
   [ "$(cat "$X86/rootfs/etc/ld.so.preload" 2>/dev/null)" = "$pre" ] || echo "$pre" >"$X86/rootfs/etc/ld.so.preload"
-  { : >"$HOME/.cache/deskdroid-x86-tmp/deskdroid-tmp-steam.log"; } 2>/dev/null
+  # Steam's programs' notes (fex/xtmp.c): the last ones stay, for Save log.
+  tl="$HOME/.cache/deskdroid-x86-tmp/deskdroid-tmp-steam.log"
+  if [ -f "$tl" ] && [ "$(wc -l <"$tl")" -gt 600 ]; then tail -n 300 "$tl" >"$tl.new" && mv "$tl.new" "$tl"; fi
 fi
 start=$(wc -l <"$LOG")
 x86 run "$@" >>"$LOG" 2>&1

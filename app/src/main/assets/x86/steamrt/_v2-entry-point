@@ -47,8 +47,9 @@ log "no container on Android: running $1 directly (runtime files: ${files:-none}
 case "$1" in
   */steamwebhelper_sniper_wrap.sh)
     w="${1%/*}/steamwebhelper"
+    [ -f "$w" ] || w="${1%/*}/../steamrt64/steamwebhelper"
     if [ -f "$w" ] && command -v ldd >/dev/null 2>&1; then
-      miss=$(LD_LIBRARY_PATH="${1%/*}:$path" ldd "$w" 2>/dev/null | grep 'not found' | tr -s ' \t\n' ' ')
+      miss=$(LD_LIBRARY_PATH="${w%/*}:${1%/*}:$path" ldd "$w" 2>/dev/null | grep 'not found' | tr -s ' \t\n' ' ')
       [ -n "$miss" ] && log "steamwebhelper would miss:$miss"
     fi ;;
 esac

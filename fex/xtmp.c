@@ -32,6 +32,7 @@
 #include <limits.h>
 #include <semaphore.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -79,6 +80,39 @@ static const char *tmp_dir(void) {
     }
     return found[0] ? found : NULL;
 }
+
+/*
+ * Steam's own programs (steam, steamwebhelper...) note what they do with
+ * shared memory, semaphores and Unix sockets in <tmp>/deskdroid-tmp-steam.log,
+ * which DeskDroid's Save log shows: how Steam's client and its web helper
+ * find each other is otherwise invisible under FEX (no strace).
+ */
+static int trace_on;
+static long trace_start;
+static void tlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void tlog(const char *fmt, ...) {
+    if (!trace_on) return;
+    int e = errno;
+    const char *t = tmp_dir();
+    char p[PATH_MAX], line[1024];
+    if (!t) return;
+    snprintf(p, sizeof p, "%s/deskdroid-tmp-steam.log", t);
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    int n = snprintf(line, sizeof line, "%ld.%03d pid %d: ", (long)tv.tv_sec, (int)(tv.tv_usec / 1000), (int)getpid());
+    va_list ap;
+    va_start(ap, fmt);
+    n += vsnprintf(line + n, sizeof line - n - 1, fmt, ap);
+    va_end(ap);
+    if (n > (int)sizeof line - 2) n = sizeof line - 2;
+    line[n++] = '\n';
+    static int (*ropen)(const char *, int, ...);
+    if (!ropen) ropen = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
+    int fd = ropen ? ropen(p, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600) : -1;
+    if (fd >= 0) { if (write(fd, line, n) < 0) {} close(fd); }
+    errno = e;
+}
+#define ERRSTR(failed) ((failed) ? strerror(errno) : "ok")
 
 /* path, or the same path under $DESKDROID_TMP (written into buf). */
 static const char *map(const char *path, char *buf) {
@@ -192,8 +226,16 @@ static const struct sockaddr *map_addr(const struct sockaddr *a, socklen_t *len,
     return (const struct sockaddr *)out;
 }
 
-EXPORT int bind(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, bind, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); return real(s, a, l); }
-EXPORT int connect(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, connect, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); return real(s, a, l); }
+static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, int r);
+EXPORT int bind(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, bind, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("bind", a, l, r); return r; }
+static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, int r) {
+    if (!trace_on || !a || a->sa_family != AF_UNIX || l <= offsetof(struct sockaddr_un, sun_path)) return;
+    const struct sockaddr_un *u = (const struct sockaddr_un *)a;
+    int n = (int)(l - offsetof(struct sockaddr_un, sun_path));
+    if (u->sun_path[0]) tlog("%s %.*s: %s", what, n, u->sun_path, ERRSTR(r != 0 && errno != EINPROGRESS));
+    else tlog("%s @%.*s: %s", what, n - 1, u->sun_path + 1, ERRSTR(r != 0 && errno != EINPROGRESS));
+}
+EXPORT int connect(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, connect, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("connect", a, l, r); return r; }
 
 /* POSIX shared memory and named semaphores: files in $DESKDROID_TMP/shm, as
  * the C library keeps them in /dev/shm ("sem." before a semaphore's name). */
@@ -211,8 +253,10 @@ static int shm_path(const char *name, const char *prefix, char *out) {
 
 EXPORT int shm_open(const char *name, int flags, mode_t mode) {
     char p[PATH_MAX];
-    if (shm_path(name, "", p)) return -1;
-    return open(p, flags | O_NOFOLLOW | O_CLOEXEC, mode);
+    if (shm_path(name, "", p)) { tlog("shm_open %s: %s", name ? name : "(null)", strerror(errno)); return -1; }
+    int fd = open(p, flags | O_NOFOLLOW | O_CLOEXEC, mode);
+    tlog("shm_open %s flags %#x: %s", name, flags, ERRSTR(fd < 0));
+    return fd;
 }
 
 EXPORT int shm_unlink(const char *name) {
@@ -224,19 +268,25 @@ EXPORT int shm_unlink(const char *name) {
 /* A named semaphore is a sem_t in a shared mapping of its file. The one that
  * makes the file sets its value (sem_init, shared between processes); until
  * then it reads as a semaphore at 0. */
+static sem_t *sem_open_(const char *name, int flags, mode_t mode, unsigned int value);
 EXPORT sem_t *sem_open(const char *name, int flags, ...) {
-    char p[PATH_MAX];
     mode_t mode = 0;
     unsigned int value = 0;
-    int fd = -1, made = 0;
     if (flags & O_CREAT) {
         va_list ap;
         va_start(ap, flags);
         mode = va_arg(ap, mode_t);
         value = va_arg(ap, unsigned int);
         va_end(ap);
-        if (value > SEM_VALUE_MAX) { errno = EINVAL; return SEM_FAILED; }
     }
+    sem_t *r = sem_open_(name, flags, mode, value);
+    tlog("sem_open %s flags %#x value %u: %s", name, flags, value, ERRSTR(r == SEM_FAILED));
+    return r;
+}
+static sem_t *sem_open_(const char *name, int flags, mode_t mode, unsigned int value) {
+    char p[PATH_MAX];
+    int fd = -1, made = 0;
+    if ((flags & O_CREAT) && value > SEM_VALUE_MAX) { errno = EINVAL; return SEM_FAILED; }
     if (shm_path(name, "sem.", p)) return SEM_FAILED;
     for (int tries = 0; fd < 0 && tries < 10; tries++) {
         fd = open(p, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
@@ -360,11 +410,76 @@ static const char *shm_fallback(char *buf, size_t size) {
     return buf;
 }
 
+#include <sys/ipc.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
+/* The emulation under other names, with the traced calls around it. */
+#define shmget sysv_shmget
+#define shmat sysv_shmat
+#define shmdt sysv_shmdt
+#define shmctl sysv_shmctl
+#define semget sysv_semget
+#define semop sysv_semop
+#define semtimedop sysv_semtimedop
+#define semctl sysv_semctl
+#undef EXPORT
+#define EXPORT static
 #include "../native/ddmask/sysv-ipc.c"
+#undef EXPORT
+#define EXPORT __attribute__((visibility("default")))
+#undef shmget
+#undef shmat
+#undef shmdt
+#undef shmctl
+#undef semget
+#undef semop
+#undef semtimedop
+#undef semctl
 
-/* Steam's own programs note that the library is in them, in
- * <tmp>/deskdroid-tmp-steam.log (DeskDroid's Save log shows it), and
- * DESKDROID_TMP_VERBOSE=1 says so on stderr for every program. */
+EXPORT int shmget(key_t key, size_t size, int flg) {
+    int r = sysv_shmget(key, size, flg);
+    tlog("shmget key %#x size %lu flags %#o: %d %s", (unsigned)key, (unsigned long)size, flg, r, ERRSTR(r < 0));
+    return r;
+}
+EXPORT void *shmat(int id, const void *addr, int flg) {
+    void *r = sysv_shmat(id, addr, flg);
+    if (r == (void *)-1) tlog("shmat %d: %s", id, strerror(errno));
+    return r;
+}
+EXPORT int shmdt(const void *addr) { return sysv_shmdt(addr); }
+EXPORT int shmctl(int id, int cmd, struct shmid_ds *buf) {
+    int r = sysv_shmctl(id, cmd, buf);
+    if (r < 0) tlog("shmctl %d cmd %d: %s", id, cmd, strerror(errno));
+    return r;
+}
+EXPORT int semget(key_t key, int nsems, int flg) {
+    int r = sysv_semget(key, nsems, flg);
+    tlog("semget key %#x nsems %d flags %#o: %d %s", (unsigned)key, nsems, flg, r, ERRSTR(r < 0));
+    return r;
+}
+/* Waits that fail, or that take over two seconds, are worth a line. */
+EXPORT int semtimedop(int id, struct sembuf *sops, size_t nsops, const struct timespec *timeout) {
+    time_t t0 = trace_on ? time(NULL) : 0;
+    int r = sysv_semtimedop(id, sops, nsops, timeout);
+    if (trace_on && ((r < 0 && errno != EAGAIN && errno != EINTR) || time(NULL) - t0 > 2))
+        tlog("semop %d (op %d on %d%s): %s after %lds", id, nsops ? sops[0].sem_op : 0, nsops ? sops[0].sem_num : 0,
+             timeout ? ", timed" : "", ERRSTR(r < 0), (long)(time(NULL) - t0));
+    return r;
+}
+EXPORT int semop(int id, struct sembuf *sops, size_t nsops) { (void)sysv_semop; return semtimedop(id, sops, nsops, NULL); }
+EXPORT int semctl(int id, int num, int cmd, ...) {
+    union ddmask_semun arg = { 0 };
+    va_list ap;
+    va_start(ap, cmd);
+    arg = va_arg(ap, union ddmask_semun);
+    va_end(ap);
+    int r = sysv_semctl(id, num, cmd, arg);
+    if (r < 0) tlog("semctl %d num %d cmd %d: %s", id, num, cmd, strerror(errno));
+    return r;
+}
+
+/* Steam's own programs start their notes (tlog) here; DESKDROID_TMP_VERBOSE=1
+ * names every program on stderr. */
 __attribute__((constructor)) static void xtmp_hello(void) {
     char exe[PATH_MAX];
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
@@ -375,14 +490,22 @@ __attribute__((constructor)) static void xtmp_hello(void) {
     const char *v = getenv("DESKDROID_TMP_VERBOSE");
     if (v && *v == '1')
         fprintf(stderr, "deskdroid-tmp: in %s (%d-bit), /tmp is %s\n", exe, (int)sizeof(void *) * 8, t ? t : "(not found)");
-    if (t && strncmp(base, "steam", 5) == 0) {
-        char p[PATH_MAX];
-        snprintf(p, sizeof p, "%s/deskdroid-tmp-steam.log", t);
-        FILE *f = fopen(p, "a");
+    if (t && strncmp(base, "steam", 5) == 0 && strncmp(base, "steam-runtime", 13) != 0) {
+        trace_on = 1;
+        trace_start = (long)time(NULL);
+        const char *type = "";
+        char cmd[512] = "";
+        FILE *f = fopen("/proc/self/cmdline", "r");
         if (f) {
-            fprintf(f, "%ld pid %d %d-bit %s%s\n", (long)time(NULL), (int)getpid(), (int)sizeof(void *) * 8, exe,
-                    getenv("DESKDROID_TMP") ? "" : " (environment without DESKDROID_TMP)");
+            size_t k = fread(cmd, 1, sizeof cmd - 1, f);
             fclose(f);
+            for (size_t i = 0; i + 7 < k; i++) if (i == 0 || !cmd[i - 1]) if (!strncmp(cmd + i, "--type=", 7)) type = cmd + i;
         }
+        tlog("start %d-bit %s %s%s", (int)sizeof(void *) * 8, exe, type, getenv("DESKDROID_TMP") ? "" : " (environment without DESKDROID_TMP)");
     }
+}
+
+/* Left by itself (exit, or main returning); a killed program leaves no line. */
+__attribute__((destructor)) static void xtmp_bye(void) {
+    if (trace_on) tlog("exit after %lds", (long)time(NULL) - trace_start);
 }
