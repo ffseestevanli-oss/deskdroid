@@ -154,9 +154,11 @@ void ViPER::process(float *buffer, uint32_t size) {
             this->adaptiveBuffer.SetGain(this->gainL, this->gainR);
         }
 
-        for (uint32_t i = 0; i < tmpBufSize * 2; i += 2) {
-            tmpBuf[i] = this->softwareLimiters[0].Process(tmpBuf[i]);
-            tmpBuf[i + 1] = this->softwareLimiters[1].Process(tmpBuf[i + 1]);
+        if (this->softwareLimiterEnabled) {
+            for (uint32_t i = 0; i < tmpBufSize * 2; i += 2) {
+                tmpBuf[i] = this->softwareLimiters[0].Process(tmpBuf[i]);
+                tmpBuf[i + 1] = this->softwareLimiters[1].Process(tmpBuf[i + 1]);
+            }
         }
 
         if (!this->adaptiveBuffer.PopFrames(buffer, tmpBufSize)) {

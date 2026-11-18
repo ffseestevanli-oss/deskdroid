@@ -182,6 +182,28 @@ ApplicationWindow {
             columnSpacing: 14
             rowSpacing: 14
 
+            // The output limiter: how hard it holds back loud peaks (bass hits).
+            Card {
+                id: limCard
+                Layout.columnSpan: grid.columns
+                title: "Output limiter"
+                subtitle: "Stops loud bass hits from clipping. The stronger it is, the more the rest of the music ducks under each hit"
+                note: v("limiter.strength") === 0 ? "Off: loud peaks clip instead of ducking (lower Bass gain or Output volume if it crackles)" : ""
+                DDChoice {
+                    id: limChoice
+                    readonly property var levels: [0, 25, 50, 100]
+                    options: ["Off", "Low", "Med", "High"]
+                    Binding on current { value: limChoice.levels.indexOf(v("limiter.strength")) }
+                    onPicked: i => viper.set("limiter.strength", limChoice.levels[i])
+                }
+                DDSlider {
+                    label: "Strength"; from: 0; to: 100; stepSize: 1
+                    value: v("limiter.strength")
+                    format: x => x === 0 ? "Off" : Math.round(x) + " %"
+                    onMoved: x => viper.set("limiter.strength", Math.round(x))
+                }
+            }
+
             // The equalizer across the whole width, with the master fader on its left.
             Card {
                 id: eqCard
