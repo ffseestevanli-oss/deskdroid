@@ -182,11 +182,124 @@ ApplicationWindow {
             columnSpacing: 14
             rowSpacing: 14
 
+            // The equalizer across the whole width, with the master fader on its left.
+            Card {
+                id: eqCard
+                Layout.columnSpan: grid.columns
+                title: "FIR equalizer"; key: "eq.enable"
+                subtitle: "10 bands, ±12 dB, with the master output fader"
+                DDChoice {
+                    options: win.eqPresets.map(p => p[0])
+                    current: v("eq.preset")
+                    onPicked: i => {
+                        var m = { "eq.preset": i }
+                        for (var b = 0; b < 10; b++) m["eq.band" + b] = win.eqPresets[i][1][b]
+                        viper.setMany(m)
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 250
+                    Layout.topMargin: 6
+                    spacing: 0
+
+                    // Master: the output volume (the same as Master limiter's).
+                    ColumnLayout {
+                        Layout.preferredWidth: 72
+                        Layout.fillHeight: true
+                        spacing: 4
+                        Text { text: Math.round(ms.value) + " %"; color: Theme.text; font.family: Theme.body; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignHCenter }
+                        Slider {
+                            id: ms
+                            orientation: Qt.Vertical
+                            Layout.fillHeight: true; Layout.alignment: Qt.AlignHCenter
+                            from: 10; to: 200; stepSize: 1; snapMode: Slider.SnapAlways
+                            Binding on value { value: v("master.volume"); when: !ms.pressed }
+                            onMoved: viper.set("master.volume", value)
+                            background: Item {
+                                x: ms.leftPadding + ms.availableWidth / 2 - 5; y: ms.topPadding
+                                width: 10; height: ms.availableHeight
+                                Rectangle { anchors.fill: parent; color: Theme.empty; border.color: Theme.borderSoft }
+                                Item {
+                                    width: parent.width; clip: true
+                                    y: ms.visualPosition * parent.height; height: parent.height - y
+                                    Rectangle {
+                                        width: parent.width; height: ms.availableHeight; y: -parent.y
+                                        gradient: Gradient {
+                                            GradientStop { position: 0.0; color: Theme.rainbow[0] }
+                                            GradientStop { position: 0.5; color: Theme.magentaText }
+                                            GradientStop { position: 1.0; color: Theme.magenta }
+                                        }
+                                    }
+                                }
+                                // 100 %: no change
+                                Rectangle { width: parent.width + 8; x: -4; height: 1; y: parent.height * (1 - 90 / 190); color: Theme.dim }
+                            }
+                            handle: Rectangle {
+                                x: ms.leftPadding + ms.availableWidth / 2 - width / 2
+                                y: ms.topPadding + ms.visualPosition * (ms.availableHeight - height)
+                                width: 30; height: 16; color: ms.pressed ? Theme.magentaHi : Theme.magenta; border.color: Theme.magentaText
+                            }
+                        }
+                        Text { text: "MASTER"; color: Theme.magentaText; font.family: Theme.heading; font.pixelSize: 10; font.letterSpacing: 1; Layout.alignment: Qt.AlignHCenter }
+                    }
+                    Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; Layout.leftMargin: 10; Layout.rightMargin: 10; color: Theme.border }
+
+                    Repeater {
+                        model: 10
+                        ColumnLayout {
+                            id: band
+                            required property int index
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 30
+                            Layout.preferredWidth: 40  // the same for every band, so they spread evenly
+                            Layout.fillHeight: true
+                            spacing: 4
+                            Text { text: (bs.value > 0 ? "+" : "") + (bs.value / 100).toFixed(1); color: Theme.magentaText; font.family: Theme.body; font.pixelSize: 11; Layout.alignment: Qt.AlignHCenter }
+                            Slider {
+                                id: bs
+                                orientation: Qt.Vertical
+                                Layout.fillHeight: true; Layout.fillWidth: true; Layout.alignment: Qt.AlignHCenter
+                                from: -1200; to: 1200; stepSize: 50; snapMode: Slider.SnapAlways
+                                Binding on value { value: v("eq.band" + band.index); when: !bs.pressed }
+                                onMoved: viper.set("eq.band" + band.index, value)
+                                background: Item {
+                                    x: bs.leftPadding + bs.availableWidth / 2 - 3; y: bs.topPadding
+                                    width: 6; height: bs.availableHeight
+                                    Rectangle { anchors.fill: parent; color: Theme.empty; border.color: Theme.borderSoft }
+                                    Rectangle { width: parent.width + 8; x: -4; height: 1; y: parent.height / 2; color: Theme.dim }
+                                    Rectangle {
+                                        width: parent.width
+                                        readonly property real mid: parent.height / 2
+                                        readonly property real pos: bs.visualPosition * parent.height
+                                        y: Math.min(mid, pos); height: Math.abs(mid - pos)
+                                        color: Theme.rainbow[band.index % 7]
+                                        opacity: eqCard.on ? 1 : 0.35
+                                    }
+                                }
+                                handle: Rectangle {
+                                    x: bs.leftPadding + bs.availableWidth / 2 - width / 2
+                                    y: bs.topPadding + bs.visualPosition * (bs.availableHeight - height)
+                                    width: 22; height: 12; color: bs.pressed ? Theme.magentaHi : Theme.magenta; border.color: Theme.magentaText
+                                }
+                            }
+                            Text { text: win.eqBands[band.index] + (band.index < 5 ? " Hz" : ""); color: Theme.dim; font.family: Theme.body; font.pixelSize: 11; Layout.alignment: Qt.AlignHCenter }
+                        }
+                    }
+                }
+            }
+
             ColumnLayout {
                 Layout.fillWidth: true; Layout.alignment: Qt.AlignTop
                 Layout.preferredWidth: 1
                 spacing: 14
 
+                Card {
+                    title: "ViPER bass"; key: "bass.enable"
+                    DDChoice { label: "Mode"; options: ["Natural bass", "Pure bass +", "Subwoofer"]; current: v("bass.mode"); onPicked: i => viper.set("bass.mode", i) }
+                    DDSlider { label: "Speaker size"; from: 15; to: 300; value: v("bass.freq"); format: x => Math.round(x) + " Hz"; onMoved: x => viper.set("bass.freq", x) }
+                    DDSlider { label: "Bass gain"; from: 0; to: 600; stepSize: 5; value: v("bass.gain"); format: x => "×" + (x / 100).toFixed(2); onMoved: x => viper.set("bass.gain", x) }
+                }
                 Card {
                     title: "Master limiter"
                     subtitle: "Output volume, balance and the final limiter"
@@ -221,63 +334,6 @@ ApplicationWindow {
                     DDSlider { label: "Strength"; from: 0; to: 100; value: v("spectrum.strength"); format: x => Math.round(x) + " %"; onMoved: x => viper.set("spectrum.strength", x) }
                 }
                 Card {
-                    id: eqCard
-                    title: "FIR equalizer"; key: "eq.enable"
-                    DDChoice {
-                        options: win.eqPresets.map(p => p[0])
-                        current: v("eq.preset")
-                        onPicked: i => {
-                            var m = { "eq.preset": i }
-                            for (var b = 0; b < 10; b++) m["eq.band" + b] = win.eqPresets[i][1][b]
-                            viper.setMany(m)
-                        }
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 190
-                        spacing: 2
-                        Repeater {
-                            model: 10
-                            ColumnLayout {
-                                id: band
-                                required property int index
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                spacing: 2
-                                Text { text: (bs.value > 0 ? "+" : "") + (bs.value / 100).toFixed(1); color: Theme.magentaText; font.family: Theme.body; font.pixelSize: 11; Layout.alignment: Qt.AlignHCenter }
-                                Slider {
-                                    id: bs
-                                    orientation: Qt.Vertical
-                                    Layout.fillHeight: true; Layout.alignment: Qt.AlignHCenter
-                                    from: -1200; to: 1200; stepSize: 50; snapMode: Slider.SnapAlways
-                                    Binding on value { value: v("eq.band" + band.index); when: !bs.pressed }
-                                    onMoved: viper.set("eq.band" + band.index, value)
-                                    background: Item {
-                                        x: bs.leftPadding + bs.availableWidth / 2 - 3; y: bs.topPadding
-                                        width: 6; height: bs.availableHeight
-                                        Rectangle { anchors.fill: parent; color: Theme.empty; border.color: Theme.borderSoft }
-                                        Rectangle { width: parent.width; height: 1; y: parent.height / 2; color: Theme.dim }
-                                        Rectangle {
-                                            width: parent.width
-                                            readonly property real mid: parent.height / 2
-                                            readonly property real pos: bs.visualPosition * parent.height
-                                            y: Math.min(mid, pos); height: Math.abs(mid - pos)
-                                            color: Theme.rainbow[band.index % 7]
-                                            opacity: eqCard.on ? 1 : 0.35
-                                        }
-                                    }
-                                    handle: Rectangle {
-                                        x: bs.leftPadding + bs.availableWidth / 2 - width / 2
-                                        y: bs.topPadding + bs.visualPosition * (bs.availableHeight - height)
-                                        width: 20; height: 12; color: bs.pressed ? Theme.magentaHi : Theme.magenta; border.color: Theme.magentaText
-                                    }
-                                }
-                                Text { text: win.eqBands[band.index]; color: Theme.dim; font.family: Theme.body; font.pixelSize: 11; Layout.alignment: Qt.AlignHCenter }
-                            }
-                        }
-                    }
-                }
-                Card {
                     title: "Convolver"; key: "conv.enable"
                     subtitle: "Plays everything through an impulse response (a room, a speaker, a headphone)"
                     RowLayout {
@@ -300,6 +356,25 @@ ApplicationWindow {
                 Layout.preferredWidth: 1
                 spacing: 14
 
+                Card {
+                    title: "Dynamic system"; key: "dynsys.enable"
+                    subtitle: "Bass and dynamics tuned to your device"
+                    ComboBox {
+                        id: devBox
+                        Layout.fillWidth: true; implicitWidth: 200; implicitHeight: 30
+                        model: win.devices.map(d => d[0])
+                        currentIndex: v("dynsys.device")
+                        font.family: Theme.body
+                        background: Chamfer { fill: Theme.button; stroke: Theme.border; cut: 7 }
+                        contentItem: Text { leftPadding: 10; text: devBox.displayText; color: Theme.text; font: devBox.font; verticalAlignment: Text.AlignVCenter }
+                        onActivated: i => {
+                            var d = win.devices[i]
+                            viper.setMany({ "dynsys.device": i, "dynsys.xlow": d[1], "dynsys.xhigh": d[2], "dynsys.ylow": d[3],
+                                            "dynsys.yhigh": d[4], "dynsys.sidex": d[5], "dynsys.sidey": d[6] })
+                        }
+                    }
+                    DDSlider { label: "Strength"; value: v("dynsys.strength"); format: x => Math.round(x) + " %"; onMoved: x => viper.set("dynsys.strength", x) }
+                }
                 Card {
                     title: "Field surround"; key: "field.enable"
                     DDSlider { label: "Surround strength"; from: 0; to: 800; value: v("field.widen"); format: x => Math.round(x) + " %"; onMoved: x => viper.set("field.widen", x) }
@@ -325,33 +400,8 @@ ApplicationWindow {
                     DDSlider { label: "Dry signal"; value: v("reverb.dry"); format: x => Math.round(x) + " %"; onMoved: x => viper.set("reverb.dry", x) }
                 }
                 Card {
-                    title: "Dynamic system"; key: "dynsys.enable"
-                    subtitle: "Bass and dynamics tuned to your device"
-                    ComboBox {
-                        id: devBox
-                        Layout.fillWidth: true; implicitWidth: 200; implicitHeight: 30
-                        model: win.devices.map(d => d[0])
-                        currentIndex: v("dynsys.device")
-                        font.family: Theme.body
-                        background: Chamfer { fill: Theme.button; stroke: Theme.border; cut: 7 }
-                        contentItem: Text { leftPadding: 10; text: devBox.displayText; color: Theme.text; font: devBox.font; verticalAlignment: Text.AlignVCenter }
-                        onActivated: i => {
-                            var d = win.devices[i]
-                            viper.setMany({ "dynsys.device": i, "dynsys.xlow": d[1], "dynsys.xhigh": d[2], "dynsys.ylow": d[3],
-                                            "dynsys.yhigh": d[4], "dynsys.sidex": d[5], "dynsys.sidey": d[6] })
-                        }
-                    }
-                    DDSlider { label: "Strength"; value: v("dynsys.strength"); format: x => Math.round(x) + " %"; onMoved: x => viper.set("dynsys.strength", x) }
-                }
-                Card {
                     title: "Tube simulator (6N1J)"; key: "tube.enable"
                     subtitle: "Warm valve-amp colour"
-                }
-                Card {
-                    title: "ViPER bass"; key: "bass.enable"
-                    DDChoice { label: "Mode"; options: ["Natural bass", "Pure bass +", "Subwoofer"]; current: v("bass.mode"); onPicked: i => viper.set("bass.mode", i) }
-                    DDSlider { label: "Speaker size"; from: 15; to: 300; value: v("bass.freq"); format: x => Math.round(x) + " Hz"; onMoved: x => viper.set("bass.freq", x) }
-                    DDSlider { label: "Bass gain"; from: 0; to: 600; stepSize: 5; value: v("bass.gain"); format: x => "×" + (x / 100).toFixed(2); onMoved: x => viper.set("bass.gain", x) }
                 }
                 Card {
                     title: "ViPER clarity"; key: "clarity.enable"
