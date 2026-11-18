@@ -27,7 +27,7 @@ jobs:
       # glibc for ddmask (native/glibc): built with the cross compiler, kept in a
       # cache keyed on its sources, tested under qemu.
       - name: Install the glibc cross compiler
-        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-aarch64-linux-gnu g++-aarch64-linux-gnu bison gawk qemu-user
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-aarch64-linux-gnu g++-aarch64-linux-gnu bison flex gawk qemu-user python3-mako python3-yaml
       - uses: actions/cache@v4
         with:
           path: ~/.cache/deskdroid/glibc

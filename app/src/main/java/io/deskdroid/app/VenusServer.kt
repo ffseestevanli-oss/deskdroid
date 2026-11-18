@@ -60,7 +60,9 @@ object VenusServer {
      * programs (Flathub apps, native/flatpak/adpk-run.sh) bring their own Venus
      * driver (libdd_vulkan_virtio.so) instead of the rootfs's.
      */
-    fun startServer(c: Context, paths: Paths, socket: File, venus: Boolean = true, log: (Process) -> Unit): Process? {
+    fun startServer(c: Context, paths: Paths, socket: File, venus: Boolean = true,
+                    extraEnv: Map<String, String> = emptyMap(), label: String = "Android's GLES",
+                    log: (Process) -> Unit): Process? {
         // virgl (OpenGL over Android's GLES, the driver KWin draws with) needs
         // no render server and no memory mode.
         val mode = if (venus) memoryMode(c, paths) else "dmabuf"
@@ -78,7 +80,7 @@ object VenusServer {
         link.delete()
         if (renderServer.exists()) Os.symlink(renderServer.path, link.path)
 
-        AppLog.i(if (venus) "Starting Venus server (${describeMemory(mode)} memory)" else "Starting virgl server (Android's GLES)")
+        AppLog.i(if (venus) "Starting Venus server (${describeMemory(mode)} memory)" else "Starting virgl server ($label)")
         val args = if (venus) listOf(server.path, "--venus", "--socket-path", socket.path)
             else listOf(server.path, "--socket-path", socket.path)
         val p = ProcessBuilder(args)
@@ -90,6 +92,8 @@ object VenusServer {
                     // Its OpenGL and GLSL levels in the app's log ("gl_version 32 - es
                     // profile", "GLSL feature level"): what Linux apps can be offered.
                     put("VIRGL_LOG_LEVEL", "info")
+                    // GpuBackend.serverEnv: the GL layer's libraries, Legacy mode, quirks.
+                    putAll(extraEnv)
                 }
             }.start()
         log(p)

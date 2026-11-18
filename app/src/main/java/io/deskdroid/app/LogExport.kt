@@ -24,7 +24,10 @@ object LogExport {
         "DeskDroid ${BuildConfig.VERSION_NAME}\n" +
             "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
             "Saved " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "\n\n" +
-            AppLog.text() + "\n" + helperLogs(c)
+            AppLog.text() + "\n" + gpu(c) + helperLogs(c)
+
+    /** Which graphics backend runs and what the GPU's Vulkan driver offers (GpuBackend). */
+    private fun gpu(c: Context): String = try { GpuBackend.summary(c) } catch (e: Exception) { "\n== GPU: ($e)\n" }
 
     /** Saves the log to Downloads and to $HOME/deskdroid-log.txt. Any thread. */
     fun save(c: Context): Result {

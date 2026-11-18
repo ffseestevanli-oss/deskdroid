@@ -439,6 +439,16 @@ if [ "${DESKDROID_GPU:-}" = software ]; then
 elif [ -S "$R/virgl.sock" ]; then
   export GALLIUM_DRIVER=virpipe LIBGL_ALWAYS_SOFTWARE=1 VTEST_SOCKET_NAME="$R/virgl.sock"
   gpu="GPU (virgl on Android's GLES)"
+  # What the server draws with and the FPS overlay, from Display Settings
+  # (the app's GpuBackend.kt writes gpu.env each time the server starts).
+  if [ -f "$R/gpu.env" ]; then
+    while IFS= read -r kv; do
+      case "$kv" in
+        GALLIUM_HUD=*) [ -n "${GALLIUM_HUD:-}" ] || export "$kv" ;;
+        DESKDROID_GPU_BACKEND=zink) gpu="GPU (DeskDroid GL layer: Zink on the phone's Vulkan driver)" ;;
+      esac
+    done < "$R/gpu.env"
+  fi
 elif [ -S "$R/venus.sock" ] && [ -e "$L/libdd_vulkan_virtio.so" ]; then
   icd="$F/flatpak-tmp/venus_icd.json"
   printf '{"file_format_version": "1.0.0", "ICD": {"library_path": "%s", "api_version": "1.3.305"}}\n' \
