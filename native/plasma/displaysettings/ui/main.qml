@@ -38,7 +38,9 @@ KCM.SimpleKCM {
 
         QQC2.ComboBox {
             id: monitorScale
-            Kirigami.FormData.label: i18nc("@label:listbox", "Monitor:")
+            Kirigami.FormData.label: kcm.onMonitor && kcm.monitorName.length > 0
+                ? i18nc("@label:listbox", "%1:", kcm.monitorName) : i18nc("@label:listbox", "Monitor:")
+            enabled: kcm.onMonitor
             model: kcm.monitorScales
             textRole: "label"
             valueRole: "value"
@@ -50,8 +52,8 @@ KCM.SimpleKCM {
         QQC2.Label {
             Layout.maximumWidth: Kirigami.Units.gridUnit * 22
             text: kcm.onMonitor
-                ? i18n("The desktop is on a monitor now. Its scale goes back to 100% each time a monitor connects.")
-                : i18n("Used while the desktop is on a monitor. It goes back to 100% each time a monitor connects.")
+                ? i18n("This monitor keeps the scale you pick each time it connects. A monitor you haven't set gets 100% at 1080p, 150% at 1440p and 200% at 4K.")
+                : i18n("Connect a monitor to set its scale. Each monitor keeps the scale you pick; one you haven't set gets 100% at 1080p, 150% at 1440p and 200% at 4K.")
             wrapMode: Text.WordWrap
             opacity: 0.7
             font: Kirigami.Theme.smallFont
@@ -117,5 +119,33 @@ KCM.SimpleKCM {
             opacity: 0.7
             font: Kirigami.Theme.smallFont
         }
+
+        Kirigami.Separator {
+            Kirigami.FormData.isSection: true
+        }
+
+        QQC2.Button {
+            id: resetButton
+            icon.name: "edit-reset"
+            text: i18nc("@action:button", "Reset all scaling")
+            onClicked: resetDialog.open()
+        }
+        QQC2.Label {
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+            text: i18np("Just in case: the phone goes back to Automatic, and the one remembered monitor goes back to its default.",
+                        "Just in case: the phone goes back to Automatic, and all %1 remembered monitors go back to their defaults.",
+                        kcm.rememberedMonitors)
+            wrapMode: Text.WordWrap
+            opacity: 0.7
+            font: Kirigami.Theme.smallFont
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: resetDialog
+        title: i18nc("@title:window", "Reset all scaling?")
+        subtitle: i18n("Every monitor's remembered scale is forgotten, and the phone's scale goes back to Automatic.")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: kcm.resetAllScaling()
     }
 }

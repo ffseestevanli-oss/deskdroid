@@ -6,6 +6,11 @@
 //   MonitorScale=1        a monitor's own scale (back to 1 when one connects)
 //   AutoScale=1.75        read only: what automatic works out to on this phone
 //   OnMonitor=false       read only: the desktop is on a monitor now
+//   MonitorName=...       read only: the monitor in use
+//   RememberedMonitors=2  read only: monitors with a remembered scale (by EDID,
+//                         app/.../MonitorScales.kt)
+//   ResetScaling=<ms>     Reset all scaling: a new value asks the app to forget
+//                         every monitor's scale and the phone's
 //
 //   [Graphics]  written by the page, read by the app's GPU code
 //   Backend=auto|virgl|zink|turnip|software
@@ -21,6 +26,8 @@
 #include <KQuickConfigModule>
 #include <KSharedConfig>
 
+#include <QDateTime>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -39,6 +46,8 @@ class DisplaySettings : public KQuickConfigModule
     Q_PROPERTY(double monitorScale READ monitorScale WRITE setMonitorScale NOTIFY changed)
     Q_PROPERTY(double autoScale MEMBER m_autoScale NOTIFY changed)
     Q_PROPERTY(bool onMonitor MEMBER m_onMonitor NOTIFY changed)
+    Q_PROPERTY(QString monitorName MEMBER m_monitorName NOTIFY changed)
+    Q_PROPERTY(int rememberedMonitors MEMBER m_rememberedMonitors NOTIFY changed)
     Q_PROPERTY(QString backend READ backend WRITE setBackend NOTIFY changed)
     Q_PROPERTY(bool fpsOverlay READ fpsOverlay WRITE setFpsOverlay NOTIFY changed)
     Q_PROPERTY(bool legacy READ legacy WRITE setLegacy NOTIFY changed)
@@ -68,6 +77,17 @@ public:
     void setFpsOverlay(bool on) { m_now.fpsOverlay = on; update(); }
     void setLegacy(bool on) { m_now.legacy = on; update(); }
 
+    // Reset all scaling: the app forgets every monitor's scale, puts the
+    // phone back to automatic and a monitor in use to its default, then
+    // writes the new scales back for the page.
+    Q_INVOKABLE void resetAllScaling()
+    {
+        KConfigGroup d = m_config->group(QStringLiteral("Display"));
+        d.writeEntry("ResetScaling", QString::number(QDateTime::currentMSecsSinceEpoch()));
+        m_config->sync();
+        QTimer::singleShot(1000, this, [this] { load(); });
+    }
+
     QVariantList backends() const
     {
         const QList<QPair<QString, QString>> rows = {
@@ -96,6 +116,8 @@ public:
         m_now.monitorScale = d.readEntry("MonitorScale", 1.0);
         m_autoScale = d.readEntry("AutoScale", 0.0);
         m_onMonitor = d.readEntry("OnMonitor", false);
+        m_monitorName = d.readEntry("MonitorName", QString());
+        m_rememberedMonitors = d.readEntry("RememberedMonitors", 0);
         m_available = g.readEntry("Available", QStringList{QStringLiteral("auto"), QStringLiteral("virgl"), QStringLiteral("software")});
         if (!m_available.contains(QStringLiteral("auto"))) {
             m_available << QStringLiteral("auto");
@@ -168,6 +190,8 @@ private:
     QStringList m_available;
     double m_autoScale = 0;
     bool m_onMonitor = false;
+    QString m_monitorName;
+    int m_rememberedMonitors = 0;
     State m_now;
     State m_saved;
 };

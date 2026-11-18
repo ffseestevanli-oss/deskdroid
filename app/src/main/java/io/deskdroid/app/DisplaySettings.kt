@@ -15,6 +15,10 @@ import java.util.Locale
  *   MonitorScale  a monitor's own scale (Prefs.externalScale)
  *   AutoScale     what automatic works out to on this phone (read only)
  *   OnMonitor     whether the desktop is on a monitor now (read only)
+ *   MonitorName   the monitor in use or last used (read only)
+ *   RememberedMonitors  how many monitors have a remembered scale (read only)
+ *   ResetScaling  the page's Reset all scaling: a new value (a time) asks the
+ *                 app to forget every monitor's scale and put the phone back to automatic
  * [Graphics] (backend, Legacy) is the GPU code's to read.
  */
 object DisplaySettings {
@@ -31,13 +35,26 @@ object DisplaySettings {
                 "MonitorScale" to num(Prefs.externalScale(c).takeIf { it > 0f } ?: 1f),
                 "AutoScale" to num(NativeDesk.autoPhoneScale(c)),
                 "OnMonitor" to NativeDesk.onMonitor.toString(),
+                "MonitorName" to (MonitorScales.current(c)?.name ?: "").replace('\n', ' '),
+                "RememberedMonitors" to MonitorScales.count(c).toString(),
             ))
         }.onFailure { AppLog.i("Display Settings: couldn't write deskdroidrc: $it") }
+    }
+
+    /** Reset all scaling: every monitor forgotten, the phone back to automatic, the monitor in use to its default. */
+    private fun resetAll(c: Context) {
+        MonitorScales.forgetAll(c)
+        Prefs.setNativeScale(c, 0f)
+        Prefs.setExternalScale(c, if (NativeDesk.onMonitor) MonitorScales.scaleFor(c, MonitorScales.current(c)) else 1f)
+        AppLog.i("Display Settings: all scaling reset")
+        if (NativeDesk.running) NativeDesk.nativeSetScale(NativeDesk.desktopScale(c))
+        publish(c)
     }
 
     /** Publishes, then applies the page's changes as they're saved (once per process). */
     @Synchronized fun start(c: Context) {
         val app = c.applicationContext
+        if (resetSeen == null) resetSeen = DeskdroidRc.get(app, GROUP, "ResetScaling") ?: ""
         publish(app)
         if (watcher != null) return
         val dir = DeskdroidRc.file(app).parentFile!!.apply { mkdirs() }
@@ -50,8 +67,17 @@ object DisplaySettings {
         }.also { it.startWatching() }
     }
 
+    private var resetSeen: String? = null
+
     private fun apply(c: Context) {
         val d = DeskdroidRc.read(c)[GROUP] ?: return
+        val reset = d["ResetScaling"]
+        if (resetSeen == null) resetSeen = reset ?: "" // one from before this start isn't new
+        if (reset != null && reset != resetSeen) {
+            resetSeen = reset
+            resetAll(c)
+            return
+        }
         val phone = d["PhoneScale"]?.toFloatOrNull()?.takeIf { it == 0f || it in 0.5f..4f }
         val monitor = d["MonitorScale"]?.toFloatOrNull()?.takeIf { it in 0.5f..4f }
         var changed = false
@@ -62,6 +88,7 @@ object DisplaySettings {
         }
         if (monitor != null && monitor != Prefs.externalScale(c)) {
             Prefs.setExternalScale(c, monitor)
+            if (NativeDesk.onMonitor) MonitorScales.remember(c, monitor)
             AppLog.i("Display Settings: monitor scale ${NativeDesk.scaleText(monitor)}")
             changed = true
         }

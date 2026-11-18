@@ -25,7 +25,7 @@ import kotlin.math.abs
 
 /** The menu's desktop scales; 0 is automatic (from the screen's density). */
 private val SCALES = listOf(0f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
-/** A monitor's scales (its own, apart from the phone's): 1 (100%) whenever a monitor connects. */
+/** A monitor's scales (its own, apart from the phone's): remembered per monitor (MonitorScales). */
 private val EXTERNAL_SCALES = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 /** KWin's log lines that say whether the desktop composites on the GPU, and why not (GPU report). */
 private val KWIN_GRAPHICS_LINES = listOf(
@@ -229,6 +229,7 @@ object NativeDesk {
 
     private fun setExternalScale(c: android.content.Context, s: Float): Float {
         Prefs.setExternalScale(c, s)
+        if (onMonitor) MonitorScales.remember(c, s) // this monitor keeps it
         if (running && onMonitor) nativeSetScale(desktopScale(c))
         AppLog.i("Native desktop: monitor scale ${scaleText(s)}")
         DisplaySettings.publish(c)
@@ -341,8 +342,9 @@ object NativeDesk {
         if (onMonitor == on) return
         onMonitor = on
         AppLog.i("Native desktop: " + if (on) "on a monitor, Android apps leave Plasma's menus" else "back on the phone, Android apps are in Plasma's menus again")
-        // A monitor gets its own scale, 1× (100%) each time one connects; the phone's comes back with the phone.
-        if (on) Prefs.setExternalScale(c, 1f)
+        // A monitor gets its own scale: the one picked for it before (by its EDID), else
+        // the default for its resolution (MonitorScales); the phone's comes back with the phone.
+        if (on) Prefs.setExternalScale(c, MonitorScales.scaleFor(c, MonitorScales.current(c)))
         DisplaySettings.publish(c)
         if (!running) return
         nativeSetScale(desktopScale(c))
