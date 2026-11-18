@@ -21,7 +21,7 @@ include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
 
 find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Core Gui Qml Quick)
-find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS ConfigCore CoreAddons I18n KCMUtils)
+find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config CoreAddons I18n KCMUtils)
 
 kcmutils_add_qml_kcm(kcm_displaysettings SOURCES displaysettings.cpp INSTALL_NAMESPACE "plasma/kcms/systemsettings")
 target_link_libraries(kcm_displaysettings PRIVATE Qt::Core Qt::Gui Qt::Quick KF6::ConfigCore KF6::CoreAddons KF6::I18n KF6::KCMUtilsQuick)
