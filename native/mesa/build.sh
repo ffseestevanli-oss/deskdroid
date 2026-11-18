@@ -77,8 +77,8 @@ strip = '$BIN/llvm-strip'
 pkg-config = 'pkg-config'
 
 [built-in options]
-c_args = ['-ffile-prefix-map=$WORK=.', '-DDESKDROID_NO_LIBSYNC', '-I$PREFIX/include']
-cpp_args = ['-ffile-prefix-map=$WORK=.', '-DDESKDROID_NO_LIBSYNC', '-I$PREFIX/include']
+c_args = ['-ffile-prefix-map=$WORK=.', '-DDESKDROID_NO_LIBSYNC', '-DDESKDROID_DESKTOP_GL', '-I$PREFIX/include']
+cpp_args = ['-ffile-prefix-map=$WORK=.', '-DDESKDROID_NO_LIBSYNC', '-DDESKDROID_DESKTOP_GL', '-I$PREFIX/include']
 c_link_args = ['-llog', '-Wl,--build-id=none', '-Wl,-z,noexecstack']
 cpp_link_args = ['-llog', '-Wl,--build-id=none', '-Wl,-z,noexecstack']
 
