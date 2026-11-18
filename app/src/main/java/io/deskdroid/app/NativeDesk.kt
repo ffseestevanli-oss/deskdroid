@@ -215,8 +215,11 @@ object NativeDesk {
     /** Plasma's usual size on a phone (about twice the panel's pixels), or the menu's choice. */
     fun desktopScale(c: android.content.Context): Float =
         if (onMonitor) Prefs.externalScale(c).takeIf { it > 0f } ?: 1f
-        else Prefs.nativeScale(c).takeIf { it > 0f }
-            ?: ((c.resources.displayMetrics.density / 1.75f * 4).toInt().coerceIn(4, 12) / 4f)
+        else Prefs.nativeScale(c).takeIf { it > 0f } ?: autoPhoneScale(c)
+
+    /** The phone's automatic scale, from the screen's density. */
+    fun autoPhoneScale(c: android.content.Context): Float =
+        (c.resources.displayMetrics.density / 1.75f * 4).toInt().coerceIn(4, 12) / 4f
 
     /** The monitor's next scale (the Scale button on the phone's touchpad screen), applied now. */
     fun nextExternalScale(c: android.content.Context): Float {
@@ -228,6 +231,7 @@ object NativeDesk {
         Prefs.setExternalScale(c, s)
         if (running && onMonitor) nativeSetScale(desktopScale(c))
         AppLog.i("Native desktop: monitor scale ${scaleText(s)}")
+        DisplaySettings.publish(c)
         return s
     }
 
@@ -246,6 +250,7 @@ object NativeDesk {
         Prefs.setNativeScale(c, next)
         if (running) nativeSetScale(desktopScale(c))
         AppLog.i("Native desktop: scale ${scaleText(next)}")
+        DisplaySettings.publish(c)
         return true
     }
 
@@ -255,6 +260,7 @@ object NativeDesk {
         Prefs.setNativeScale(c, 0f)
         if (running) nativeSetScale(desktopScale(c))
         AppLog.i("Native desktop: scale automatic (${scaleText(desktopScale(c))})")
+        DisplaySettings.publish(c)
     }
 
     fun scaleText(s: Float) = "%.2f".format(java.util.Locale.ROOT, s).trimEnd('0').trimEnd('.') + "×"
@@ -332,6 +338,7 @@ object NativeDesk {
         AppLog.i("Native desktop: " + if (on) "on a monitor, Android apps leave Plasma's menus" else "back on the phone, Android apps are in Plasma's menus again")
         // A monitor gets its own scale, 1× (100%) each time one connects; the phone's comes back with the phone.
         if (on) Prefs.setExternalScale(c, 1f)
+        DisplaySettings.publish(c)
         if (!running) return
         nativeSetScale(desktopScale(c))
         runCatching { writeMenu(c) }.onFailure { AppLog.i("Native desktop: couldn't write the menu: $it") }
@@ -1143,6 +1150,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             PhoneInfo.write(applicationContext) // System Settings › About This Phone
             writeAndroidSettingsEntry(applicationContext)
             NativeDesk.watchOpenRequests(applicationContext)
+            DisplaySettings.start(applicationContext) // System Settings › Display Settings
             NativeDesk.refreshAndroidApps { writeAndroidApps(applicationContext); AndroidWidgets.writeCatalog(applicationContext) } // before plasmashell reads the menu (KWin starts first)
             watchAndroidApps()
             val bus = startSessionBus(libs, data, runtime)

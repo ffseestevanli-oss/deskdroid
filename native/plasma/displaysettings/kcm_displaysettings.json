@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Description": "Desktop scale on the phone and on a monitor, and the graphics system Linux apps use",
+        "Icon": "preferences-desktop-display",
+        "Name": "Display Settings"
+    },
+    "X-KDE-Keywords": "display,screen,monitor,scale,scaling,zoom,size,dpi,graphics,gpu,opengl,virgl,zink,turnip,adreno,powervr,legacy,compatibility,fallback,fps",
+    "X-KDE-System-Settings-Parent-Category": "display",
+    "X-KDE-Weight": 1
+}
