@@ -31,9 +31,7 @@ class NativeDeskService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         // As the phone's home app the desktop is always there: its notification
         // goes in a minimal channel (no status bar icon, folded at the bottom).
-        val home = packageManager.resolveActivity(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
-        )?.activityInfo?.packageName == packageName
+        val home = NativeDesk.isHomeApp(this)
         val channel = if (home) CHANNEL_HOME else CHANNEL
         if (home) nm.createNotificationChannel(NotificationChannel(CHANNEL_HOME, "Plasma desktop (home app)", NotificationManager.IMPORTANCE_MIN))
         else nm.createNotificationChannel(NotificationChannel(CHANNEL, "Plasma desktop", NotificationManager.IMPORTANCE_LOW))
