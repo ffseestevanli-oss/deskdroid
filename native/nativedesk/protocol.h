@@ -97,6 +97,7 @@ enum ndesk_op {
     NDESK_IME,
     NDESK_CLIP,
     NDESK_PLAYING,
+    NDESK_TOUCHED, /* what a finger landed on: a window or panel (1) or the bare desktop (0), for the app drawer's swipe */
     NDESK_CONFIGURE = 100,
     NDESK_RELEASE,
     NDESK_FRAME,
@@ -172,6 +173,7 @@ struct ndesk_msg {
         struct { uint32_t show, purpose, hints; } ime;
         struct { uint32_t kind; } clip;
         struct { uint32_t state; } playing;
+        struct { uint32_t on_window; } touched;
         struct { uint32_t window, width, height; } configure;
         struct { uint32_t id; } release;
         struct { uint64_t time_ns; } frame;

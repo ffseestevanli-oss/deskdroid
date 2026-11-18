@@ -277,6 +277,15 @@ object NativeDesk {
     @JvmStatic @androidx.annotation.Keep
     fun onClipboard(kind: Int, fd: Int) = SharedClipboard.fromDesktop(kind, fd)
 
+    /**
+     * What the last finger to land touched, from KWin (protocol.h's TOUCHED):
+     * 1 a window or panel, 0 the bare desktop, -1 not heard yet (reset as
+     * each touch starts). The app drawer's swipe up from anywhere needs 0.
+     */
+    @Volatile var touched = -1
+    @JvmStatic @androidx.annotation.Keep
+    fun onTouched(onWindow: Int) { touched = onWindow }
+
     /** From the compositor: desktop media players playing (2), paused (1) or gone (0), for the phone's media buttons. */
     @JvmStatic @androidx.annotation.Keep
     fun onDesktopMedia(state: Int) = DesktopMedia.desktopState(state)
@@ -2520,6 +2529,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             menu.visibility == android.view.View.VISIBLE || appDrawerOpen ||
             !Gestures.switch(Gestures.DRAWER_ANYWHERE) || !Gestures.switch(Gestures.APP_DRAWER_ON) ||
             Prefs.touchMode(this) != "direct") return false
+        // Only on the bare desktop: on a window or a panel the swipe is the app's
+        // (a page scrolling). There, the bottom edge's swipe still opens the drawer.
+        if (NativeDesk.touched != 0) return false
         val up = downY - e.rawY
         if (e.eventTime - e.downTime > DRAWER_FLICK_MS || up < dp(56f) || abs(e.rawX - downX) > up * 0.5f) return false
         val cancel = MotionEvent.obtain(e)
@@ -2928,6 +2940,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) return super.dispatchTouchEvent(e)
         val act = e.actionMasked
         if (act == MotionEvent.ACTION_DOWN) {
+            NativeDesk.touched = -1 // KWin says what this finger lands on (onTouched)
             main.removeCallbacks(releaseHeld)
             held.forEach { it.recycle() }; held.clear()
             hold = 0
