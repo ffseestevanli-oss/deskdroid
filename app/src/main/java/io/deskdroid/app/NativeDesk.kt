@@ -39,6 +39,7 @@ private const val SIDE_DP = 20f // how far in from an edge an edge swipe may sta
 private const val BAR_TINT = 0x330C0C16
 private const val BAR_TINT_SOLID = 0x800C0C16.toInt()
 private const val BAR_REFRESH_MS = 5000L
+private const val DRAWER_FLICK_MS = 250L // a swipe up from anywhere opens the app drawer if it's this quick (Direct touch)
 private const val SWIPE_MS = 500L // a swipe in from an edge or corner is clear by then, or it isn't one
 private const val THREE_DOWN_MS = 250L // a three-finger tap's third finger lands this soon after the first
 private const val THREE_TAP_MS = 500L // and all three are up again this soon
@@ -2382,7 +2383,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         return d.view
     }
 
-    private fun showAppDrawer() {
+    private fun showAppDrawer(follow: Boolean = false) {
         val d = appDrawer ?: return
         if (appDrawerOpen || !Gestures.switch(Gestures.APP_DRAWER_ON)) return
         if (menu.visibility == android.view.View.VISIBLE) showMenu(false)
@@ -2392,7 +2393,64 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         systemBars(true)
         padAppDrawer()
         d.view.visibility = android.view.View.VISIBLE
-        d.show()
+        d.show(follow)
+    }
+
+    // The app drawer coming up under the finger (hold 4): from the bottom
+    // edge's swipe, or (Direct touch, Gestures.DRAWER_ANYWHERE) a quick swipe
+    // up from anywhere on the desktop, as on a launcher's home screen.
+    private var drawerVelocity: android.view.VelocityTracker? = null
+
+    /**
+     * A one-finger touch in Direct touch, already the desktop's, that is a
+     * quick swipe up: the desktop's touch is cancelled (no drag, no click)
+     * and the drawer follows the finger. Slower moves stay the desktop's
+     * (dragging a window, scrolling slowly, a selection).
+     */
+    private fun drawerSwipeAnywhere(e: MotionEvent): Boolean {
+        if (e.actionMasked != MotionEvent.ACTION_MOVE || e.pointerCount != 1 || !started ||
+            menu.visibility == android.view.View.VISIBLE || appDrawerOpen ||
+            !Gestures.switch(Gestures.DRAWER_ANYWHERE) || !Gestures.switch(Gestures.APP_DRAWER_ON) ||
+            Prefs.touchMode(this) != "direct") return false
+        val up = downY - e.rawY
+        if (e.eventTime - e.downTime > DRAWER_FLICK_MS || up < dp(56f) || abs(e.rawX - downX) > up * 0.5f) return false
+        val cancel = MotionEvent.obtain(e)
+        cancel.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+        startDrawerFollow(e)
+        return true
+    }
+
+    private fun startDrawerFollow(e: MotionEvent) {
+        hold = 4
+        drawerVelocity?.recycle()
+        drawerVelocity = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
+        AppLog.i("Gestures: app_drawer (follows the finger)")
+        showAppDrawer(follow = true)
+        appDrawer?.follow(downY - e.rawY)
+    }
+
+    /** hold 4: the drawer follows the finger until it lifts. */
+    private fun drawerFollow(e: MotionEvent): Boolean {
+        val d = appDrawer
+        val v = drawerVelocity
+        val end = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+        if (d == null || !d.isOpen) {
+            if (end) { hold = 0; v?.recycle(); drawerVelocity = null }
+            return true
+        }
+        v?.addMovement(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> d.follow(downY - e.rawY)
+            MotionEvent.ACTION_UP -> {
+                v?.computeCurrentVelocity(1000)
+                d.release(v?.yVelocity ?: 0f)
+            }
+            MotionEvent.ACTION_CANCEL -> d.release(Float.MAX_VALUE)
+        }
+        if (end) { hold = 0; v?.recycle(); drawerVelocity = null }
+        return true
     }
 
     /** The drawer is put away (PhoneAppDrawer.close): the desktop is full screen and has the mouse again. */
@@ -2716,7 +2774,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     // Two fingers landing together, when the two-finger tap has an action: held
     // back until they lift (the tap: the desktop gets a cancel) or move or stay
     // (not a tap: the desktop gets the touch as it happened, a scroll or pinch).
-    private var hold = 0 // 0 passing through, 1 maybe an edge swipe, 2 maybe a two-finger tap, 3 three fingers down, -1 gesture done (rest of the touch ignored)
+    private var hold = 0 // 0 passing through, 1 maybe an edge swipe, 2 maybe a two-finger tap, 3 three fingers down, 4 the app drawer following the finger, -1 gesture done (rest of the touch ignored)
     private var holdZone = ""
     private var downX = 0f
     private var downY = 0f
@@ -2750,6 +2808,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val end = act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL
         when (hold) {
             0 -> {
+                if (drawerSwipeAnywhere(e)) return true
                 if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 3 && !appDrawerOpen && startThreeFingers(e)) return true
                 if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2 && !appDrawerOpen && startTwoFingers(e)) return true
                 return super.dispatchTouchEvent(e)
@@ -2779,6 +2838,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 return true
             }
             -1 -> { if (end) hold = 0; return true }
+            4 -> return drawerFollow(e)
             3 -> {
                 if (e.pointerCount > 3 || e.eventTime - e.downTime > THREE_TAP_MS || fingersMoved(e)) threeTap = false
                 if (act == MotionEvent.ACTION_UP) {
@@ -2795,6 +2855,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val across = if (holdZone == Gestures.LEFT || holdZone == Gestures.RIGHT) abs(dy) else abs(dx)
         if (act == MotionEvent.ACTION_MOVE && along > dp(48f) && along > across * 1.5f) {
             gestureDone()
+            // The app drawer comes up under the finger; other actions just happen.
+            if (Gestures.action(holdZone) == Gestures.APP_DRAWER && holdZone != Gestures.LEFT && holdZone != Gestures.RIGHT &&
+                holdZone != Gestures.TOP) { startDrawerFollow(e); hideCornerBars(); return true }
             runGesture(Gestures.action(holdZone))
             hideCornerBars()
             return true
