@@ -202,6 +202,11 @@ ApplicationWindow {
                     format: x => x === 0 ? "Off" : Math.round(x) + " %"
                     onMoved: x => viper.set("limiter.strength", Math.round(x))
                 }
+                DDSlider {
+                    label: "Ceiling"; from: 30; to: 100
+                    value: v("master.limit"); format: x => win.db(x)
+                    onMoved: x => viper.set("master.limit", Math.round(x))
+                }
             }
 
             // The equalizer across the whole width, with the master fader on its left.
@@ -323,11 +328,10 @@ ApplicationWindow {
                     DDSlider { label: "Bass gain"; from: 0; to: 600; stepSize: 5; value: v("bass.gain"); format: x => "×" + (x / 100).toFixed(2); onMoved: x => viper.set("bass.gain", x) }
                 }
                 Card {
-                    title: "Master limiter"
-                    subtitle: "Output volume, balance and the final limiter"
+                    title: "Master output"
+                    subtitle: "Output volume and balance (above 100 % pushes the music into the limiter)"
                     DDSlider { label: "Output volume"; from: 10; to: 200; value: v("master.volume"); format: x => Math.round(x) + " %"; onMoved: x => viper.set("master.volume", x) }
                     DDSlider { label: "Channel pan"; from: -100; to: 100; value: v("master.pan"); format: x => x === 0 ? "Center" : (x < 0 ? "L " + (-x) : "R " + x); onMoved: x => viper.set("master.pan", x) }
-                    DDSlider { label: "Limiter threshold"; from: 30; to: 100; value: v("master.limit"); format: x => win.db(x); onMoved: x => viper.set("master.limit", x) }
                 }
                 Card {
                     title: "Playback gain control"; key: "agc.enable"
