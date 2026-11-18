@@ -55,13 +55,38 @@ static const char *under(const char *path, const char *prefix) {
     return NULL;
 }
 
+/*
+ * The folder /tmp stands for: $DESKDROID_TMP, else (a program started with
+ * an emptied environment, as Steam starts its web helper; /etc/ld.so.preload
+ * still loads this library there) the one steam-x86.sh names, found from
+ * where this library is: files/x86/bin/lib/<triple>/ -> files/.cache/deskdroid-x86-tmp.
+ */
+static const char *tmp_dir(void) {
+    const char *t = getenv("DESKDROID_TMP");
+    if (t && *t) return t;
+    static char found[PATH_MAX];
+    static int done;
+    if (!done) {
+        Dl_info info;
+        done = 1;
+        if (dladdr((void *)tmp_dir, &info) && info.dli_fname && info.dli_fname[0] == '/') {
+            snprintf(found, sizeof found, "%s", info.dli_fname);
+            for (int up = 0; up < 5; up++) { char *sl = strrchr(found, '/'); if (!sl) { found[0] = 0; break; } *sl = 0; }
+            if (found[0]) strncat(found, "/.cache/deskdroid-x86-tmp", sizeof found - strlen(found) - 1);
+            struct stat st;
+            if (found[0] && stat(found, &st) != 0) found[0] = 0;
+        }
+    }
+    return found[0] ? found : NULL;
+}
+
 /* path, or the same path under $DESKDROID_TMP (written into buf). */
 static const char *map(const char *path, char *buf) {
     const char *rest, *tmp, *sub = "";
     if (!path || path[0] != '/') return path;
     if ((rest = under(path, "/dev/shm"))) sub = "/shm";
     else if (!(rest = under(path, "/tmp")) && !(rest = under(path, "/var/tmp"))) return path;
-    tmp = getenv("DESKDROID_TMP");
+    tmp = tmp_dir();
     if (!tmp || !*tmp) return path;
     int n = snprintf(buf, PATH_MAX, "%s%s%s", tmp, sub, rest);
     return n > 0 && n < PATH_MAX ? buf : path;
@@ -173,7 +198,7 @@ EXPORT int connect(int s, const struct sockaddr *a, socklen_t l) { struct sockad
 /* POSIX shared memory and named semaphores: files in $DESKDROID_TMP/shm, as
  * the C library keeps them in /dev/shm ("sem." before a semaphore's name). */
 static int shm_path(const char *name, const char *prefix, char *out) {
-    const char *tmp = getenv("DESKDROID_TMP");
+    const char *tmp = tmp_dir();
     char dir[PATH_MAX];
     while (name && *name == '/') name++;
     if (!name || !*name || strchr(name, '/') || !tmp || !*tmp) { errno = EINVAL; return -1; }
@@ -291,7 +316,7 @@ EXPORT char *mkdtemp(char *t) {
 
 /* tmpfile: an unnamed file in $DESKDROID_TMP (the C library's own uses /tmp). */
 static FILE *tmpfile_(void) {
-    const char *tmp = getenv("DESKDROID_TMP");
+    const char *tmp = tmp_dir();
     char p[PATH_MAX];
     if (!tmp || !*tmp) {
         static FILE *(*real)(void);
@@ -328,7 +353,7 @@ EXPORT FILE *tmpfile64(void) { return tmpfile_(); }
 #include <time.h>
 
 static const char *shm_fallback(char *buf, size_t size) {
-    const char *tmp = getenv("DESKDROID_TMP");
+    const char *tmp = tmp_dir();
     if (!tmp || !*tmp) tmp = getenv("TMPDIR");
     snprintf(buf, size, "%s/shm", tmp && *tmp ? tmp : "/tmp");
     mkdir(buf, 01777);
@@ -337,13 +362,27 @@ static const char *shm_fallback(char *buf, size_t size) {
 
 #include "../native/ddmask/sysv-ipc.c"
 
-/* DESKDROID_TMP_VERBOSE=1: say in each program that the library is there. */
+/* Steam's own programs note that the library is in them, in
+ * <tmp>/deskdroid-tmp-steam.log (DeskDroid's Save log shows it), and
+ * DESKDROID_TMP_VERBOSE=1 says so on stderr for every program. */
 __attribute__((constructor)) static void xtmp_hello(void) {
-    const char *v = getenv("DESKDROID_TMP_VERBOSE");
-    if (!v || *v != '1') return;
     char exe[PATH_MAX];
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     exe[n > 0 ? n : 0] = 0;
-    fprintf(stderr, "deskdroid-tmp: in %s (%d-bit), /tmp is %s\n", exe, (int)sizeof(void *) * 8,
-            getenv("DESKDROID_TMP") ? getenv("DESKDROID_TMP") : "(DESKDROID_TMP unset)");
+    const char *base = strrchr(exe, '/');
+    base = base ? base + 1 : exe;
+    const char *t = tmp_dir();
+    const char *v = getenv("DESKDROID_TMP_VERBOSE");
+    if (v && *v == '1')
+        fprintf(stderr, "deskdroid-tmp: in %s (%d-bit), /tmp is %s\n", exe, (int)sizeof(void *) * 8, t ? t : "(not found)");
+    if (t && strncmp(base, "steam", 5) == 0) {
+        char p[PATH_MAX];
+        snprintf(p, sizeof p, "%s/deskdroid-tmp-steam.log", t);
+        FILE *f = fopen(p, "a");
+        if (f) {
+            fprintf(f, "%ld pid %d %d-bit %s%s\n", (long)time(NULL), (int)getpid(), (int)sizeof(void *) * 8, exe,
+                    getenv("DESKDROID_TMP") ? "" : " (environment without DESKDROID_TMP)");
+            fclose(f);
+        }
+    }
 }

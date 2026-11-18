@@ -283,6 +283,17 @@ echo "=== $(date) deskdroid-steam: $(uname -srm), FEX $(cat "$X86/fex/share/desk
 # there, else into $XDG_RUNTIME_DIR. In the x86 system that folder would be
 # half FEX's and half Android's: read-only sends it to the runtime folder.
 [ -d "$X86/rootfs/var/lib/xkb" ] && chmod 555 "$X86/rootfs/var/lib/xkb" 2>/dev/null
+# DeskDroid's /tmp library (fex/xtmp.c) in every x86 program, also those
+# started with an emptied environment, where LD_PRELOAD (steam-x86.sh) is gone:
+# Steam's web helper can then make its shared memory where Steam's client can't
+# see it ("Created mapping SteamChrome_MasterStream... when set to fail if
+# created", "steamwebhelper is not responding"). glibc reads this file from
+# the x86 system; $LIB picks the 32- or 64-bit build.
+if [ -d "$X86/rootfs/etc" ] && [ -d "$X86/bin/lib" ]; then
+  pre="$X86/bin/\$LIB/deskdroid-tmp.so"
+  [ "$(cat "$X86/rootfs/etc/ld.so.preload" 2>/dev/null)" = "$pre" ] || echo "$pre" >"$X86/rootfs/etc/ld.so.preload"
+  { : >"$HOME/.cache/deskdroid-x86-tmp/deskdroid-tmp-steam.log"; } 2>/dev/null
+fi
 start=$(wc -l <"$LOG")
 x86 run "$@" >>"$LOG" 2>&1
 status=$?
