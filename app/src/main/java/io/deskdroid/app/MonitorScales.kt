@@ -50,7 +50,7 @@ object MonitorScales {
         if (info != null) {
             val pnp = info.manufacturerPnpId ?: ""
             val product = info.productId ?: ""
-            val year = info.modelYear.takeIf { it > 0 } ?: info.manufactureDate?.year ?: -1
+            val year = info.modelYear.takeIf { it > 0 } ?: -1
             val name = info.name ?: d.name
             if (pnp.isNotEmpty() || product.isNotEmpty())
                 return Monitor("$pnp:$product:$year", name, pnp, product, year, w, h)
