@@ -337,17 +337,25 @@ class PhoneAppDrawer(
         private var pulling = false
         private var turning = false
 
-        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
-            if (!onDesktop) return false
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean = onDesktop && watch(e)
+
+        /**
+         * Starts a pull down (closing) or a sideways turn once the finger has
+         * clearly gone that way, from anywhere on the drawer: over the list
+         * (only while it's scrolled to the top), its buttons, or the empty
+         * space around them. At the touch slop, so the list doesn't take the
+         * touch first (it claims it there, and parents can't step in after).
+         */
+        private fun watch(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; pulling = false; turning = false }
                 MotionEvent.ACTION_MOVE -> if (!pulling && !turning) {
                     val dy = e.rawY - startY
                     val dx = e.rawX - startX
-                    if (dy > slop * 2 && dy > abs(dx) * 1.5f && scroller()?.canScrollVertically(-1) != true) {
+                    if (dy > slop && dy > abs(dx) * 1.2f && scroller()?.canScrollVertically(-1) != true) {
                         pulling = true
                         hideKeyboard()
-                    } else if (turnable() && abs(dx) > slop * 2 && abs(dx) > abs(dy) * 1.5f) {
+                    } else if (turnable() && abs(dx) > slop && abs(dx) > abs(dy) * 1.5f) {
                         turning = true
                         pageView(0)?.animate()?.cancel(); pageView(1)?.animate()?.cancel()
                     }
@@ -379,7 +387,8 @@ class PhoneAppDrawer(
                 }
                 return true
             }
-            if (!pulling) return true
+            // A touch that began on the drawer itself (not a list or button) comes straight here.
+            if (!pulling) { if (onDesktop && watch(e) && turning) return onTouchEvent(e); return true }
             // The drawer follows the finger down, the same way it came up (follow, release).
             if (velocity == null) { velocity = android.view.VelocityTracker.obtain(); fromY = e.rawY; anim?.cancel() }
             velocity?.addMovement(e)
