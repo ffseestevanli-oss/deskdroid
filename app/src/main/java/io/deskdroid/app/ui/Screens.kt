@@ -370,6 +370,16 @@ class KeepRunningScreen(a: Activity, n: Navigator) : Screen(a, n) {
         }
         addView(summaryCard, LinearLayout.LayoutParams(-1, -2))
 
+        // Android's prompts for these (All files access, Accessibility above all) read as alarming.
+        addView(ui.accentRow(Party.CYAN, Party.CARD) {
+            addView(ui.weight(ui.column(2) {
+                addView(ui.text("About Android's warnings", 15f, Party.TEXT, 700))
+                addView(ui.text("Android will make some of these permissions look scary. DeskDroid doesn't collect " +
+                    "any data: the permissions are only used to make its features work, and nothing more.",
+                    13f, Party.MUTED))
+            }))
+        }, LinearLayout.LayoutParams(-1, -2))
+
         var n = 0
         addItem(Item(Checks.Item.CHILD_PROCESSES, "Child process limit", ++n) { if (Checks.phantomFixIsToggle()) openDevOptions() else copyAdbCommand() }) {
             if (Checks.phantomFixIsToggle()) {
