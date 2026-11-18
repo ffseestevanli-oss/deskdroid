@@ -2608,7 +2608,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         // and the drawer does the pulling down.
         val drawer = appDrawer
         if (drawer != null) {
-            panel.background = android.graphics.drawable.ColorDrawable(0x8007070D.toInt())
+            panel.background = android.graphics.drawable.ColorDrawable(PhoneAppDrawer.PAGE_TINT)
             panel.pullEnabled = false
             drawer.setMenuPage(panel)
         } else {
@@ -2791,7 +2791,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             lastInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else null
         val w = resources.displayMetrics.widthPixels
         val side = maxOf(dp(16), (w - dp(760)) / 2)
-        panel.setPadding(side + (i?.left ?: 0), dp(10) + (i?.top ?: 0), side + (i?.right ?: 0), dp(14) + (i?.bottom ?: 0))
+        // In the app drawer, room at the bottom for its pager.
+        val pager = if (appDrawer != null && Gestures.switch(Gestures.APP_DRAWER_ON)) dp(PhoneAppDrawer.INDICATOR_DP) else 0
+        panel.setPadding(side + (i?.left ?: 0), dp(10) + (i?.top ?: 0), side + (i?.right ?: 0), dp(14) + (i?.bottom ?: 0) + pager)
     }
 
     private fun scaleStepper(ui: io.deskdroid.app.ui.Ui): android.view.View {
