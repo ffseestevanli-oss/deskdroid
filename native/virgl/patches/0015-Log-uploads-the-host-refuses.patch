@@ -1,0 +1,22 @@
+--- a/src/vrend/vrend_renderer.c	2026-11-18 02:44:46.118141458 +0000
++++ b/src/vrend/vrend_renderer.c	2026-11-18 02:44:46.164450261 +0000
+@@ -9675,6 +9675,19 @@
+ 
+       glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+ 
++      {
++         /* Name the upload a GLES host refused, so its format can be fixed:
++          * the context error alone ("Unknown 1281") doesn't say. */
++         GLenum upload_err = glGetError();
++         if (upload_err != GL_NO_ERROR)
++            virgl_warn("transfer write failed (GL 0x%x): %s, target 0x%x, internal 0x%x, "
++                       "format 0x%x, type 0x%x, level %u, box %d,%d,%d %dx%dx%d\n",
++                       upload_err, util_format_name(res->base.format), res->target,
++                       tex_conv_table[res->base.format].internalformat, glformat, gltype,
++                       info->level, info->box->x, info->box->y, info->box->z,
++                       info->box->width, info->box->height, info->box->depth);
++      }
++
+       if (decompress_success)
+          free(decompressed_data);
+ 
