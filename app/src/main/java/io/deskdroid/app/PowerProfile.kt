@@ -42,9 +42,10 @@ import java.io.File
  *    Power Save       30         the efficient ones        1 core
  *
  * While the phone sleeps (SleepMode: screen off, "Save power when off") the
- * compositor gives 1 frame a second whatever the profile, every profile moves
- * to the efficient cores, and the cap drops to 1 core (Performance), half a
- * core (Balanced) or a quarter of one (Power Save).
+ * desktop is on Power Save whatever profile was picked, with its sleep limits:
+ * 1 frame a second, the efficient cores, apps capped at a quarter of a core,
+ * animations off. On wake the picked profile comes back (the choice itself,
+ * Prefs.powerProfile, is never changed by sleep).
  *
  * Power Save also turns KDE's animations off (System Settings' animation
  * speed set to instant, AnimationDurationFactor=0 in kdeglobals), so the
@@ -121,7 +122,8 @@ object PowerProfile {
         val saver = Prefs.followBatterySaver(a) &&
             a.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
         val chosen = Prefs.powerProfile(a)
-        val name = if (saver) "powersave" else chosen
+        // Asleep: Power Save, until the picked profile comes back on wake.
+        val name = if (saver || asleep) "powersave" else chosen
         forcedBySaver = saver && chosen != "powersave"
         effective = name
         val l = limits(name, asleep)
@@ -134,7 +136,8 @@ object PowerProfile {
             if (l.cap > 0) Throttle.start(pkg)
         }
         PhoneStatus.refresh()
-        AppLog.i("Power: $name" + (if (forcedBySaver) " (Battery Saver)" else "") + (if (asleep) ", asleep" else "") +
+        AppLog.i("Power: $name" + (if (forcedBySaver) " (Battery Saver)" else "") +
+            (if (asleep) ", asleep" + (if (chosen != "powersave") " ($chosen again on wake)" else "") else "") +
             " · ${if (l.fps > 0) "${l.fps} fps" else "screen's frame rate"} · cores ${Cores.list(l.cores)}" +
             " · ${if (l.cap > 0) "apps capped at ${(l.cap * 100).toInt()}% of a core" else "no CPU cap"} ($why)")
     }
