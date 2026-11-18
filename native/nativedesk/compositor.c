@@ -396,6 +396,15 @@ static void playing(uint32_t state)
     if (env && (*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 }
 
+/* What a finger landed on (TOUCHED), for NativeDesk.onTouched. */
+static void touched(uint32_t on_window)
+{
+    JNIEnv *env = java_env();
+    jmethodID id = env ? (*env)->GetStaticMethodID(env, C.cls, "onTouched", "(I)V") : NULL;
+    if (id) (*env)->CallStaticVoidMethod(env, C.cls, id, (jint)on_window);
+    if (env && (*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+}
+
 /* Reads one packet; returns false when the client is gone. */
 static bool read_client(int i)
 {
@@ -518,6 +527,9 @@ static bool read_client(int i)
         break;
     case NDESK_PLAYING:
         if (cl->desktop) playing(m.playing.state);
+        break;
+    case NDESK_TOUCHED:
+        if (cl->desktop) touched(m.touched.on_window);
         break;
     default:
         if (fence >= 0) close(fence);

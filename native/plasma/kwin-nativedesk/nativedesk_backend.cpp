@@ -1282,6 +1282,16 @@ void NativeDeskBackend::readMessages()
                 });
             }
             m_touch->touch(m.touch.kind, m.touch.id, QPointF(m.touch.x, m.touch.y) / outputScale());
+            // What the finger landed on, for the app: a swipe up that starts
+            // on a window or a panel is that app's (a page scrolling), and
+            // only one on the bare desktop opens the app drawer.
+            if (m.touch.kind == NDESK_TOUCH_DOWN && input()) {
+                Window *under = input()->findToplevel(QPointF(m.touch.x, m.touch.y) / outputScale());
+                ndesk_msg t = {};
+                t.op = NDESK_TOUCHED;
+                t.touched.on_window = (under && !under->isDesktop()) ? 1 : 0;
+                send(t);
+            }
             break;
         case NDESK_SCROLL:
             if (m.scroll.wheel) {
