@@ -1,0 +1,55 @@
+#!/bin/sh
+# DeskDroid's stand-in for the Steam Linux Runtime's _v2-entry-point
+# (steamrt64/pv-runtime/steam-runtime-steamrt/_v2-entry-point), which runs a
+# command inside pressure-vessel's bubblewrap container. Android can't make
+# that container ("pressure-vessel-wrap: E: opendir(/proc/self/root):
+# Permission denied"), so Steam's web helper (steamwebhelper.sh), which Steam
+# starts through it, never came up: "steamwebhelper is not responding".
+#
+# steam-x86.sh points STEAM_RUNTIME_STEAMRT at this folder, which
+# steamwebhelper.sh takes the entry point from. The command runs directly, in
+# the x86 system (Ubuntu 24.04, newer than the runtime), with the runtime's
+# libraries after the system's for anything the system lacks.
+#   _v2-entry-point [options] -- COMMAND [ARGS...]
+me=deskdroid-entry-point
+log() { printf '%s\n' "$me[$$]: $*" >&2 || :; }
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    --deploy|--log-to-file|--keep-logs|--suite|--use-timestamp|--verb) shift; [ "$#" -gt 0 ] && shift ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+[ "$#" -gt 0 ] || { log "no command to run"; exit 125; }
+
+# As the real one: Steam's old runtime (LD_LIBRARY_PATH, STEAM_RUNTIME) isn't
+# for programs of the new one.
+unset LD_LIBRARY_PATH STEAM_RUNTIME
+
+# The real runtime's files (a /usr tree), for libraries the system lacks.
+real="${DESKDROID_STEAMRT_REAL:-$HOME/.local/share/Steam/steamrt64/pv-runtime/steam-runtime-steamrt}"
+files=""
+for d in "$real"/*_platform_*/files "$real"/*/files; do
+  [ -d "$d/lib/x86_64-linux-gnu" ] && { files="$d"; break; }
+done
+path="/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/lib/i386-linux-gnu:/usr/lib/i386-linux-gnu"
+if [ -n "$files" ]; then
+  path="$path:$files/lib/x86_64-linux-gnu:$files/lib/i386-linux-gnu"
+else
+  log "no runtime files under $real: only the system's libraries"
+fi
+export LD_LIBRARY_PATH="$path"
+
+log "no container on Android: running $1 directly (runtime files: ${files:-none})"
+# What the program would miss, once per start, for DeskDroid's Save log.
+case "$1" in
+  */steamwebhelper_sniper_wrap.sh)
+    w="${1%/*}/steamwebhelper"
+    if [ -f "$w" ] && command -v ldd >/dev/null 2>&1; then
+      miss=$(LD_LIBRARY_PATH="${1%/*}:$path" ldd "$w" 2>/dev/null | grep 'not found' | tr -s ' \t\n' ' ')
+      [ -n "$miss" ] && log "steamwebhelper would miss:$miss"
+    fi ;;
+esac
+exec "$@"

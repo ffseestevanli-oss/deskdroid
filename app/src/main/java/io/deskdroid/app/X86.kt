@@ -47,7 +47,8 @@ object X86 {
     // The rootfs unpacks to about 4 GB; the download is kept until it's unpacked.
     private const val NEED_BYTES = 6_000_000_000L
     private val SCRIPTS = listOf("deskdroid-steam", "steam-x86.sh", "deskdroid-xroot.so",
-        "lib/x86_64-linux-gnu/deskdroid-tmp.so", "lib/i386-linux-gnu/deskdroid-tmp.so")
+        "lib/x86_64-linux-gnu/deskdroid-tmp.so", "lib/i386-linux-gnu/deskdroid-tmp.so",
+        "steamrt/_v2-entry-point")
 
     fun dir(c: Context) = File(c.filesDir, "x86")
     private fun fexDir(c: Context) = File(dir(c), "fex")
