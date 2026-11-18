@@ -32,6 +32,10 @@ export DDFLATPAK_RUNTIME="$CLI/usr" DDFLATPAK_APP="$CLI/nothing" DDFLATPAK_TMP="
 # -shm: Debian's Xwayland ignores XWAYLAND_NO_GLAMOR and aborts in libepoxy
 # looking for libEGL.so.1 (KWin's "Xwayland process crashed").
 export XWAYLAND_NO_GLAMOR=1
+# GLX still: Mesa's software driver (mesa-swrast/, no LLVM) describes the
+# GL visuals; clients draw with their own Mesa and send the pixels. Steam
+# stops without it ("glXChooseVisual failed").
+export LIBGL_DRIVERS_PATH="$CLI/usr/lib/$TRIPLE/dri"
 unset DDFLATPAK_LOADER DDMASK_GLIBC_LD_AUDIT
 # Started without ddmask, through glibc's loader ourselves (as adpk-run.sh).
 G="${DESKDROID_GLIBC_RUN:-}"

@@ -30,6 +30,8 @@ SUITE=trixie
 # started by adpk-run.sh as a window on the desktop; dash, the /bin/sh it
 # runs xkbcomp (its keyboard maps) with.
 ROOTS="flatpak gpg gpgconf libgcc-s1 libstdc++6 ca-certificates xwayland dash"
+# The libraries of Mesa's software GL driver for Xwayland's GLX (mesa-swrast/).
+ROOTS="$ROOTS libdrm2 libexpat1 zlib1g libxcb1 libxcb-randr0 libxcb-dri3-0 libxcb-present0 libxcb-sync1 libxcb-xfixes0 libxshmfence1"
 # DESKDROID_FLATPAK_DEBARCH=amd64 (with CROSS=) builds it for a desktop
 # machine, for ../glibc/test/android-sim.sh.
 DEBARCH="${DESKDROID_FLATPAK_DEBARCH:-arm64}"
@@ -72,6 +74,14 @@ fi
 
 rm -f "$OUT/libdd_flatpakcli.so"
 (cd "$CACHE" && zip -qr -X "$OUT/libdd_flatpakcli.so" usr etc)
+# GLX for Xwayland: Mesa's software driver, built without LLVM (mesa-swrast/).
+if [ "$DEBARCH" = arm64 ]; then
+  MS="$WORK/mesa-swrast"
+  mkdir -p "$MS/usr/lib/aarch64-linux-gnu/dri"
+  cp "$HERE"/mesa-swrast/libgallium-*.so "$MS/usr/lib/aarch64-linux-gnu/"
+  cp "$HERE/mesa-swrast/swrast_dri.so" "$MS/usr/lib/aarch64-linux-gnu/dri/"
+  (cd "$MS" && zip -qr -X "$OUT/libdd_flatpakcli.so" usr)
+fi
 install -m 755 "$HERE/flatpak.sh" "$OUT/libdd_flatpak.so"
 install -m 755 "$HERE/adpk-run.sh" "$OUT/libdd_adpk_run.so"
 install -m 755 "$HERE/bwrap.sh" "$OUT/libdd_bwrap.so"
