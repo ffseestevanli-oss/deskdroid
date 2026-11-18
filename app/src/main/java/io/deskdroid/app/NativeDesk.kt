@@ -2643,7 +2643,14 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             spacer()
             addView(ui.outlineButton("✕", P.TEXT) { showMenu(false) }, LinearLayout.LayoutParams(dp(40), dp(40)))
         }, LinearLayout.LayoutParams(-1, -2))
-        panel.addView(dockRow(ui), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(6) })
+        // The dock: pinned at the bottom of the app drawer's apps page, or here
+        // in the DD menu while the app drawer is switched off.
+        val drawer = appDrawer
+        if (drawer != null && Gestures.switch(Gestures.APP_DRAWER_ON)) drawer.setDock(dockRow(ui))
+        else {
+            drawer?.setDock(null)
+            panel.addView(dockRow(ui), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(6) })
+        }
 
         fun heading(title: String) = ui.text("— ${title.uppercase()} —", 11f, P.MUTED, 700).apply {
             gravity = android.view.Gravity.CENTER
@@ -2848,7 +2855,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }
         return android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            addView(row)
+            isFillViewport = true // a short dock sits in the middle
+            row.gravity = android.view.Gravity.CENTER
+            addView(row, FrameLayout.LayoutParams(-2, -2))
         }
     }
 
