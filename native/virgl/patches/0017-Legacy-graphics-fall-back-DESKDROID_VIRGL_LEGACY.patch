@@ -1,0 +1,43 @@
+--- a/src/vrend/vrend_renderer.c	2026-11-18 13:49:54.541335756 +0000
++++ b/src/vrend/vrend_renderer.c	2026-11-18 13:49:54.543035390 +0000
+@@ -80,7 +80,13 @@
+  * glTexImage2D, which fails on immutable textures and on allocations made
+  * in a DXT format: GL_INVALID_ENUM in TRANSFER3D and the app's context
+  * killed (SuperTuxKart once it got GLES 3). */
+-const int dxtn_decompress = 0;
++int dxtn_decompress = 0;
++/* DeskDroid: Legacy Graphics Compatibility Fall back (System Settings ›
++ * Display Settings). DESKDROID_VIRGL_LEGACY=1 in the server's environment
++ * (VenusServer.kt) brings back build 1115's GPU behaviour: the guest gets
++ * one uniform block fewer (OpenGL 2.1 / ES 2.0 on PowerVR, undoing 0013)
++ * and the server decodes S3TC again (undoing 0014). */
++static int deskdroid_legacy = 0;
+ static void CheckGlError( const char* pFunctionName )
+ {
+    GLint error = glGetError();
+@@ -7627,6 +7633,14 @@
+ 
+    vrend_clicbs = cbs;
+ 
++   {
++      const char *legacy = getenv("DESKDROID_VIRGL_LEGACY");
++      deskdroid_legacy = legacy && atoi(legacy) > 0;
++      dxtn_decompress = deskdroid_legacy;
++      if (deskdroid_legacy)
++         virgl_info("DeskDroid legacy graphics: build 1115 behaviour (one uniform block kept back, server-side S3TC)\n");
++   }
++
+    /* Give some defaults to be able to run the tests */
+    vrend_state.max_texture_2d_size =
+          vrend_state.max_texture_3d_size =
+@@ -12385,8 +12399,8 @@
+        * that leaves the guest 11, under the 12 Mesa needs for uniform buffer
+        * objects: no GL 3.1+ and no GLES 3.0 at all. A shader that uses all 12
+        * blocks plus the helper is rare; losing every modern GL version isn't. */
+-      caps->v1.max_uniform_blocks = max + 1;
+-      virgl_info("max uniform blocks %d (guest gets %d)\n", max, max + 1);
++      caps->v1.max_uniform_blocks = max + 1 - deskdroid_legacy;
++      virgl_info("max uniform blocks %d (guest gets %d)\n", max, max + 1 - deskdroid_legacy);
+    }
+ 
+    if (has_feature(feat_depth_clamp))

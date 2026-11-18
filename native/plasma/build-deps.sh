@@ -1057,6 +1057,16 @@ build_kcm_aboutphone() {
   find "$PREFIX/plugins" -name '*kcm_aboutphone*' | grep -q .
 }
 inputs_kcm_aboutphone() { cat "$HERE"/aboutphone/* "$HERE"/aboutphone/ui/*; }
+# Display & Monitor › Display Settings (displaysettings/): DeskDroid's own
+# page, in place of kscreen's Display Configuration: scaling, the graphics
+# backend and the Legacy Graphics Compatibility Fall back (deskdroidrc).
+build_kcm_displaysettings() {
+  local s="$WORK/src/displaysettings"
+  rm -rf "$s" && mkdir -p "$WORK/src" && cp -r "$HERE/displaysettings" "$s"
+  kde_cmake "$s"
+  find "$PREFIX/plugins" -name '*kcm_displaysettings*' | grep -q .
+}
+inputs_kcm_displaysettings() { cat "$HERE"/displaysettings/* "$HERE"/displaysettings/ui/*; }
 # Gestures (gestures/): DeskDroid's own System Settings category, with Edge
 # Swipes and Taps pages for the phone's touch gestures (app: Gestures.kt).
 build_kcm_gestures() {
@@ -1799,7 +1809,7 @@ ALL=(expat libffi wayland wayland_protocols xkbcommon dbus epoxy lcms2 libdrm li
      pcre2 glib pixman fribidi harfbuzz cairo pango gdk_pixbuf atk gtk3 breeze_gtk
      xz bzip2 libtiff libxml2 json_glib babl gegl gexiv2 json_c libmypaint mypaint_brushes libcroco librsvg libarchive
      curl libfyaml libxmlb appstream gobject_introspection poppler poppler_data gimp
-     systemsettings kcm_componentchooser kcm_aboutphone kcm_gestures steam_assistant software kcms_workspace kcms_kwin kcms_desktop ksplash
+     systemsettings kcm_componentchooser kcm_aboutphone kcm_displaysettings kcm_gestures steam_assistant software kcms_workspace kcms_kwin kcms_desktop ksplash
      qcoro purpose)
 
 # Files outside a recipe that it builds from, so changing them builds it again.

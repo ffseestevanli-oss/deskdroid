@@ -215,8 +215,11 @@ object NativeDesk {
     /** Plasma's usual size on a phone (about twice the panel's pixels), or the menu's choice. */
     fun desktopScale(c: android.content.Context): Float =
         if (onMonitor) Prefs.externalScale(c).takeIf { it > 0f } ?: 1f
-        else Prefs.nativeScale(c).takeIf { it > 0f }
-            ?: ((c.resources.displayMetrics.density / 1.75f * 4).toInt().coerceIn(4, 12) / 4f)
+        else Prefs.nativeScale(c).takeIf { it > 0f } ?: autoPhoneScale(c)
+
+    /** The phone's automatic scale, from the screen's density. */
+    fun autoPhoneScale(c: android.content.Context): Float =
+        (c.resources.displayMetrics.density / 1.75f * 4).toInt().coerceIn(4, 12) / 4f
 
     /** The monitor's next scale (the Scale button on the phone's touchpad screen), applied now. */
     fun nextExternalScale(c: android.content.Context): Float {
@@ -228,6 +231,7 @@ object NativeDesk {
         Prefs.setExternalScale(c, s)
         if (running && onMonitor) nativeSetScale(desktopScale(c))
         AppLog.i("Native desktop: monitor scale ${scaleText(s)}")
+        DisplaySettings.publish(c)
         return s
     }
 
@@ -246,6 +250,7 @@ object NativeDesk {
         Prefs.setNativeScale(c, next)
         if (running) nativeSetScale(desktopScale(c))
         AppLog.i("Native desktop: scale ${scaleText(next)}")
+        DisplaySettings.publish(c)
         return true
     }
 
@@ -255,6 +260,7 @@ object NativeDesk {
         Prefs.setNativeScale(c, 0f)
         if (running) nativeSetScale(desktopScale(c))
         AppLog.i("Native desktop: scale automatic (${scaleText(desktopScale(c))})")
+        DisplaySettings.publish(c)
     }
 
     fun scaleText(s: Float) = "%.2f".format(java.util.Locale.ROOT, s).trimEnd('0').trimEnd('.') + "×"
@@ -297,6 +303,9 @@ object NativeDesk {
     val apps = mutableListOf<Process>()
     // Plays the sound server's output (startSound) while the desktop runs.
     @Volatile var sound: AudioBridge? = null
+    /** The GPU server for Linux programs and the watch on Display Settings' choice (startGpu). */
+    @Volatile var gpuServer: Process? = null
+    @Volatile var gpuWatcher: android.os.FileObserver? = null
     @Volatile var running = false
     @Volatile var activity: java.lang.ref.WeakReference<Activity>? = null
     // The window the compositor draws into now (the phone's or a monitor's), and its size.
@@ -332,6 +341,7 @@ object NativeDesk {
         AppLog.i("Native desktop: " + if (on) "on a monitor, Android apps leave Plasma's menus" else "back on the phone, Android apps are in Plasma's menus again")
         // A monitor gets its own scale, 1× (100%) each time one connects; the phone's comes back with the phone.
         if (on) Prefs.setExternalScale(c, 1f)
+        DisplaySettings.publish(c)
         if (!running) return
         nativeSetScale(desktopScale(c))
         runCatching { writeMenu(c) }.onFailure { AppLog.i("Native desktop: couldn't write the menu: $it") }
@@ -675,6 +685,9 @@ object NativeDesk {
         }
         sound?.stop()
         sound = null
+        gpuWatcher?.stopWatching()
+        gpuWatcher = null
+        gpuServer = null
         openWatcher?.stopWatching()
         openWatcher = null
         AndroidWidgets.stop()
@@ -1143,6 +1156,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             PhoneInfo.write(applicationContext) // System Settings › About This Phone
             writeAndroidSettingsEntry(applicationContext)
             NativeDesk.watchOpenRequests(applicationContext)
+            DisplaySettings.start(applicationContext) // System Settings › Display Settings
             NativeDesk.refreshAndroidApps { writeAndroidApps(applicationContext); AndroidWidgets.writeCatalog(applicationContext) } // before plasmashell reads the menu (KWin starts first)
             watchAndroidApps()
             val bus = startSessionBus(libs, data, runtime)
@@ -2141,34 +2155,63 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     }
 
     /**
-     * The GPU for Linux programs (Flathub apps): Android's own GLES driver,
-     * through virglrenderer's vtest server (native/virgl, VenusServer.kt) on
-     * $XDG_RUNTIME_DIR/virgl.sock; apps use Mesa's virpipe driver from their
-     * runtime (native/flatpak/adpk-run.sh). Without it they draw with llvmpipe. Experimental: only with
-     * Settings' "GPU for Linux apps" on.
+     * The GPU for Linux programs (Flathub apps): the GPU server (virglrenderer's
+     * vtest server, native/virgl, VenusServer.kt) on $XDG_RUNTIME_DIR/virgl.sock;
+     * apps use Mesa's virpipe driver from their runtime (native/flatpak/adpk-run.sh).
+     * What the server draws with is GpuBackend's choice (Display Settings): the
+     * phone's GLES (virgl), or the DeskDroid GL layer (Zink on the phone's Vulkan
+     * driver). Without a server they draw with llvmpipe. Saving Display Settings
+     * restarts the server; apps opened afterwards use the new backend.
      */
     private fun startGpu(libs: String, runtime: File) {
+        GpuBackend.prepare(applicationContext)
+        startGpuServer(runtime)
+        NativeDesk.gpuWatcher?.stopWatching()
+        NativeDesk.gpuWatcher = GpuBackend.watch(applicationContext) {
+            AppLog.i("[gpu] Display Settings changed the graphics backend: restarting the GPU server")
+            startGpuServer(runtime)
+        }
+    }
+
+    @Synchronized
+    private fun startGpuServer(runtime: File) {
+        NativeDesk.gpuServer?.let { old -> old.destroy(); synchronized(apps) { apps -= old } }
+        NativeDesk.gpuServer = null
         val socket = File(runtime, "virgl.sock").apply { delete() }
         File(runtime, "venus.sock").delete()
-        // virgl: apps' OpenGL goes to the server, which draws with Android's own
-        // GLES driver, the one KWin and plasmashell use. (Venus, Vulkan to
-        // Android's Vulkan driver, couldn't share buffers on the Pixel 10 Pro:
-        // export_blob -22, Kdenlive stuck at its splash screen.)
-        if (!Prefs.linuxAppsGpu(this)) { AppLog.i("[virgl] GPU for Linux apps is off: they draw in software"); return }
+        // (Venus, Vulkan to Android's Vulkan driver, couldn't share buffers on the
+        // Pixel 10 Pro: export_blob -22, Kdenlive stuck at its splash screen. The
+        // GL layer keeps Vulkan inside the server, so nothing is shared.)
+        var choice = GpuBackend.choose(applicationContext)
+        GpuBackend.writeClientEnv(runtime, choice)
+        if (choice.backend == "software") { AppLog.i("[virgl] GPU for Linux apps is off: they draw in software"); return }
+        AppLog.i("[gpu] backend ${choice.backend} (asked ${choice.asked}${if (choice.legacy) ", Legacy" else ""}): ${GpuBackend.describe(choice.backend)}")
         try {
-            val p = VenusServer.startServer(this, Paths(this), socket, venus = false) { proc ->
-                Thread {
-                    proc.inputStream.bufferedReader().outputLines { AppLog.i("[virgl] $it") }
-                    AppLog.i("[virgl] exited (${proc.waitFor()})")
-                }.apply { isDaemon = true }.start()
+            var p = startServerFor(choice, socket)
+            if (p == null && choice.backend == "zink") {
+                AppLog.i("[gpu] the GL layer's server didn't start: falling back to Android's GLES")
+                choice = GpuBackend.Choice("virgl", choice.legacy, choice.fps, choice.asked)
+                GpuBackend.writeClientEnv(runtime, choice)
+                p = startServerFor(choice, socket)
             }
             if (p == null) { AppLog.i("[virgl] no GPU server: Linux programs draw in software"); return }
+            NativeDesk.gpuServer = p
             apps += p
-            AppLog.i("[virgl] Linux programs' OpenGL goes to Android's GLES (server on ${socket.path})")
+            AppLog.i("[virgl] Linux programs' OpenGL goes to ${GpuBackend.describe(choice.backend)} (server on ${socket.path})")
         } catch (e: Exception) {
             AppLog.i("[virgl] couldn't start the GPU server: $e")
         }
     }
+
+    private fun startServerFor(choice: GpuBackend.Choice, socket: File): Process? =
+        VenusServer.startServer(this, Paths(this), socket, venus = false,
+            extraEnv = GpuBackend.serverEnv(applicationContext, choice),
+            label = if (choice.backend == "zink") "DeskDroid GL layer: Zink on the phone's Vulkan" else "Android's GLES") { proc ->
+            Thread {
+                proc.inputStream.bufferedReader().outputLines { AppLog.i("[virgl] $it") }
+                AppLog.i("[virgl] exited (${proc.waitFor()})")
+            }.apply { isDaemon = true }.start()
+        }
 
     private fun startSessionBus(libs: String, data: File, runtime: File): String? {
         val exe = File(libs, "libdd_dbus-daemon.so")

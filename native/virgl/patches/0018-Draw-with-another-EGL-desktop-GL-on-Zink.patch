@@ -1,0 +1,63 @@
+--- a/libepoxy/src/dispatch_common.c	2026-11-18 13:41:21.067525147 +0000
++++ b/libepoxy/src/dispatch_common.c	2026-11-18 13:57:39.453413677 +0000
+@@ -183,6 +183,16 @@
+ static char EGL_LIB[256] = "libEGL.so";
+ static char GLES1_LIB[256] = "libGLESv1_CM.so";
+ static char GLES2_LIB[256] = "libGLESv2.so";
++/* DeskDroid: the GPU server can load another EGL, Mesa's with Zink
++ * (native/mesa), instead of the phone's own (DD_VIRGL_EGL, vtest_server.c).
++ * Its GL library (libGLESv2_dd.so beside it) answers the first calls epoxy
++ * makes by name (glGetString), which must reach Mesa, not the phone's GLES. */
++EPOXY_PUBLIC void epoxy_set_egl_library(const char *path) {
++    const char *slash = strrchr(path, '/');
++    int dir = slash ? (int)(slash - path + 1) : 0;
++    snprintf(EGL_LIB, sizeof(EGL_LIB), "%s", path);
++    snprintf(GLES2_LIB, sizeof(GLES2_LIB), "%.*slibGLESv2_dd.so", dir, path);
++}
+ EPOXY_PUBLIC void epoxy_set_library_path(const char * path) {
+     snprintf(EGL_LIB, sizeof(EGL_LIB), "%s/libEGL_angle.so", path);
+     snprintf(GLES1_LIB, sizeof(GLES1_LIB), "%s/libGLESv1_CM_angle.so", path);
+--- a/vtest/vtest_server.c	2026-11-18 13:41:21.076435413 +0000
++++ b/vtest/vtest_server.c	2026-11-18 13:47:04.435077665 +0000
+@@ -96,6 +96,7 @@
+    bool venus;
+    bool no_virgl;
+    bool angle_path;
++   bool desktop_gl;
+    bool use_compat_profile;
+    bool drm;
+ 
+@@ -132,6 +133,7 @@
+ static void vtest_server_close_socket(void);
+ static int vtest_client_dispatch_commands(struct vtest_client *client);
+ extern void epoxy_set_library_path(const char *path);
++extern void epoxy_set_egl_library(const char *path);
+ 
+ int vtest_main(int argc, char **argv)
+ {
+@@ -298,7 +300,8 @@
+ 
+    server.use_egl_surfaceless = true;
+    server.use_glx = false;
+-   server.use_gles = true;
++   /* Android's own GL is GLES; Mesa's (Zink, DD_VIRGL_EGL) is desktop GL. */
++   server.use_gles = !server.desktop_gl;
+    server.no_virgl = false;
+ 
+    if (!server.no_virgl) {
+@@ -341,6 +344,15 @@
+    server.use_glx = getenv("VTEST_USE_GLX") != NULL;
+    server.use_egl_surfaceless = getenv("VTEST_USE_EGL_SURFACELESS") != NULL;
+    server.use_gles = getenv("VTEST_USE_GLES") != NULL;
++   /* DeskDroid: DD_VIRGL_EGL names the EGL library to draw with, Mesa's with
++    * Zink on the phone's Vulkan driver; DD_VIRGL_DESKTOP_GL=1 asks it for
++    * desktop OpenGL (core profile) instead of GLES. */
++   const char *egl = getenv("DD_VIRGL_EGL");
++   if (egl && *egl) {
++      epoxy_set_egl_library(egl);
++      printf("vtest: drawing with %s\n", egl);
++   }
++   server.desktop_gl = egl && *egl && getenv("DD_VIRGL_DESKTOP_GL") != NULL;
+    server.render_device = getenv("VTEST_RENDERNODE");
+    server.use_compat_profile = getenv("VTEST_USE_COMPATIBILITY_PROFILE");
+    server.socket_name = getenv("VTEST_RENDERER_SOCKET_NAME") ? getenv("VTEST_RENDERER_SOCKET_NAME") : server.socket_name;

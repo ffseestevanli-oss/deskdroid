@@ -47,7 +47,7 @@ object PhoneInfo {
         section("Hardware",
             "Model" to "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL} (${Build.DEVICE})",
             "Processor" to processor(),
-            "Graphics" to gpu(),
+            "Graphics" to gpuName(),
             "Memory" to "${gb(mem.totalMem)} RAM (${gb(mem.availMem)} free now)",
             "Storage" to "${gb(data.totalBytes)} (${gb(data.availableBytes)} free)",
             "Architecture" to Build.SUPPORTED_ABIS.joinToString(", "),
@@ -106,8 +106,11 @@ object PhoneInfo {
         return "$soc, $cores cores"
     }
 
-    /** The GPU KWin last reported (deskdroid-ahb's log line), if any. */
-    private fun gpu(): String? = prop("ro.hardware.egl").takeIf { it.isNotEmpty() }?.let {
+    /** Android's name for its GLES driver (ro.hardware.egl): "mali", "adreno", "powervr", ... */
+    fun gpuKey(): String = prop("ro.hardware.egl").lowercase()
+
+    /** The GPU's maker and family, from Android's name for its GLES driver, if any. */
+    fun gpuName(): String? = prop("ro.hardware.egl").takeIf { it.isNotEmpty() }?.let {
         when (it.lowercase()) {
             "mali" -> "Arm Mali"
             "adreno" -> "Qualcomm Adreno"

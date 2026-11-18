@@ -179,6 +179,12 @@ python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' 
 out2="$(run kid3)"
 expect "with the desktop's virgl server, OpenGL goes to Android's GLES" "$out2" "^GALLIUM_DRIVER=virpipe$" "^LIBGL_ALWAYS_SOFTWARE=1$" "^VTEST_SOCKET_NAME=$T/run/virgl.sock$"
 expect "...and says so" "$(cat "$S/kid3/run.log")" "GPU \(virgl on Android's GLES\)\)$"
+printf 'DESKDROID_GPU_BACKEND=zink\nGALLIUM_HUD=simple,fps\n' > "$T/run/gpu.env"
+out2="$(run kid3)"
+expect "with the DeskDroid GL layer and the FPS overlay on (gpu.env), still virpipe, plus Mesa's HUD" "$out2" \
+  "^GALLIUM_DRIVER=virpipe$" "^GALLIUM_HUD=simple,fps$"
+expect "...and says which backend" "$(cat "$S/kid3/run.log")" "GPU \(DeskDroid GL layer: Zink on the phone's Vulkan driver\)\)$"
+rm -f "$T/run/gpu.env"
 rm -f "$T/run/virgl.sock"
 python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$T/run/venus.sock"
 out2="$(run kid3)"
