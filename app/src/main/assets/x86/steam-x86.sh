@@ -48,6 +48,14 @@ clean_env() {
   # calls. glibc picks the 32- or 64-bit build ($LIB) for each program.
   export DESKDROID_TMP="$TMPDIR"
   export LD_PRELOAD="${DESKDROID_X86:-$(dirname "$0")/..}/bin/\$LIB/deskdroid-tmp.so"
+  # Steam starts its web helper (its store and library) through the Steam
+  # Linux Runtime's container, which Android can't make. steamwebhelper.sh
+  # takes the runtime's folder from this variable: DeskDroid's stand-in
+  # (steamrt/_v2-entry-point) runs the helper directly.
+  # ~/.config/deskdroid-steam-real-rt keeps Steam's own.
+  if [ ! -e "$HOME/.config/deskdroid-steam-real-rt" ]; then
+    export STEAM_RUNTIME_STEAMRT="${DESKDROID_X86:-$(dirname "$0")/..}/bin/steamrt"
+  fi
   # Software OpenGL (llvmpipe): Android's GPU drivers aren't x86 ones.
   export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 }
