@@ -321,7 +321,12 @@ class PhoneAppDrawer(
     private var watching = false
     val isOpen get() = view.visibility == View.VISIBLE
 
-    fun show() {
+    /**
+     * Opens the drawer. With [follow], it starts out of sight below the screen
+     * and comes up under the finger (follow, then release), as a launcher's
+     * does for a swipe up; otherwise it slides up on its own.
+     */
+    fun show(follow: Boolean = false) {
         if (!watching) {
             launcher.registerCallback(callback, main)
             val filter = IntentFilter().apply {
@@ -341,7 +346,11 @@ class PhoneAppDrawer(
         search.setText("")
         list.setSelection(0)
         view.alpha = 1f
-        if (onDesktop) {
+        view.animate().cancel(); panel.animate().cancel()
+        if (onDesktop && follow) {
+            panel.translationY = travel()
+            view.alpha = 0f
+        } else if (onDesktop) {
             panel.translationY = activity.resources.displayMetrics.heightPixels * 0.35f
             view.alpha = 0f
             panel.animate().translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
@@ -349,6 +358,32 @@ class PhoneAppDrawer(
         } else panel.translationY = 0f
         if (view.width > 0) fitColumns(view.width)
         load()
+    }
+
+    private fun travel() = (if (view.height > 0) view.height else activity.resources.displayMetrics.heightPixels).toFloat()
+
+    /** The finger that opened the drawer ([show] with follow) is [pulled] pixels above where the swipe began. */
+    fun follow(pulled: Float) {
+        val h = travel()
+        val p = (pulled / h).coerceIn(0f, 1f)
+        panel.translationY = h * (1f - p)
+        view.alpha = (p * 2.5f).coerceAtMost(1f)
+    }
+
+    /**
+     * The finger lifted: the drawer opens the rest of the way if it came up far
+     * enough or was flung up ([velocity] in pixels a second, negative is up),
+     * and goes away again otherwise.
+     */
+    fun release(velocity: Float) {
+        val h = travel()
+        val shown = 1f - panel.translationY / h
+        val flungUp = velocity < -dp(600)
+        val flungDown = velocity > dp(600)
+        if (!flungDown && (flungUp || shown > 0.3f)) {
+            panel.animate().translationY(0f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            view.animate().alpha(1f).setDuration(120).start()
+        } else close()
     }
 
     fun close() {
@@ -360,7 +395,7 @@ class PhoneAppDrawer(
         main.removeCallbacks(reload)
         hideKeyboard()
         if (onDesktop && isOpen) {
-            panel.animate().translationY(view.height * 0.35f).setDuration(160).start()
+            panel.animate().translationY(maxOf(panel.translationY, view.height * 0.35f)).setDuration(160).start()
             view.animate().alpha(0f).setDuration(160).withEndAction { onClose() }.start()
         } else onClose()
     }

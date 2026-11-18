@@ -66,6 +66,8 @@ object Gestures {
     // The Private Space as a locked section of the app drawer, and out of Plasma's menus and search (NativeDesk.writeAndroidApps).
     // Off, the drawer leaves it out and Plasma's menus list it as before (Android Apps › Private Space).
     const val PRIVATE_SPACE = "private_space"
+    // A quick swipe up from anywhere on the desktop opens the app drawer, as on a launcher's home screen (Direct touch only).
+    const val DRAWER_ANYWHERE = "drawer_anywhere"
 
     // Enhanced Touchpad Mode (System Settings › Mouse & Touchpad › Touchpad): while one finger
     // rests, another finger's tap clicks and its hold holds the left button; three of its taps
@@ -77,6 +79,7 @@ object Gestures {
         MODE_INDICATOR to true,
         ENHANCED_TOUCHPAD to true,
         APP_DRAWER_ON to true,
+        DRAWER_ANYWHERE to true,
         PRIVATE_SPACE to true,
     )
 
