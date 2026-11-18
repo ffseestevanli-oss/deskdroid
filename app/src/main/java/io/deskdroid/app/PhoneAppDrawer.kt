@@ -232,6 +232,40 @@ class PhoneAppDrawer(
         })
     }
 
+    /**
+     * The dock: the DD menu's row of up to 10 favourite phone apps, pinned
+     * under the list (it doesn't scroll with it), above the pager. The
+     * desktop makes the row (setDock) and makes it again when it changes.
+     */
+    private val dockSlot = FrameLayout(activity).apply {
+        visibility = View.GONE
+        setPadding(0, dp(6), 0, dp(4))
+        // A hairline between the list and the dock.
+        foreground = object : android.graphics.drawable.Drawable() {
+            private val paint = android.graphics.Paint().apply { color = Party.BORDER_SOFT }
+            override fun draw(c: android.graphics.Canvas) { c.drawRect(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.top + dp(1).toFloat(), paint) }
+            override fun setAlpha(a: Int) = Unit
+            override fun setColorFilter(f: android.graphics.ColorFilter?) = Unit
+            @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        }
+    }
+
+    /** The dock's row (null: no dock, as with the app drawer switched off, where the dock stays in the DD menu). */
+    fun setDock(row: View?) {
+        dockSlot.removeAllViews()
+        if (row != null) dockSlot.addView(row, FrameLayout.LayoutParams(-1, -2))
+        dockSlot.visibility = if (row != null) View.VISIBLE else View.GONE
+    }
+
+    /** A sideways move that started on the dock scrolls the dock (when it's longer than the screen), not the pages. */
+    private fun onScrollingDock(x: Float, y: Float): Boolean {
+        if (dockSlot.visibility != View.VISIBLE || page != 0) return false
+        val row = dockSlot.getChildAt(0) ?: return false
+        if (!row.canScrollHorizontally(1) && !row.canScrollHorizontally(-1)) return false
+        val at = IntArray(2).also { dockSlot.getLocationOnScreen(it) }
+        return x >= at[0] && x < at[0] + dockSlot.width && y >= at[1] && y < at[1] + dockSlot.height
+    }
+
     private val panel = ui.column(10) {
         setPadding(dp(16), dp(16), dp(16), 0)
         addView(ui.row(8) {
@@ -249,6 +283,7 @@ class PhoneAppDrawer(
         }, LinearLayout.LayoutParams(-1, -2))
         if (!onDesktop) addView(search, LinearLayout.LayoutParams(-1, -2))
         addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (onDesktop) addView(dockSlot, LinearLayout.LayoutParams(-1, -2))
         // A grab handle: the drawer slides down to close.
         if (onDesktop) addView(View(context).apply {
             background = ChamferDrawable(0f, fill = Party.BORDER, cutTopLeft = false, cutBottomRight = false)
@@ -369,6 +404,7 @@ class PhoneAppDrawer(
         private var startY = 0f
         private var pulling = false
         private var turning = false
+        private var onDock = false
 
         override fun onInterceptTouchEvent(e: MotionEvent): Boolean = onDesktop && watch(e)
 
@@ -381,14 +417,14 @@ class PhoneAppDrawer(
          */
         private fun watch(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; pulling = false; turning = false }
+                MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; pulling = false; turning = false; onDock = onScrollingDock(e.rawX, e.rawY) }
                 MotionEvent.ACTION_MOVE -> if (!pulling && !turning) {
                     val dy = e.rawY - startY
                     val dx = e.rawX - startX
                     if (dy > slop && dy > abs(dx) * 1.2f && scroller()?.canScrollVertically(-1) != true) {
                         pulling = true
                         hideKeyboard()
-                    } else if (turnable() && abs(dx) > slop && abs(dx) > abs(dy) * 1.5f) {
+                    } else if (turnable() && !onDock && abs(dx) > slop && abs(dx) > abs(dy) * 1.5f) {
                         turning = true
                         pageView(0)?.animate()?.cancel(); pageView(1)?.animate()?.cancel()
                     }
