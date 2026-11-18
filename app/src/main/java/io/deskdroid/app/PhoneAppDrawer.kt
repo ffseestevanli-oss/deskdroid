@@ -267,6 +267,37 @@ class PhoneAppDrawer(
     // either way round: two pages that loop. The sheet follows the finger.
 
     private val pages = FrameLayout(activity)
+
+    /**
+     * The pager at the bottom, in the DD menu's heading style:
+     * "— APP DRAWER — DESKDROID MENU —", the page in view bold and bright.
+     * It moves with the sheet, and shows only while there are two pages.
+     */
+    private val indicator = ui.text("", 11f, Party.MUTED).apply {
+        gravity = Gravity.CENTER
+        letterSpacing = 0.12f
+        maxLines = 1
+        visibility = View.GONE
+    }
+
+    private fun updateIndicator() {
+        val two = turnable()
+        indicator.visibility = if (two) View.VISIBLE else View.GONE
+        panel.setPadding(panel.paddingLeft, panel.paddingTop, panel.paddingRight, insetBottom + if (two) dp(INDICATOR_DP) else 0)
+        if (!two) return
+        val sb = android.text.SpannableStringBuilder()
+        fun dash() = sb.append("  —  ")
+        fun name(label: String, on: Boolean) {
+            val start = sb.length
+            sb.append(label)
+            sb.setSpan(android.text.style.TypefaceSpan(Party.chakra(activity, if (on) 700 else 400)), start, sb.length, 0)
+            sb.setSpan(android.text.style.ForegroundColorSpan(if (on) Party.TEXT else Party.DIM), start, sb.length, 0)
+        }
+        sb.append("—  ")
+        name("APP DRAWER", page == 0); dash(); name("DESKDROID MENU", page == 1)
+        sb.append("  —")
+        indicator.text = sb
+    }
     private var menuPage: io.deskdroid.app.ui.SwipeSheet? = null
     /** The page showing: 0 the apps, 1 the DD menu. */
     var page = 0
@@ -294,6 +325,7 @@ class PhoneAppDrawer(
         panel.visibility = if (target == 0) View.VISIBLE else View.INVISIBLE
         menuPage?.visibility = if (target == 1) View.VISIBLE else View.INVISIBLE
         if (target == 1) hideKeyboard()
+        updateIndicator()
         onPage?.invoke(target)
     }
 
@@ -318,6 +350,7 @@ class PhoneAppDrawer(
             cur.animate().translationX(dir * w).setDuration(200).withEndAction { cur.visibility = View.INVISIBLE; cur.translationX = 0f }.start()
             other.animate().translationX(0f).setDuration(200).start()
             page = 1 - page
+            updateIndicator()
             if (page == 1) hideKeyboard()
             onPage?.invoke(page)
         } else {
@@ -411,11 +444,12 @@ class PhoneAppDrawer(
         if (onDesktop) {
             addView(veil, FrameLayout.LayoutParams(-1, -1))
             // See-through over the veil (the desktop, blurred): frosted glass, like the DD menu.
-            panel.setBackgroundColor(0xB307070D.toInt())
+            panel.setBackgroundColor(PAGE_TINT)
         } else setBackgroundColor(Party.BG)
         isClickable = true // touches stay in the drawer, off the desktop or touchpad behind it
         pages.addView(panel, FrameLayout.LayoutParams(-1, -1))
         addView(pages, FrameLayout.LayoutParams(-1, -1))
+        if (onDesktop) addView(indicator, FrameLayout.LayoutParams(-1, dp(INDICATOR_DP), Gravity.BOTTOM))
         addOnLayoutChangeListener { v, l, _, r, _, oldL, _, oldR, _ ->
             if (r - l != oldR - oldL) { fitColumns(v.width); build() }
         }
@@ -495,6 +529,7 @@ class PhoneAppDrawer(
     private fun setProgress(p: Float) {
         progress = p.coerceIn(0f, 1f)
         pages.translationY = travel() * (1f - progress)
+        indicator.translationY = pages.translationY
         veil.alpha = progress
         onProgress?.invoke(progress)
     }
@@ -516,8 +551,12 @@ class PhoneAppDrawer(
 
     /** Android's bars and the cutout: the sheet's contents stay clear of them, its background runs under them. */
     fun setInsets(left: Int, top: Int, right: Int, bottom: Int) {
+        insetBottom = bottom
         panel.setPadding(dp(16) + left, dp(16) + top, dp(16) + right, bottom)
+        (indicator.layoutParams as? FrameLayout.LayoutParams)?.let { it.bottomMargin = bottom; indicator.layoutParams = it }
+        updateIndicator()
     }
+    private var insetBottom = 0
 
     /** The finger that opened the drawer ([show] with follow) is [pulled] pixels above where the swipe began. */
     fun follow(pulled: Float) {
@@ -655,5 +694,12 @@ class PhoneAppDrawer(
         }
         // On the desktop, coming back from the app lands on Plasma, not here.
         if (onDesktop) main.postDelayed({ if (isOpen) close() }, 300)
+    }
+
+    companion object {
+        /** Both pages' see-through tint over the drawer's veil (the blurred desktop): the DD menu's glass. */
+        const val PAGE_TINT = 0x8007070D.toInt()
+        /** The pager's height at the bottom; each page keeps that much room. */
+        const val INDICATOR_DP = 26
     }
 }
