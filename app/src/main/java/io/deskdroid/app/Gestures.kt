@@ -49,7 +49,7 @@ object Gestures {
     /** Before anything is set: the corner swipes DeskDroid always had, a three-finger tap switches the touch mode. */
     val DEFAULTS = mapOf(
         BOTTOM_LEFT to KEYBOARD,
-        BOTTOM_RIGHT to DD_MENU,
+        BOTTOM_RIGHT to NONE, // the DD menu is the app drawer's second page now (swipe sideways in the drawer)
         BOTTOM to APP_DRAWER, // swipe up for the app drawer, as on a phone's home screen
         LEFT to NONE,
         RIGHT to NONE,

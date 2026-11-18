@@ -2422,9 +2422,16 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         return d.view
     }
 
-    private fun showAppDrawer(follow: Boolean = false) {
+    /**
+     * The app drawer, on the apps ([page] 0) or the DD menu (1). With the app
+     * drawer switched off (Edge Swipes), the DD menu still opens, alone.
+     */
+    private fun showAppDrawer(follow: Boolean = false, page: Int = 0) {
         val d = appDrawer ?: return
-        if (appDrawerOpen || !Gestures.switch(Gestures.APP_DRAWER_ON)) return
+        val drawerOn = Gestures.switch(Gestures.APP_DRAWER_ON)
+        if (appDrawerOpen) { if (drawerOn && d.page != page) { if (page == 1) fillMenu(); d.showPage(page) }; return }
+        if (!drawerOn && page == 0) return
+        fillMenu() // the DD menu page, fresh, ready to swipe to
         if (menu.visibility == android.view.View.VISIBLE) showMenu(false)
         softKeyboard(false)
         releaseMouse() // the mouse can reach the drawer
@@ -2432,7 +2439,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         systemBars(true)
         padAppDrawer()
         d.view.visibility = android.view.View.VISIBLE
-        d.show(follow)
+        d.show(follow, page, onlyMenu = !drawerOn)
     }
 
     // The app drawer coming up under the finger (hold 4): from the bottom
@@ -2533,8 +2540,19 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }
         // The glass runs under Android's bars too; the contents stay clear of them (padPanel).
         glass = io.deskdroid.app.ui.FrostedGlass(panel, surfaceView, edge = false)
-        panel.background = glass
-        menu.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        // The DD menu is the app drawer's second page: a swipe sideways from
+        // the apps turns to it (and back). The drawer's veil is the blurred
+        // desktop behind it, so the page itself is only a see-through tint,
+        // and the drawer does the pulling down.
+        val drawer = appDrawer
+        if (drawer != null) {
+            panel.background = android.graphics.drawable.ColorDrawable(0x8007070D.toInt())
+            panel.pullEnabled = false
+            drawer.setMenuPage(panel)
+        } else {
+            panel.background = glass
+            menu.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        }
         return menu
     }
 
@@ -2664,7 +2682,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val actions = listOfNotNull(
-            ui.tile("Apps", P.PURPLE) { showAppDrawer() }.takeIf { Gestures.switch(Gestures.APP_DRAWER_ON) },
+            ui.tile("Apps", P.PURPLE) { showAppDrawer(page = 0) }.takeIf { Gestures.switch(Gestures.APP_DRAWER_ON) },
             ui.tile("Keyboard", P.CYAN) { showMenu(false); toggleKeyboard() },
             ui.tile("Agora (Software)", P.GREEN) {
                 showMenu(false)
@@ -3259,7 +3277,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun showMenu(open: Boolean) {
-        if (open && appDrawerOpen) appDrawer?.close()
+        // The DD menu is the app drawer's second page.
+        if (appDrawer != null) {
+            if (open) showAppDrawer(page = 1) else if (appDrawerOpen) appDrawer?.close()
+            return
+        }
         systemBars(open || appDrawerOpen)
         if (open) {
             softKeyboard(false) // the sheet takes the keyboard's place

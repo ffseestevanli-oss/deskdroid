@@ -262,33 +262,123 @@ class PhoneAppDrawer(
         else setBackgroundColor(0xCC07070D.toInt())
     }
 
+    // ---- Pages: the apps (0) and, on the desktop, the DD menu (1, set by the
+    // desktop with [setMenuPage]). A swipe sideways turns to the other page,
+    // either way round: two pages that loop. The sheet follows the finger.
+
+    private val pages = FrameLayout(activity)
+    private var menuPage: io.deskdroid.app.ui.SwipeSheet? = null
+    /** The page showing: 0 the apps, 1 the DD menu. */
+    var page = 0
+        private set
+    /** Called when a page comes into view (the desktop fills the DD menu then). */
+    var onPage: ((Int) -> Unit)? = null
+    /** Only one page (the app drawer switched off): the DD menu alone, no turning. */
+    private var single = false
+
+    fun setMenuPage(sheet: io.deskdroid.app.ui.SwipeSheet) {
+        menuPage = sheet
+        (sheet.parent as? ViewGroup)?.removeView(sheet)
+        sheet.visibility = View.INVISIBLE
+        pages.addView(sheet, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun pageView(i: Int): View? = if (i == 0) panel else menuPage
+    private fun turnable() = onDesktop && menuPage != null && !single
+
+    /** Puts page [i] in view at once. */
+    fun showPage(i: Int) {
+        val target = if (menuPage == null) 0 else i
+        page = target
+        panel.translationX = 0f; menuPage?.translationX = 0f
+        panel.visibility = if (target == 0) View.VISIBLE else View.INVISIBLE
+        menuPage?.visibility = if (target == 1) View.VISIBLE else View.INVISIBLE
+        if (target == 1) hideKeyboard()
+        onPage?.invoke(target)
+    }
+
+    /** The sideways drag: the page in view moves by [dx], the other comes in from the side it's moving away from. */
+    private fun turnTo(dx: Float) {
+        val w = view.width.toFloat().coerceAtLeast(1f)
+        val cur = pageView(page) ?: return
+        val other = pageView(1 - page) ?: return
+        cur.translationX = dx
+        other.visibility = if (dx == 0f) View.INVISIBLE else View.VISIBLE
+        other.translationX = if (dx > 0) dx - w else dx + w
+    }
+
+    /** The finger lifted after a sideways drag of [dx] at [velocity] px/s: turn the page, or spring back. */
+    private fun releaseTurn(dx: Float, velocity: Float) {
+        val w = view.width.toFloat().coerceAtLeast(1f)
+        val cur = pageView(page) ?: return
+        val other = pageView(1 - page) ?: return
+        val flung = abs(velocity) > dp(700) && Math.signum(velocity) == Math.signum(dx)
+        if (abs(dx) > w * 0.25f || (flung && abs(dx) > dp(16))) {
+            val dir = if (dx > 0) 1f else -1f
+            cur.animate().translationX(dir * w).setDuration(200).withEndAction { cur.visibility = View.INVISIBLE; cur.translationX = 0f }.start()
+            other.animate().translationX(0f).setDuration(200).start()
+            page = 1 - page
+            if (page == 1) hideKeyboard()
+            onPage?.invoke(page)
+        } else {
+            cur.animate().translationX(0f).setDuration(150).start()
+            other.animate().translationX(if (dx > 0) -w else w).setDuration(150).withEndAction { other.visibility = View.INVISIBLE }.start()
+        }
+    }
+
+    /** The scrolling list of the page in view: a pull down closes the drawer only when it's at the top. */
+    private fun scroller(): View? = if (page == 0) list else menuPage?.scroller
+
     /** The drawer: it takes every touch (none reach the desktop behind it), and a pull down from the top of the list closes it. */
     val view: View = object : FrameLayout(activity) {
         private val slop = ViewConfiguration.get(activity).scaledTouchSlop
         private var startX = 0f
         private var startY = 0f
         private var pulling = false
+        private var turning = false
 
         override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
             if (!onDesktop) return false
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; pulling = false }
-                MotionEvent.ACTION_MOVE -> {
+                MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; pulling = false; turning = false }
+                MotionEvent.ACTION_MOVE -> if (!pulling && !turning) {
                     val dy = e.rawY - startY
-                    if (dy > slop * 2 && dy > abs(e.rawX - startX) * 1.5f && !list.canScrollVertically(-1)) {
+                    val dx = e.rawX - startX
+                    if (dy > slop * 2 && dy > abs(dx) * 1.5f && scroller()?.canScrollVertically(-1) != true) {
                         pulling = true
                         hideKeyboard()
+                    } else if (turnable() && abs(dx) > slop * 2 && abs(dx) > abs(dy) * 1.5f) {
+                        turning = true
+                        pageView(0)?.animate()?.cancel(); pageView(1)?.animate()?.cancel()
                     }
                 }
             }
-            return pulling
+            return pulling || turning
         }
 
         private var velocity: android.view.VelocityTracker? = null
         private var fromY = 0f
 
+        private var fromX = 0f
+
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (turning) {
+                if (velocity == null) { velocity = android.view.VelocityTracker.obtain(); fromX = e.rawX }
+                velocity?.addMovement(e)
+                val dx = e.rawX - fromX
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> turnTo(dx)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        turning = false
+                        velocity?.computeCurrentVelocity(1000)
+                        val v = if (e.actionMasked == MotionEvent.ACTION_CANCEL) 0f else velocity?.xVelocity ?: 0f
+                        velocity?.recycle(); velocity = null
+                        releaseTurn(if (e.actionMasked == MotionEvent.ACTION_CANCEL) 0f else dx, v)
+                    }
+                }
+                return true
+            }
             if (!pulling) return true
             // The drawer follows the finger down, the same way it came up (follow, release).
             if (velocity == null) { velocity = android.view.VelocityTracker.obtain(); fromY = e.rawY; anim?.cancel() }
@@ -311,10 +401,12 @@ class PhoneAppDrawer(
         // desktop behind shrinks back as it comes up (onProgress).
         if (onDesktop) {
             addView(veil, FrameLayout.LayoutParams(-1, -1))
-            panel.setBackgroundColor(Party.BG)
+            // See-through over the veil (the desktop, blurred): frosted glass, like the DD menu.
+            panel.setBackgroundColor(0xB307070D.toInt())
         } else setBackgroundColor(Party.BG)
         isClickable = true // touches stay in the drawer, off the desktop or touchpad behind it
-        addView(panel, FrameLayout.LayoutParams(-1, -1))
+        pages.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        addView(pages, FrameLayout.LayoutParams(-1, -1))
         addOnLayoutChangeListener { v, l, _, r, _, oldL, _, oldR, _ ->
             if (r - l != oldR - oldL) { fitColumns(v.width); build() }
         }
@@ -348,7 +440,9 @@ class PhoneAppDrawer(
      * and comes up under the finger (follow, then release), as a launcher's
      * does for a swipe up; otherwise it slides up on its own.
      */
-    fun show(follow: Boolean = false) {
+    fun show(follow: Boolean = false, startPage: Int = 0, onlyMenu: Boolean = false) {
+        single = onlyMenu
+        showPage(if (onlyMenu) 1 else startPage)
         if (!watching) {
             launcher.registerCallback(callback, main)
             val filter = IntentFilter().apply {
@@ -372,7 +466,7 @@ class PhoneAppDrawer(
             (veil.background as? io.deskdroid.app.ui.FrostedGlass)?.capture() // the desktop as it is now, blurred
             setProgress(0f)
             if (!follow) animateTo(1f, 260)
-        } else panel.translationY = 0f
+        } else pages.translationY = 0f
         if (view.width > 0) fitColumns(view.width)
         load()
     }
@@ -391,7 +485,7 @@ class PhoneAppDrawer(
 
     private fun setProgress(p: Float) {
         progress = p.coerceIn(0f, 1f)
-        panel.translationY = travel() * (1f - progress)
+        pages.translationY = travel() * (1f - progress)
         veil.alpha = progress
         onProgress?.invoke(progress)
     }
@@ -446,7 +540,7 @@ class PhoneAppDrawer(
 
     /** A key typed on a real keyboard while the list has the focus: it goes to the search box. */
     fun typed(keyCode: Int, e: KeyEvent): Boolean {
-        if (search.hasFocus() || e.unicodeChar == 0 || e.isCtrlPressed || e.isAltPressed || e.isMetaPressed) return false
+        if (page != 0 || search.hasFocus() || e.unicodeChar == 0 || e.isCtrlPressed || e.isAltPressed || e.isMetaPressed) return false
         search.requestFocus()
         return search.dispatchKeyEvent(e)
     }

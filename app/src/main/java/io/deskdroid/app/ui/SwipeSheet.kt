@@ -18,6 +18,8 @@ import kotlin.math.abs
 class SwipeSheet(c: Context) : LinearLayout(c) {
     var scroller: View? = null
     var onDismiss: () -> Unit = {}
+    /** Off when the sheet is a page of something that does its own pulling (the app drawer's DD menu page). */
+    var pullEnabled = true
 
     private val slop = ViewConfiguration.get(c).scaledTouchSlop
     private val flick = c.dp(900f) // px per second
@@ -32,7 +34,7 @@ class SwipeSheet(c: Context) : LinearLayout(c) {
     private fun watch(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; pulling = false; animate().cancel() }
-            MotionEvent.ACTION_MOVE -> if (!pulling) {
+            MotionEvent.ACTION_MOVE -> if (!pulling && pullEnabled) {
                 val dy = e.rawY - startY
                 val dx = abs(e.rawX - startX)
                 if (dy > slop && dy > dx * 1.5f && scroller?.canScrollVertically(-1) != true) {
