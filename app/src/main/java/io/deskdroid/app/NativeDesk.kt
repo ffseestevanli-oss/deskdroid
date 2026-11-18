@@ -69,6 +69,21 @@ object NativeDesk {
     @JvmStatic external fun nativeText(kind: Int, utf8: ByteArray, cursor: Int)
     private var pointerButtons = 0
 
+    /**
+     * Lets go of everything the desktop may think is held: mouse buttons and
+     * fingers. For a switch between Touchpad and Direct touch (or of the
+     * mouse's capture): a press sent by one way of input, whose release would
+     * have come from it too, left the desktop with the left button down for
+     * good, so a selection box drew with the button up and stopped with it held.
+     */
+    @JvmStatic fun releaseAll() {
+        if (pointerButtons != 0) {
+            pointerButtons = 0
+            nativePointerRaw(cursorX.coerceAtLeast(0f), cursorY.coerceAtLeast(0f), 0)
+        }
+        nativeTouch(TOUCH_CANCEL, 0, 0f, 0f)
+    }
+
     /** The pointer (screen pixels) and the buttons held (bit 1 left, 2 right, 4 middle). */
     @JvmStatic fun nativePointer(x: Float, y: Float, buttons: Int) {
         // A click may move a text field's cursor: the phone keyboard's word ends first.
@@ -468,6 +483,7 @@ object NativeDesk {
                 if (path == "deskdroid:touchmode:toggle") {
                     Handler(Looper.getMainLooper()).post {
                         Prefs.setTouchMode(c, if (Prefs.touchMode(c) == "direct") "touchpad" else "direct")
+                        (activity?.get() as? NativeDeskActivity)?.inputModeChanged()
                     }
                     return
                 }
@@ -2231,10 +2247,30 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private val touchScreen by lazy { NativeTouch(surfaceView) }
     private val windowDrag = WindowDrag()
 
+    // The touch mode a gesture started in: it keeps it to the last finger, so
+    // a switch mid-gesture (the tray item, a gesture) can't leave a press or
+    // a finger down that the other mode never lets go of.
+    private var gestureMode = ""
+    private var lastGestureMode = ""
+
+    /** Touchpad <-> Direct touch (or the mouse's capture) changed: nothing stays held. */
+    fun inputModeChanged() {
+        touchScreen.release()
+        touchpad.release()
+        windowDrag.release()
+        NativeDesk.releaseAll()
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!started) return false
         toSurface(e)
-        val mode = Prefs.touchMode(this)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN || gestureMode.isEmpty()) {
+            gestureMode = Prefs.touchMode(this)
+            if (lastGestureMode.isNotEmpty() && lastGestureMode != gestureMode) inputModeChanged()
+            lastGestureMode = gestureMode
+        }
+        val mode = gestureMode
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) gestureMode = ""
         when {
             e.isFromSource(InputDevice.SOURCE_MOUSE) -> mouse(e)
             // A Move/Resize window gesture's drag (direct touch: where the finger is).
@@ -2543,6 +2579,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 io.deskdroid.app.ui.Segmented(ui, Prefs.TOUCH_MODE_LABELS,
                     maxOf(0, Prefs.TOUCH_MODES.indexOf(Prefs.touchMode(this)))) { i ->
                     Prefs.setTouchMode(this, Prefs.TOUCH_MODES[i])
+                    inputModeChanged()
                 }.view),
             section("Scroll behavior",
                 io.deskdroid.app.ui.Segmented(ui, listOf("Wheel", "Touchpad"),
@@ -2553,6 +2590,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 io.deskdroid.app.ui.Segmented(ui, listOf("Captured", "Free"),
                     if (Prefs.mouseCapture(this)) 0 else 1) { i ->
                     Prefs.setMouseCapture(this, i == 0)
+                    inputModeChanged()
                 }.view),
             section("Panel display behavior",
                 io.deskdroid.app.ui.Segmented(ui, listOf("Full screen", "Dodge cutouts"),
@@ -2972,6 +3010,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             Gestures.TOUCH_MODE -> {
                 val next = if (Prefs.touchMode(this) == "direct") "touchpad" else "direct"
                 Prefs.setTouchMode(this, next)
+                inputModeChanged()
                 android.widget.Toast.makeText(this, Prefs.TOUCH_MODE_LABELS[Prefs.TOUCH_MODES.indexOf(next)],
                     android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -3538,6 +3577,16 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             buttonUpAt = at
             if (buttonTaps >= 3) { click(2); buttonTaps = 0; buttonUpAt = 0L; return }
             handler.postDelayed(buttonClicks, DOUBLE_TAP_MS)
+        }
+
+        /** The touch mode changed: drop whatever this touchpad holds or waits to click. */
+        fun release() {
+            handler.removeCallbacks(pendingTap)
+            handler.removeCallbacks(buttonClicks)
+            handler.removeCallbacks(buttonHold)
+            if (dragging || middle || buttonHeld != 0) NativeDesk.nativePointer(px.coerceAtLeast(0f), py.coerceAtLeast(0f), 0)
+            dragging = false; middle = false; buttonHeld = 0
+            buttonId = -1; buttonTaps = 0; buttonMode = false
         }
 
         private fun releaseButton() {
@@ -4216,6 +4265,15 @@ class NativeTouch(private val view: android.view.View) {
         }
     }
 
+    /** The touch mode changed: fingers lifted, a hold's drag let go. */
+    fun release() {
+        handler.removeCallbacks(longPress)
+        if (state == State.DRAG) NativeDesk.nativePointer(lastX, lastY, 0)
+        if (sent.isNotEmpty()) NativeDesk.nativeTouch(NativeDesk.TOUCH_CANCEL, 0, 0f, 0f)
+        sent.clear()
+        state = State.IDLE
+    }
+
     fun onTouch(e: MotionEvent) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -4319,6 +4377,15 @@ class WindowDrag {
     private var held = 0
 
     fun arm(button: Int) { armed = button; armedAt = android.os.SystemClock.uptimeMillis() }
+
+    /** The touch mode changed mid-drag: the button and Meta let go. */
+    fun release() {
+        armed = 0
+        if (held == 0) return
+        held = 0
+        NativeDesk.nativePointer(NativeDesk.cursorX.coerceAtLeast(0f), NativeDesk.cursorY.coerceAtLeast(0f), 0)
+        NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
+    }
 
     /** True while this touch is the window drag (the desktop doesn't get it as touches). */
     fun onTouch(e: MotionEvent): Boolean {
