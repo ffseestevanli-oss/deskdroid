@@ -90,10 +90,18 @@ object LogExport {
             // steam.sh hands its output to Steam's logger, webhelper = its UI). steam.sh
             // logs into $HOME/.steam/steam/logs, which needn't be the same folder as
             // $HOME/.local/share/Steam/logs; whichever exist are saved.
+            // Besides those, every other log Steam wrote in the last two hours
+            // (its web helper's names change between versions).
             listOf(".steam/steam/logs", ".local/share/Steam/logs").flatMap { dir ->
-                listOf("console-linux.txt", "bootstrap_log.txt", "console_log.txt", "stderr.txt", "webhelper.txt", "cef_log.txt")
+                val named = listOf("console-linux.txt", "bootstrap_log.txt", "console_log.txt", "stderr.txt", "webhelper.txt", "cef_log.txt")
                     .map { java.io.File(files, "$dir/$it") }
+                val recent = (java.io.File(files, dir).listFiles() ?: emptyArray())
+                    .filter { it.isFile && it.name.endsWith(".txt") && it.lastModified() > System.currentTimeMillis() - 2 * 3600_000L }
+                    .sortedBy { it.name }
+                named + recent
             }.filter { it.exists() }.distinctBy { it.canonicalPath } +
+            // Which of Steam's programs have DeskDroid's /tmp library (fex/xtmp.c).
+            listOf(".cache/deskdroid-x86-tmp/deskdroid-tmp-steam.log").map { java.io.File(files, it) }.filter { it.exists() } +
             (java.io.File(files, "store/apps").listFiles()?.sortedBy { it.name }
                 ?.flatMap { listOf(java.io.File(it, "run.log"), java.io.File(it, "xwayland.log")) }
                 ?.filter { it.exists() } ?: emptyList()) +
