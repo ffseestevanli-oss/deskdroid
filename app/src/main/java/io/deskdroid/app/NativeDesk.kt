@@ -283,6 +283,39 @@ object NativeDesk {
      * each touch starts). The app drawer's swipe up from anywhere needs 0.
      */
     @Volatile var touched = -1
+
+    // The desktop's commands (bin/) and environment, as plasmashell has them,
+    // so the app can start a desktop program itself (launchDesktopApp).
+    @Volatile var desktopBin: java.io.File? = null
+    @Volatile var desktopEnv: (MutableMap<String, String>.() -> Unit)? = null
+
+    /**
+     * Starts a desktop program (bin/<name>) as Plasma's menu would, with the
+     * desktop's environment: Agora from the DD menu. False if the desktop
+     * isn't up or the program isn't there.
+     */
+    fun launchDesktopApp(name: String): Boolean {
+        val exe = desktopBin?.let { java.io.File(it, name) }?.takeIf { it.exists() } ?: return false
+        val env = desktopEnv ?: return false
+        return try {
+            val p = ProcessBuilder(exe.path).redirectErrorStream(true).also { it.environment().apply(env) }.start()
+            Thread {
+                p.inputStream.bufferedReader().forEachLine { AppLog.i("[$name] $it") }
+                AppLog.i("[$name] exited (${p.waitFor()})")
+            }.apply { isDaemon = true }.start()
+            AppLog.i("Native desktop: started $name")
+            true
+        } catch (e: Exception) {
+            AppLog.i("Native desktop: couldn't start $name: $e")
+            false
+        }
+    }
+
+    /** Agora, the desktop's Software app (native/plasma/software), from the DD menu. */
+    fun openAgora(c: android.content.Context) {
+        if (!launchDesktopApp("software"))
+            android.widget.Toast.makeText(c, "Agora isn't available until the desktop is running", android.widget.Toast.LENGTH_SHORT).show()
+    }
     @JvmStatic @androidx.annotation.Keep
     fun onTouched(onWindow: Int) { touched = onWindow }
 
@@ -1376,6 +1409,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             sessionBus?.let { put("DBUS_SESSION_BUS_ADDRESS", it) }
             ddmaskHostEnv(this)
         }
+        NativeDesk.desktopBin = bin
+        NativeDesk.desktopEnv = shellEnv
         // Plasma's splash screen (System Settings › Splash Screen), up until
         // plasmashell says the desktop is ready.
         if (File(libs, "libdd_ksplashqml.so").exists() && splashEnabled(config)) startSplash(libs, shellEnv)
@@ -2765,10 +2800,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val actions = listOfNotNull(
             ui.tile("Apps", P.PURPLE) { showAppDrawer(page = 0) }.takeIf { Gestures.switch(Gestures.APP_DRAWER_ON) },
             ui.tile("Keyboard", P.CYAN) { showMenu(false); toggleKeyboard() },
-            ui.tile("Agora (Software)", P.GREEN) {
-                showMenu(false)
-                startActivity(android.content.Intent(this@NativeDeskActivity, StoreActivity::class.java))
-            },
+            // Agora, the desktop's own Software app (the phone-side store had fallen behind it).
+            ui.tile("Agora (Software)", P.GREEN) { showMenu(false); NativeDesk.openAgora(this@NativeDeskActivity) },
             // The same log as Settings › Save log, without leaving the desktop.
             ui.tile("Save log", P.PINK) { showMenu(false); LogExport.saveAndToast(this@NativeDeskActivity) },
         )
@@ -4202,10 +4235,7 @@ class PhoneTouchpadActivity : Activity() {
         menuPanel.addView(settings, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         val actions = listOf(
             ui.tile("Save log", P.PINK) { showMenu(false); LogExport.saveAndToast(this) },
-            ui.tile("Agora (Software)", P.GREEN) {
-                showMenu(false)
-                startActivity(android.content.Intent(this, StoreActivity::class.java))
-            },
+            ui.tile("Agora (Software)", P.GREEN) { showMenu(false); NativeDesk.openAgora(this) },
             ui.tile("Restart desktop", P.YELLOW) {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Restart the desktop?")
