@@ -306,6 +306,8 @@ object NativeDesk {
     /** The GPU server for Linux programs and the watch on Display Settings' choice (startGpu). */
     @Volatile var gpuServer: Process? = null
     @Volatile var gpuWatcher: android.os.FileObserver? = null
+    /** The GL layer's server couldn't start its renderer this session: stay on virgl until the desktop restarts. */
+    @Volatile var gpuLayerFailed = false
     @Volatile var running = false
     @Volatile var activity: java.lang.ref.WeakReference<Activity>? = null
     // The window the compositor draws into now (the phone's or a monitor's), and its size.
@@ -688,6 +690,7 @@ object NativeDesk {
         gpuWatcher?.stopWatching()
         gpuWatcher = null
         gpuServer = null
+        gpuLayerFailed = false
         openWatcher?.stopWatching()
         openWatcher = null
         AndroidWidgets.stop()
@@ -2183,16 +2186,20 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         // Pixel 10 Pro: export_blob -22, Kdenlive stuck at its splash screen. The
         // GL layer keeps Vulkan inside the server, so nothing is shared.)
         var choice = GpuBackend.choose(applicationContext)
+        if (choice.backend == "zink" && NativeDesk.gpuLayerFailed) {
+            AppLog.i("[gpu] the GL layer failed earlier in this session: using Android's GLES until the desktop restarts")
+            choice = GpuBackend.Choice("virgl", choice.legacy, choice.fps, choice.asked)
+        }
         GpuBackend.writeClientEnv(runtime, choice)
         if (choice.backend == "software") { AppLog.i("[virgl] GPU for Linux apps is off: they draw in software"); return }
         AppLog.i("[gpu] backend ${choice.backend} (asked ${choice.asked}${if (choice.legacy) ", Legacy" else ""}): ${GpuBackend.describe(choice.backend)}")
         try {
-            var p = startServerFor(choice, socket)
+            var p = startServerFor(choice, socket, runtime)
             if (p == null && choice.backend == "zink") {
                 AppLog.i("[gpu] the GL layer's server didn't start: falling back to Android's GLES")
                 choice = GpuBackend.Choice("virgl", choice.legacy, choice.fps, choice.asked)
                 GpuBackend.writeClientEnv(runtime, choice)
-                p = startServerFor(choice, socket)
+                p = startServerFor(choice, socket, runtime)
             }
             if (p == null) { AppLog.i("[virgl] no GPU server: Linux programs draw in software"); return }
             NativeDesk.gpuServer = p
@@ -2203,12 +2210,22 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun startServerFor(choice: GpuBackend.Choice, socket: File): Process? =
+    private fun startServerFor(choice: GpuBackend.Choice, socket: File, runtime: File): Process? =
         VenusServer.startServer(this, Paths(this), socket, venus = false,
             extraEnv = GpuBackend.serverEnv(applicationContext, choice),
             label = if (choice.backend == "zink") "DeskDroid GL layer: Zink on the phone's Vulkan" else "Android's GLES") { proc ->
             Thread {
-                proc.inputStream.bufferedReader().outputLines { AppLog.i("[virgl] $it") }
+                proc.inputStream.bufferedReader().outputLines { line ->
+                    AppLog.i("[virgl] $line")
+                    // The server only sets up its renderer when the first app connects,
+                    // so a GL layer that can't draw shows up here: that app is lost, the
+                    // next ones get Android's GLES.
+                    if (choice.backend == "zink" && "failed to initialise renderer" in line && !NativeDesk.gpuLayerFailed) {
+                        NativeDesk.gpuLayerFailed = true
+                        AppLog.i("[gpu] the GL layer couldn't set up OpenGL: switching Linux apps to Android's GLES")
+                        Thread { startGpuServer(runtime) }.start()
+                    }
+                }
                 AppLog.i("[virgl] exited (${proc.waitFor()})")
             }.apply { isDaemon = true }.start()
         }
