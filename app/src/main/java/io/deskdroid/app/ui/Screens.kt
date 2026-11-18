@@ -642,14 +642,17 @@ class HomeScreen(a: Activity, n: Navigator) : Screen(a, n) {
         }, LinearLayout.LayoutParams(-1, c.dp(44)))
     }
 
-    private fun isHomeApp(): Boolean {
-        val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
-        return c.packageManager.resolveActivity(home, 0)?.activityInfo?.packageName == c.packageName
-    }
+    /**
+     * DeskDroid is Android's default home app. Checks.isHomeApp asks Android's
+     * home role; the old resolveActivity(HOME, 0) check only saw DeskDroid's own
+     * home activity (package visibility hides the other launchers), so it said
+     * yes on devices where DeskDroid wasn't the launcher at all.
+     */
+    private fun isHomeApp(): Boolean = Checks.isHomeApp(c)
 
+    /** Starts the desktop, or goes back into it. Works the same whether or not DeskDroid is the launcher. */
     private fun startOrOpen() {
         if (io.deskdroid.app.NativeDesk.running) return backToDesktop()
-        if (isHomeApp()) return
         val display = if (onMonitor) externalDisplay()?.displayId ?: Display.DEFAULT_DISPLAY else Display.DEFAULT_DISPLAY
         io.deskdroid.app.NativeSession.start(c, display)
     }
@@ -686,17 +689,16 @@ class HomeScreen(a: Activity, n: Navigator) : Screen(a, n) {
         status.setOnClickListener(if (running) android.view.View.OnClickListener { backToDesktop() } else null)
         status.isClickable = running
         // Running already: the button takes the user back into the desktop.
-        // DeskDroid is the home app (Home opens the desktop): greyed out.
-        val home = isHomeApp()
+        // DeskDroid is the launcher: the button opens the desktop (Home does too).
+        // Not the launcher: the button starts the desktop from here.
         startButton.text = when {
             running -> "DESKTOP IS RUNNING · TAP TO RETURN"
-            home -> "PRESS HOME FOR THE DESKTOP"
+            isHomeApp() -> "GO TO DESKTOP"
             else -> "START DESKTOP"
         }
-        val tappable = running || !home
-        startButton.isEnabled = tappable
-        startButton.isClickable = tappable
-        startButton.alpha = if (tappable) 1f else 0.4f
+        startButton.isEnabled = true
+        startButton.isClickable = true
+        startButton.alpha = 1f
     }
 }
 

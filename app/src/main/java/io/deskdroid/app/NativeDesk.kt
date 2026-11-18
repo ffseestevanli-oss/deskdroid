@@ -600,12 +600,7 @@ object NativeDesk {
     }
 
     /** DeskDroid is the phone's home app (launcher mode): the desktop restarts, it doesn't end. */
-    fun isHomeApp(c: android.content.Context): Boolean {
-        val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
-        return runCatching {
-            c.packageManager.resolveActivity(home, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == c.packageName
-        }.getOrDefault(false)
-    }
+    fun isHomeApp(c: android.content.Context): Boolean = runCatching { Checks.isHomeApp(c) }.getOrDefault(false)
 
     /**
      * The phone's Private Space while it's unlocked (its apps can run, and
