@@ -2412,8 +2412,16 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private val appDrawerOpen get() = appDrawer?.isOpen == true
 
     private fun buildAppDrawer(): android.view.View {
-        val d = PhoneAppDrawer(this, onDesktop = true) { appDrawerClosed() }
+        val d = PhoneAppDrawer(this, onDesktop = true, desktop = surfaceView) { appDrawerClosed() }
         appDrawer = d
+        // The desktop steps back under the drawer as it comes up (blurred and
+        // darkened by the drawer's veil, and a little smaller), and forward
+        // again as it goes down.
+        d.onProgress = { p ->
+            val scale = 1f - 0.06f * p
+            surfaceView.scaleX = scale
+            surfaceView.scaleY = scale
+        }
         d.view.visibility = android.view.View.GONE
         d.view.elevation = dp(12f)
         return d.view
@@ -2492,6 +2500,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     /** The drawer is put away (PhoneAppDrawer.close): the desktop is full screen and has the mouse again. */
     private fun appDrawerClosed() {
         appDrawer?.view?.visibility = android.view.View.GONE
+        surfaceView.scaleX = 1f; surfaceView.scaleY = 1f
         if (menu.visibility != android.view.View.VISIBLE) systemBars(false)
         surfaceView.requestFocus()
         captureMouse()
@@ -2499,11 +2508,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     /** The drawer between Android's bars and clear of the cutout and the phone's keyboard. */
     private fun padAppDrawer() {
-        val v = appDrawer?.view ?: return
+        val d = appDrawer ?: return
         val i = if (Build.VERSION.SDK_INT >= 30)
             lastInsets?.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else null
         val ime = if (Build.VERSION.SDK_INT >= 30) lastInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0 else 0
-        v.setPadding(i?.left ?: 0, i?.top ?: 0, i?.right ?: 0, maxOf(i?.bottom ?: 0, ime))
+        d.setInsets(i?.left ?: 0, i?.top ?: 0, i?.right ?: 0, maxOf(i?.bottom ?: 0, ime))
     }
 
     // ---- The DD menu: a full-screen sheet of frosted glass that slides up

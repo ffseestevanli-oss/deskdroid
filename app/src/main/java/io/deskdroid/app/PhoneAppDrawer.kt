@@ -63,6 +63,8 @@ class PhoneAppDrawer(
     private val activity: Activity,
     /** On the phone's own desktop (true) or the touchpad screen (false). */
     private val onDesktop: Boolean = false,
+    /** The desktop's surface behind the drawer, blurred under it as it comes up (onDesktop). */
+    private val desktop: android.view.SurfaceView? = null,
     private val onClose: () -> Unit,
 ) {
     private class Entry(val label: String, val icon: Drawable?, val info: LauncherActivityInfo, val user: UserHandle)
@@ -253,6 +255,13 @@ class PhoneAppDrawer(
         }, 0, LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL })
     }
 
+    // Behind the sheet: the desktop blurred and darkened, fading in as the drawer comes up.
+    private val veil = View(activity).apply {
+        alpha = 0f
+        if (desktop != null) background = io.deskdroid.app.ui.FrostedGlass(this, desktop, 0x8007070D.toInt(), 0xCC07070D.toInt(), edge = false)
+        else setBackgroundColor(0xCC07070D.toInt())
+    }
+
     /** The drawer: it takes every touch (none reach the desktop behind it), and a pull down from the top of the list closes it. */
     val view: View = object : FrameLayout(activity) {
         private val slop = ViewConfiguration.get(activity).scaledTouchSlop
@@ -275,22 +284,35 @@ class PhoneAppDrawer(
             return pulling
         }
 
+        private var velocity: android.view.VelocityTracker? = null
+        private var fromY = 0f
+
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
             if (!pulling) return true
-            val dy = (e.rawY - startY).coerceAtLeast(0f)
+            // The drawer follows the finger down, the same way it came up (follow, release).
+            if (velocity == null) { velocity = android.view.VelocityTracker.obtain(); fromY = e.rawY; anim?.cancel() }
+            velocity?.addMovement(e)
+            val dy = (e.rawY - fromY).coerceAtLeast(0f)
             when (e.actionMasked) {
-                MotionEvent.ACTION_MOVE -> { panel.translationY = dy; alpha = 1f - (dy / height).coerceIn(0f, 0.6f) }
+                MotionEvent.ACTION_MOVE -> setProgress(1f - dy / travel())
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     pulling = false
-                    if (dy > height * 0.2f) close()
-                    else { panel.animate().translationY(0f).setDuration(150).start(); animate().alpha(1f).setDuration(150).start() }
+                    velocity?.computeCurrentVelocity(1000)
+                    val v = if (e.actionMasked == MotionEvent.ACTION_CANCEL) 0f else velocity?.yVelocity ?: 0f
+                    velocity?.recycle(); velocity = null
+                    release(v)
                 }
             }
             return true
         }
     }.apply {
-        setBackgroundColor(Party.BG)
+        // On the desktop the drawer is a sheet over a dimmed scrim, and the
+        // desktop behind shrinks back as it comes up (onProgress).
+        if (onDesktop) {
+            addView(veil, FrameLayout.LayoutParams(-1, -1))
+            panel.setBackgroundColor(Party.BG)
+        } else setBackgroundColor(Party.BG)
         isClickable = true // touches stay in the drawer, off the desktop or touchpad behind it
         addView(panel, FrameLayout.LayoutParams(-1, -1))
         addOnLayoutChangeListener { v, l, _, r, _, oldL, _, oldR, _ ->
@@ -345,16 +367,11 @@ class PhoneAppDrawer(
         }
         search.setText("")
         list.setSelection(0)
-        view.alpha = 1f
-        view.animate().cancel(); panel.animate().cancel()
-        if (onDesktop && follow) {
-            panel.translationY = travel()
-            view.alpha = 0f
-        } else if (onDesktop) {
-            panel.translationY = activity.resources.displayMetrics.heightPixels * 0.35f
-            view.alpha = 0f
-            panel.animate().translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-            view.animate().alpha(1f).setDuration(180).start()
+        anim?.cancel()
+        if (onDesktop) {
+            (veil.background as? io.deskdroid.app.ui.FrostedGlass)?.capture() // the desktop as it is now, blurred
+            setProgress(0f)
+            if (!follow) animateTo(1f, 260)
         } else panel.translationY = 0f
         if (view.width > 0) fitColumns(view.width)
         load()
@@ -362,12 +379,47 @@ class PhoneAppDrawer(
 
     private fun travel() = (if (view.height > 0) view.height else activity.resources.displayMetrics.heightPixels).toFloat()
 
+    /**
+     * How far up the drawer is, 0 (out of sight) to 1 (open), on the desktop.
+     * The sheet moves with it, the scrim behind darkens, and [onProgress]
+     * tells the desktop (which shrinks and dims under it, as a launcher's home
+     * screen does under its app drawer).
+     */
+    var onProgress: ((Float) -> Unit)? = null
+    private var progress = 0f
+    private var anim: android.animation.ValueAnimator? = null
+
+    private fun setProgress(p: Float) {
+        progress = p.coerceIn(0f, 1f)
+        panel.translationY = travel() * (1f - progress)
+        veil.alpha = progress
+        onProgress?.invoke(progress)
+    }
+
+    private fun animateTo(target: Float, ms: Long, end: (() -> Unit)? = null) {
+        anim?.cancel()
+        anim = android.animation.ValueAnimator.ofFloat(progress, target).apply {
+            duration = (ms * abs(target - progress)).toLong().coerceAtLeast(80)
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { setProgress(it.animatedValue as Float) }
+            if (end != null) addListener(object : android.animation.AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(a: android.animation.Animator) { if (!cancelled) end() }
+            })
+            start()
+        }
+    }
+
+    /** Android's bars and the cutout: the sheet's contents stay clear of them, its background runs under them. */
+    fun setInsets(left: Int, top: Int, right: Int, bottom: Int) {
+        panel.setPadding(dp(16) + left, dp(16) + top, dp(16) + right, bottom)
+    }
+
     /** The finger that opened the drawer ([show] with follow) is [pulled] pixels above where the swipe began. */
     fun follow(pulled: Float) {
-        val h = travel()
-        val p = (pulled / h).coerceIn(0f, 1f)
-        panel.translationY = h * (1f - p)
-        view.alpha = (p * 2.5f).coerceAtMost(1f)
+        anim?.cancel()
+        setProgress(pulled / travel())
     }
 
     /**
@@ -376,14 +428,9 @@ class PhoneAppDrawer(
      * and goes away again otherwise.
      */
     fun release(velocity: Float) {
-        val h = travel()
-        val shown = 1f - panel.translationY / h
         val flungUp = velocity < -dp(600)
         val flungDown = velocity > dp(600)
-        if (!flungDown && (flungUp || shown > 0.3f)) {
-            panel.animate().translationY(0f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-            view.animate().alpha(1f).setDuration(120).start()
-        } else close()
+        if (!flungDown && (flungUp || progress > 0.3f)) animateTo(1f, 260) else close()
     }
 
     fun close() {
@@ -394,10 +441,7 @@ class PhoneAppDrawer(
         }
         main.removeCallbacks(reload)
         hideKeyboard()
-        if (onDesktop && isOpen) {
-            panel.animate().translationY(maxOf(panel.translationY, view.height * 0.35f)).setDuration(160).start()
-            view.animate().alpha(0f).setDuration(160).withEndAction { onClose() }.start()
-        } else onClose()
+        if (onDesktop && isOpen) animateTo(0f, 240) { onClose() } else onClose()
     }
 
     /** A key typed on a real keyboard while the list has the focus: it goes to the search box. */
