@@ -130,7 +130,107 @@ p.write_text(s)
 # feedback. plasmashell counts as privileged here too, by the same test.
 p = kwin / "src/xdgactivationv1.cpp"
 s = p.read_text()
-edit("#include <KDesktopFile>\n", "#include <KDesktopFile>\n#include <QFile>\n")
+edit("#include <KDesktopFile>\n", "#include <KDesktopFile>\n#include <QFile>\n"
+     "#include <QDBusConnection> // DeskDroid: org.deskdroid.LaunchFeedback\n#include <QDBusMessage>\n#include <QDBusVirtualObject>\n#include <QTimer>\n")
+
+# ---- launches KIO reports over D-Bus ----------------------------------------
+# No launch in build 1129 asked for a token (only Plasma's popups did), so KIO
+# (patches/kio/launch-feedback.py) also says "starting <app>" straight to KWin:
+# Launch(appId) on org.deskdroid.LaunchFeedback, /org/deskdroid/LaunchFeedback.
+# The icon bounces until the next app window opens (or the effect's timeout).
+DBUS_CLASS = r"""
+// DeskDroid: launch feedback for launches KIO reports over D-Bus.
+class DeskDroidLaunchFeedback : public QDBusVirtualObject
+{
+public:
+    explicit DeskDroidLaunchFeedback(QObject *parent)
+        : QDBusVirtualObject(parent)
+    {
+        connect(Workspace::self(), &Workspace::windowAdded, this, [this](Window *window) {
+            windowShown(window);
+        });
+    }
+    QString introspect(const QString &) const override
+    {
+        return QStringLiteral("<interface name=\"org.deskdroid.LaunchFeedback\"><method name=\"Launch\"><arg name=\"appId\" type=\"s\" direction=\"in\"/></method></interface>");
+    }
+    bool handleMessage(const QDBusMessage &message, const QDBusConnection &connection) override
+    {
+        if (message.interface() != QLatin1String("org.deskdroid.LaunchFeedback") || message.member() != QLatin1String("Launch")
+            || message.arguments().size() != 1) {
+            return false;
+        }
+        launch(message.arguments().constFirst().toString());
+        connection.send(message.createReply());
+        return true;
+    }
+
+private:
+    void launch(QString appId)
+    {
+        if (appId.endsWith(QLatin1String(".desktop"))) {
+            appId.chop(8);
+        }
+        if (appId.isEmpty() || !effects) {
+            return;
+        }
+        QIcon icon = QIcon::fromTheme(QStringLiteral("system-run"));
+        bool notify = true;
+        const QString desktopFilePath = Window::findDesktopFile(appId);
+        if (!desktopFilePath.isEmpty()) {
+            KDesktopFile df(desktopFilePath);
+            const auto desktop = df.desktopGroup();
+            notify = desktop.readEntry("X-KDE-StartupNotify", desktop.readEntry("StartupNotify", true));
+            icon = QIcon::fromTheme(df.readIcon(), icon);
+        }
+        qInfo("launch feedback: KIO starts '%s', desktop file %s, %s", qPrintable(appId),
+              desktopFilePath.isEmpty() ? "not found" : qPrintable(desktopFilePath), notify ? "bouncing" : "StartupNotify=false: no feedback");
+        if (!notify) {
+            return;
+        }
+        const QString id = QStringLiteral("deskdroid-launch-%1").arg(++m_next);
+        m_startups.insert(id, appId);
+        Q_EMIT effects->startupAdded(id, icon);
+        // Programs that never open a window (or open one another way): the
+        // effect stops by itself; forget it here too.
+        QTimer::singleShot(std::chrono::seconds(30), this, [this, id] {
+            finish(id);
+        });
+    }
+    void windowShown(Window *window)
+    {
+        if (m_startups.isEmpty() || !window || window->isDesktop() || window->isDock() || window->isPopupWindow()
+            || !(window->isNormalWindow() || window->isDialog())
+            || window->resourceClass().contains(QLatin1String("plasmashell"))) {
+            return;
+        }
+        qInfo("launch feedback: %s opened a window, stopping", qPrintable(window->desktopFileName().isEmpty() ? window->resourceClass() : window->desktopFileName()));
+        const auto ids = m_startups.keys();
+        for (const QString &id : ids) {
+            finish(id);
+        }
+    }
+    void finish(const QString &id)
+    {
+        if (m_startups.remove(id) && effects) {
+            Q_EMIT effects->startupRemoved(id);
+        }
+    }
+    QHash<QString, QString> m_startups;
+    int m_next = 0;
+};
+"""
+edit("static bool isPrivilegedInWindowManagement(const ClientConnection *client)\n",
+     DBUS_CLASS + "\nstatic bool isPrivilegedInWindowManagement(const ClientConnection *client)\n")
+edit("    : QObject(parent)\n{\n    Workspace *ws = Workspace::self();\n",
+     "    : QObject(parent)\n{\n"
+     "    { // DeskDroid: launches KIO reports (DeskDroidLaunchFeedback)\n"
+     "        QDBusConnection bus = QDBusConnection::sessionBus();\n"
+     "        const bool path = bus.registerVirtualObject(QStringLiteral(\"/org/deskdroid/LaunchFeedback\"), new DeskDroidLaunchFeedback(this));\n"
+     "        const bool name = bus.registerService(QStringLiteral(\"org.deskdroid.LaunchFeedback\"));\n"
+     "        qInfo(\"launch feedback: D-Bus %s\", path && name ? \"ready\" : qPrintable(bus.lastError().message()));\n"
+     "    }\n"
+     "    Workspace *ws = Workspace::self();\n")
 edit("    auto requestedInterfaces = client->property(\"requestedInterfaces\").toStringList();\n",
      "    { // DeskDroid: plasmashell, as add-to-kwin.py tells it\n"
      "        QFile cmdline(QStringLiteral(\"/proc/%1/cmdline\").arg(client->processId()));\n"
