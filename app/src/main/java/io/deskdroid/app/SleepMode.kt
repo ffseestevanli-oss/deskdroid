@@ -97,10 +97,22 @@ object SleepMode {
      * The phone's own screen is on (interactive), or another display is: a
      * monitor, or Android's desktop mode on one. Always-on display counts as off.
      */
-    private fun anyScreenOn(c: Context): Boolean {
-        if (c.getSystemService(PowerManager::class.java)?.isInteractive != false) return true
-        val dm = c.getSystemService(DisplayManager::class.java) ?: return true
-        return dm.displays.any { it.displayId != Display.DEFAULT_DISPLAY && it.state == Display.STATE_ON }
+    private fun anyScreenOn(c: Context): Boolean = awakeReason(c) != null
+
+    /**
+     * Why the desktop counts as awake (power log), or null when it may sleep.
+     * DeskDroid's own private virtual displays (the Android widgets on the
+     * desktop, AndroidWidgets) are always "on" and don't count: before build
+     * 1129 they kept the desktop awake with the screen off whenever a widget
+     * was on the desktop.
+     */
+    fun awakeReason(c: Context): String? {
+        if (c.getSystemService(PowerManager::class.java)?.isInteractive != false) return "screen on"
+        val dm = c.getSystemService(DisplayManager::class.java) ?: return "no display service"
+        val on = dm.displays.filter {
+            it.displayId != Display.DEFAULT_DISPLAY && it.state == Display.STATE_ON && it.flags and Display.FLAG_PRIVATE == 0
+        }
+        return if (on.isEmpty()) null else "display on: " + on.joinToString { "${it.displayId} ${it.name}" }
     }
 
     private fun setAsleep(c: Context, sleep: Boolean, why: String) {
@@ -152,7 +164,11 @@ object SleepMode {
      */
     private var lastQuantum = -1
     private var quantumTries = 0
-    fun soundCycles(c: Context) = worker.post { setQuantum(c, if (asleep) SLEEP_QUANTUM else if (PowerProfile.effective == "powersave") SAVE_QUANTUM else 0) }
+    fun soundCycles(c: Context) = worker.post {
+        // The desktop not on any screen (another app in front): nobody watches a video, bigger cycles too.
+        val shown = NativeDesk.owner?.get() != null || MonitorOverlay.active
+        setQuantum(c, if (asleep) SLEEP_QUANTUM else if (PowerProfile.effective == "powersave" || !shown) SAVE_QUANTUM else 0)
+    }
 
     private fun setQuantum(c: Context, q: Int) {
         if (q == lastQuantum) return

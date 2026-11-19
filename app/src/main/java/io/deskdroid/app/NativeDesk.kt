@@ -1021,6 +1021,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     /** This window shows the desktop now; on a monitor, the phone becomes its touchpad. */
     private fun tookSurface() {
         NativeDesk.owner = java.lang.ref.WeakReference(this)
+        SleepMode.soundCycles(applicationContext) // on screen again: what players ask for
         // A new screen size: the pointer starts again in the middle.
         NativeDesk.cursorX = -1f; NativeDesk.cursorY = -1f
         if (!(external && MonitorOverlay.active))
@@ -1056,6 +1057,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         if (started && NativeDesk.owner?.get() === this && !(external && MonitorOverlay.active)) {
             NativeDesk.nativeDetach()
             NativeDesk.owner = null
+            SleepMode.soundCycles(applicationContext) // off screen: bigger sound cycles
         }
         started = false
     }

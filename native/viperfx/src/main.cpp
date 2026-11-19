@@ -97,6 +97,14 @@ int main(int argc, char *argv[]) {
             });
         }
     });
+    // Meters only as often as they can be seen (Backend::setWindowState).
+    auto meterState = [&backend, window]() {
+        const auto v = window->visibility();
+        backend.setWindowState(window->isVisible() && v != QWindow::Minimized && v != QWindow::Hidden, window->isActive());
+    };
+    QObject::connect(window, &QWindow::visibilityChanged, &backend, meterState);
+    QObject::connect(window, &QWindow::activeChanged, &backend, meterState);
+    meterState();
     // Closing the window: keep processing (like ViPER4Android's service) or quit.
     QObject::connect(window, &QQuickWindow::visibleChanged, [&](bool visible) {
         if (!visible && !backend.keepRunning()) app.quit();

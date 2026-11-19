@@ -138,7 +138,7 @@ object PowerLog {
         sb.append("Profile: ${PowerProfile.label(PowerProfile.effective)}")
         if (PowerProfile.forcedBySaver) sb.append(" (Android's Battery Saver)")
         sb.append(" · picked: ${PowerProfile.label(Prefs.powerProfile(c))}")
-        sb.append(" · screen ${if (SleepMode.asleep) "off, asleep" else "on or showing on another display"}\n")
+        sb.append(" · ${state(c)}\n")
         sb.append("Save power when off: ${if (Prefs.sleepSaver(c)) "on" else "off"} · CPU cap holding back: ${PowerProfile.Throttle.pausedCount()} app(s)\n")
         sb.append("Cores: ${PowerProfile.Cores.describe()}\n")
         freqs()?.let { sb.append("Core speeds now (MHz): $it\n") }
@@ -196,8 +196,16 @@ object PowerLog {
         }
         fun top(m: Map<String, Double>, n: Int) = m.entries.filter { it.value >= 0.005 }.sortedByDescending { it.value }.take(n)
             .joinToString(", ") { "${it.key} %.2f".format(it.value) }.ifEmpty { "idle" }
-        write("${if (SleepMode.asleep) "asleep" else "awake "} ${PowerProfile.effective} · ${b.short()} · " +
+        write("${state(c)} ${PowerProfile.effective} · ${b.short()} · " +
             "desktop %.2f cores: %s · DeskDroid: %s".format(total, top(use, 6), top(mine, 3)))
+    }
+
+    /** asleep, or awake and why (screen on, a display on), and whether the desktop is on a screen. */
+    private fun state(c: Context): String {
+        if (SleepMode.asleep) return "asleep"
+        val shown = NativeDesk.owner?.get() != null || MonitorOverlay.active
+        val why = SleepMode.awakeReason(c) ?: if (!Prefs.sleepSaver(c)) "Full power when off" else "screen off"
+        return "awake ($why, desktop ${if (shown) "shown" else "hidden"})"
     }
 
     /** Ticks per desktop process (by name, for the log) and per own thread; remembered for the next line. */

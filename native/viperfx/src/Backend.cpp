@@ -233,6 +233,17 @@ QString Backend::status() const {
                              : QStringLiteral("Ready  ·  ViPER FX → %1  ·  nothing playing").arg(out);
 }
 
+void Backend::setWindowState(bool shown, bool active) {
+    metersShown = shown;
+    meterTimer.setInterval(!shown ? 1000 : active ? 50 : 100);
+    if (!shown) {
+        // Back to rest, so the next showing starts from silence.
+        mInL = mInR = mOutL = mOutR = 0;
+        for (double &v : lastSent) v = -1;
+        emit metersChanged();
+    }
+}
+
 void Backend::pollEngine() {
     if (!engine) return;
     float il, ir, ol, orr;
@@ -240,7 +251,15 @@ void Backend::pollEngine() {
     // Meters fall back slowly, like a VU.
     auto fall = [](double cur, double v) { return v > cur ? v : cur * 0.85; };
     mInL = fall(mInL, il); mInR = fall(mInR, ir); mOutL = fall(mOutL, ol); mOutR = fall(mOutR, orr);
-    emit metersChanged();
+    // Hidden: nobody sees them. Unchanged (silence, or a settled meter):
+    // no new frame for the same picture.
+    const double now[4] = {mInL, mInR, mOutL, mOutR};
+    bool moved = false;
+    for (int i = 0; i < 4; ++i) moved = moved || std::abs(now[i] - lastSent[i]) > 0.002;
+    if (metersShown && moved) {
+        for (int i = 0; i < 4; ++i) lastSent[i] = now[i];
+        emit metersChanged();
+    }
     bool f = engine->flowing();
     QString o = output();
     if (f != lastFlowing || o != lastOutput) {
