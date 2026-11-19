@@ -40,6 +40,7 @@ private const val BAR_TINT = 0x330C0C16
 private const val BAR_TINT_SOLID = 0x800C0C16.toInt()
 private const val BAR_REFRESH_MS = 5000L
 private const val DRAWER_FLICK_MS = 250L // a swipe up from anywhere opens the app drawer if it's this quick (Direct touch)
+private const val STATUS_ZONE = "status_bar" // a pull down from the top edge with no gesture: Android's status bar (held back from the desktop)
 private const val SWIPE_MS = 500L // a swipe in from an edge or corner is clear by then, or it isn't one
 private const val THREE_DOWN_MS = 250L // a three-finger tap's third finger lands this soon after the first
 private const val THREE_TAP_MS = 500L // and all three are up again this soon
@@ -203,6 +204,8 @@ object NativeDesk {
     const val ACTION_LAUNCHER = 5
     /** NDESK_ACTION_OVERVIEW: KWin's Overview (a gesture). */
     const val ACTION_OVERVIEW = 6
+    /** NDESK_ACTION_LEAVE_EDIT: Plasma's edit mode off, if it's on (the app drawer opening). */
+    const val ACTION_LEAVE_EDIT = 7
     /** The phone asleep (SleepMode): the compositor hands out a frame a second, not twenty. */
     @JvmStatic external fun nativeSetSleeping(sleeping: Boolean)
     /** The power profile's frame cap (PowerProfile): at most fps frames a second, 0 for the screen's rate. */
@@ -2539,6 +2542,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         if (appDrawerOpen) { if (drawerOn && d.page != page) { if (page == 1) fillMenu(); d.showPage(page) }; return }
         if (!drawerOn && page == 0) return
         fillMenu() // the DD menu page, fresh, ready to swipe to
+        if (started) NativeDesk.nativeAction(NativeDesk.ACTION_LEAVE_EDIT) // the drawer over the desktop ends its edit mode
         if (menu.visibility == android.view.View.VISIBLE) showMenu(false)
         softKeyboard(false)
         releaseMouse() // the mouse can reach the drawer
@@ -3031,8 +3035,14 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         // hold == 1: maybe a swipe in from holdZone.
         val dx = e.rawX - downX
         val dy = e.rawY - downY
-        val along = when (holdZone) { Gestures.LEFT -> dx; Gestures.RIGHT -> -dx; Gestures.TOP -> dy; else -> -dy }
+        val along = when (holdZone) { Gestures.LEFT -> dx; Gestures.RIGHT -> -dx; Gestures.TOP, STATUS_ZONE -> dy; else -> -dy }
         val across = if (holdZone == Gestures.LEFT || holdZone == Gestures.RIGHT) abs(dy) else abs(dx)
+        if (holdZone == STATUS_ZONE && (act == MotionEvent.ACTION_CANCEL ||
+                (act == MotionEvent.ACTION_MOVE && along > dp(24f) && along > across * 1.5f))) {
+            // Android's status bar coming down: the desktop never sees this touch.
+            gestureDone()
+            return true
+        }
         if (act == MotionEvent.ACTION_MOVE && along > dp(48f) && along > across * 1.5f) {
             gestureDone()
             // The app drawer comes up under the finger; other actions just happen.
@@ -3133,6 +3143,10 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (y > bottom - dp(Gestures.number(Gestures.BOTTOM_GRACE).toFloat())) Gestures.BOTTOM else null,
         )
         return zones.firstOrNull { Gestures.action(it) != Gestures.NONE }
+            // The top edge without an action is Android's status bar: a pull
+            // down there is held back from the desktop like a gesture, so the
+            // desktop doesn't scroll or drag under the bar as it comes down.
+            ?: if (y < dp(SIDE_DP) && !keepBars()) STATUS_ZONE else null
     }
 
     /** What a gesture does (Gestures' actions). */
