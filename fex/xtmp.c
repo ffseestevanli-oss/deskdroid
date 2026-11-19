@@ -528,6 +528,18 @@ EXPORT long syscall(long n, ...) {
         }
         return r;
     }
+    if (n == SYS_set_robust_list) {
+        /* Chromium's zygote sets the list again in each process it forks and
+         * stops the child when that fails. The list is still the C library's;
+         * only the kernel's clean-up of robust mutexes is lost. */
+        long r = getenv("DESKDROID_TMP_NO_ROBUST") ? -1 : real(n, a, b);
+        if (r != 0) {
+            static int said;
+            if (!said) { said = 1; tlog("set_robust_list: refused (%s), reported as done", ERRSTR(1)); }
+            return 0;
+        }
+        return r;
+    }
     return real(n, a, b, c, d, e, f);
 }
 
