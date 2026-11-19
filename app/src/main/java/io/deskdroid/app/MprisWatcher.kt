@@ -74,7 +74,8 @@ class MprisWatcher(private val bus: DBusClient, private val changed: (NowPlaying
                 @Suppress("UNCHECKED_CAST")
                 val invalidated = m.body.getOrNull(2) as? List<String> ?: emptyList()
                 when (iface) {
-                    PLAYER -> {
+                    // Volume, Position and the like change often and show nowhere on the phone.
+                    PLAYER -> if (props.keys.any { it in WATCHED } || invalidated.any { it in WATCHED }) {
                         val track = trackOf(p)
                         apply(m.sender!!, p, props)
                         if ("Metadata" in invalidated || "PlaybackStatus" in invalidated) getAll(m.sender, p)
@@ -211,5 +212,6 @@ class MprisWatcher(private val bus: DBusClient, private val changed: (NowPlaying
         private const val PATH = "/org/mpris/MediaPlayer2"
         private const val ROOT = "org.mpris.MediaPlayer2"
         private const val PLAYER = "org.mpris.MediaPlayer2.Player"
+        private val WATCHED = setOf("PlaybackStatus", "Metadata", "CanSeek")
     }
 }

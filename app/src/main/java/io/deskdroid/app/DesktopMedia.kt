@@ -140,6 +140,7 @@ object DesktopMedia {
             session?.run { isActive = false; release() }
             session = null
             shown = null
+            notified = null
             (c ?: app)?.let { notifications(it).cancel(NOTIFICATION_ID) }
             return
         }
@@ -148,6 +149,7 @@ object DesktopMedia {
             it.setSessionActivity(openDesktop(c))
             session = it
             shown = null
+            notified = null
         }
         show(c, s)
         s.isActive = true
@@ -223,8 +225,16 @@ object DesktopMedia {
             shown = np
             s.setMetadata(np?.let { metadata(it, artFor(it)) })
         }
-        notification(c, s, np, playing)
+        // Re-post the notification only when what it shows changes: each post
+        // redraws the media card in System UI (and wakes a connected watch).
+        val card = np?.let { listOf(it.title, it.artist, it.album, it.player, playing, art) }
+        if (card != notified) {
+            notified = card
+            notification(c, s, np, playing)
+        }
     }
+
+    private var notified: List<Any?>? = null
 
     private fun metadata(np: MprisWatcher.NowPlaying, art: Bitmap?): MediaMetadata =
         MediaMetadata.Builder().apply {
