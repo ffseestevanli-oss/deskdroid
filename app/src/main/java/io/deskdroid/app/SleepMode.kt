@@ -37,6 +37,8 @@ object SleepMode {
     private const val SLEEP_NICE = 10
     /** The sound server's cycle while asleep: 8192 frames at 48 kHz, ~170 ms. */
     private const val SLEEP_QUANTUM = 8192
+    /** Awake on Power Save: 2048 frames, ~43 ms, ~23 cycles a second instead of up to 190. */
+    private const val SAVE_QUANTUM = 2048
 
     @Volatile var asleep = false
         private set
@@ -62,6 +64,7 @@ object SleepMode {
             if (app != null) return@post
             val a = c.applicationContext
             app = a
+            worker.post { lastQuantum = -1 } // a new sound server
             a.registerReceiver(receiver, IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
@@ -105,9 +108,10 @@ object SleepMode {
         if (NativeDesk.running) NativeDesk.nativeSetSleeping(sleep)
         PhoneStatus.setSlow(sleep)
         PowerProfile.sleepChanged(sleep)
+        PowerLog.sleepChanged(sleep)
         NativeDesk.sound?.setPowerSave(sleep)
         val pkg = c.packageName
-        worker.post { renice(pkg, sleep); soundCycles(c, sleep) }
+        worker.post { renice(pkg, sleep); soundCycles(c) }
         AppLog.i("Native desktop: " + (if (sleep) "asleep, saving power" else "awake, full power") + " ($why)")
     }
 
@@ -140,18 +144,31 @@ object SleepMode {
     }
 
     /**
-     * The sound server's cycle while asleep (clock.force-quantum in its
-     * settings metadata, as `pw-metadata -n settings 0 clock.force-quantum 8192`
-     * in a terminal would), back to what players ask for on wake (0).
+     * The sound server's cycle (clock.force-quantum in its settings metadata,
+     * as `pw-metadata -n settings 0 clock.force-quantum 8192` in a terminal
+     * would): 8192 frames asleep; 2048 awake on Power Save (~43 ms, which
+     * players are told about, so video stays in sync); otherwise 0, what
+     * players ask for. Also called by PowerProfile when the profile changes.
      */
-    private fun soundCycles(c: Context, sleep: Boolean) {
+    private var lastQuantum = -1
+    private var quantumTries = 0
+    fun soundCycles(c: Context) = worker.post { setQuantum(c, if (asleep) SLEEP_QUANTUM else if (PowerProfile.effective == "powersave") SAVE_QUANTUM else 0) }
+
+    private fun setQuantum(c: Context, q: Int) {
+        if (q == lastQuantum) return
         val libs = c.applicationInfo.nativeLibraryDir
         val script = File(libs, "libdd_sound.so")
         val runtime = File(c.cacheDir, "runtime")
-        if (!script.exists() || !File(runtime, "pipewire-0").exists()) return
+        if (!script.exists()) return
+        // The sound server may still be starting: a few more tries.
+        if (!File(runtime, "pipewire-0").exists()) {
+            if (quantumTries++ < 6) worker.postDelayed({ soundCycles(c) }, 10_000)
+            return
+        }
+        quantumTries = 0
         try {
             val p = ProcessBuilder("/system/bin/sh", script.path, "pw-metadata", "-n", "settings", "0",
-                "clock.force-quantum", if (sleep) SLEEP_QUANTUM.toString() else "0").redirectErrorStream(true).also { pb ->
+                "clock.force-quantum", q.toString()).redirectErrorStream(true).also { pb ->
                 pb.environment().apply {
                     remove("LD_PRELOAD")
                     put("DESKDROID_FILES", c.filesDir.path)
@@ -165,7 +182,8 @@ object SleepMode {
             if (!done) p.destroy()
             val out = if (done) p.inputStream.bufferedReader().readText().trim() else ""
             val code = if (done) p.exitValue() else -1
-            AppLog.i("Native desktop: sound cycles " + (if (sleep) "of $SLEEP_QUANTUM frames" else "back to normal") +
+            if (code == 0) lastQuantum = q
+            AppLog.i("Native desktop: sound cycles " + (if (q > 0) "of $q frames" else "back to normal") +
                 if (code != 0) " failed ($code${if (out.isNotEmpty()) ": " + out.take(200) else ""})" else "")
         } catch (e: Exception) {
             AppLog.i("Native desktop: couldn't change the sound cycles: $e")

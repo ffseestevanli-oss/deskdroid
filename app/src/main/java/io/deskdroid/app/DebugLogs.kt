@@ -76,6 +76,9 @@ object DebugLogs {
         out += Item(File(c.cacheDir, "runtime/gpu.env"), "dd-hd/gpu.env")
         // DeskDroid's whole session log (the GPU server's output is in it, as [virgl]).
         out += Item(File(home, "session.log"), "session.log")
+        // What used power, a line a minute, and dd-power's last report (PowerLog).
+        out += Item(PowerLog.file(c), "power/power.log")
+        out += Item(PowerLog.reportFile(c), "power/deskdroid-power.txt")
         // Each store and flatpak-run app's launcher log: Mesa's errors on the app's side.
         listOf("store/apps", "flatpak-tmp/run").forEach { base ->
             (File(home, base).listFiles() ?: emptyArray()).filter { it.isDirectory }.sortedBy { it.name }.forEach { app ->

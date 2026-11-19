@@ -546,6 +546,12 @@ object NativeDesk {
                 }
                 // dd-log in the desktop's terminal (deskdroid-shrc): Save log, as in
                 // Settings; it waits for ~/deskdroid-log.txt.
+                // dd-power in the desktop's terminal: a 5 s power measurement into
+                // ~/deskdroid-power.txt (PowerLog), which it waits for.
+                if (path == "deskdroid:power-report") {
+                    PowerLog.report(c)
+                    return
+                }
                 if (path == "deskdroid:save-log") {
                     AppLog.i("Save log from the desktop's terminal (dd-log)")
                     LogExport.saveAndToast(c)
@@ -753,6 +759,7 @@ object NativeDesk {
     fun stop(c: android.content.Context, why: String) {
         // Apps the CPU cap paused can't act on being told to quit: they go again first.
         PowerProfile.stop()
+        PowerLog.stop()
         synchronized(apps) {
             apps.forEach { it.destroy() }
             apps.clear()
@@ -992,6 +999,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         PhoneStatus.start(applicationContext)
         SleepMode.start(applicationContext)
         PowerProfile.start(applicationContext)
+        PowerLog.start(applicationContext)
         SharedClipboard.start(applicationContext)
         DesktopMedia.start(applicationContext)
         startForegroundService(android.content.Intent(this, NativeDeskService::class.java))

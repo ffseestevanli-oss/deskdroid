@@ -136,6 +136,7 @@ object PowerProfile {
             if (l.cap > 0) Throttle.start(pkg)
         }
         PhoneStatus.refresh()
+        SleepMode.soundCycles(a)
         AppLog.i("Power: $name" + (if (forcedBySaver) " (Battery Saver)" else "") +
             (if (asleep) ", asleep" + (if (chosen != "powersave") " ($chosen again on wake)" else "") else "") +
             " · ${if (l.fps > 0) "${l.fps} fps" else "screen's frame rate"} · cores ${Cores.list(l.cores)}" +
@@ -458,6 +459,9 @@ object PowerProfile {
         private fun signal(pid: Int, sig: Int) {
             try { Os.kill(pid, sig) } catch (e: Exception) {}
         }
+
+        /** How many apps the cap holds back right now (dd-power). */
+        fun pausedCount() = synchronized(paused) { paused.size }
 
         /** Every app the cap paused goes again. */
         fun resumeAll() {

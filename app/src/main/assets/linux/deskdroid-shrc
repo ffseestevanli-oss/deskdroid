@@ -59,6 +59,7 @@ help() {
 	_deskdroid_list "DeskDroid" \
 		"android-open|open a file or link in an Android app" \
 		"dd-log|save DeskDroid's log (dd-log -h for more)" \
+		"dd-power|what is using power right now (dd-power -h)" \
 		"clear|clear the screen" "exit|close this terminal" "help|this list"
 	if [ -n "$DESKDROID_BIN" ] && [ -d "$DESKDROID_BIN" ]; then
 		_line=
@@ -151,6 +152,51 @@ _dd_log() {
 	esac
 }
 alias dd-log=_dd_log
+
+# dd-power: what the desktop is spending power on. The app measures every
+# desktop program and its own threads for 5 seconds, adds the battery's
+# current, temperature and the power settings, and appends the last hour of
+# its power log (a line a minute, with a summary after each sleep; PowerLog.kt).
+#   dd-power       measure and show it (saved as ~/deskdroid-power.txt)
+#   dd-power -l    the power log only (~/power.log), in the pager
+_dd_power() {
+	_out="$HOME/deskdroid-power.txt"
+	case $1 in
+	-l|--log)
+		if command -v less >/dev/null 2>&1; then less "$HOME/power.log"; else more "$HOME/power.log"; fi
+		return ;;
+	-h|--help)
+		printf 'dd-power      measure for 5 s what the desktop uses, show it and the last hour
+'
+		printf 'dd-power -l   the whole power log (a line a minute, with a summary after each sleep)
+'
+		printf 'Saved as ~/deskdroid-power.txt; More logs in the DD menu collects both.
+'
+		return 0 ;;
+	'') ;;
+	*) printf 'dd-power: unknown option %s (try dd-power -h)\n' "$1" >&2; return 2 ;;
+	esac
+	_mark="$HOME/.dd-power-mark"
+	: > "$_mark" || return 1
+	sleep 1
+	android-open deskdroid:power-report || { rm -f "$_mark"; return 1; }
+	printf 'Measuring for 5 seconds...\n' >&2
+	_i=0
+	while [ $_i -lt 60 ]; do
+		sleep 0.25 2>/dev/null || sleep 1
+		if [ "$_out" -nt "$_mark" ]; then
+			rm -f "$_mark"
+			cat "$_out"
+			return 0
+		fi
+		_i=$((_i + 1))
+	done
+	rm -f "$_mark"
+	printf 'dd-power: DeskDroid did not answer; the power log so far:\n' >&2
+	[ -f "$HOME/power.log" ] && tail -n 70 "$HOME/power.log"
+	return 1
+}
+alias dd-power=_dd_power
 
 # The welcome, once per terminal (not again in a shell started from this one).
 if [ -z "$DESKDROID_WELCOMED" ]; then
