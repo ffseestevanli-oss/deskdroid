@@ -51,6 +51,9 @@ sed -e "s|@NDK@|$NDK|g" -e "s|@PREFIX@|$PREFIX|g" -e "s|@LIBCLANG@|$LIBCLANG|g" 
 cat "$SRC/mozconfig"
 
 export MOZBUILD_STATE_PATH="$HOME/.mozbuild" MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE=pip
+# Rust crates find C libraries with pkg-config too (libdbus-sys: dbus-1), and
+# read where from the environment, not from the mozconfig.
+export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig" PKG_CONFIG_ALLOW_CROSS=1
 # Options this configuration doesn't offer come out of the mozconfig (and
 # out of the log) instead of costing a whole run each.
 for try in 1 2 3 4 5 6 7 8; do

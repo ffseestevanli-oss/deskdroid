@@ -1375,11 +1375,25 @@ void NativeDeskBackend::readMessages()
                 // A gesture (System Settings › Gestures): the start menu, as the Meta key opens it.
                 QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(QStringLiteral("org.kde.plasmashell"),
                     QStringLiteral("/PlasmaShell"), QStringLiteral("org.kde.PlasmaShell"), QStringLiteral("activateLauncherMenu")));
+            } else if (m.action.action == NDESK_ACTION_LEAVE_EDIT) {
+                // The app drawer came up over the desktop: edit mode ends (a no-op when it's off).
+                QDBusMessage set = QDBusMessage::createMethodCall(QStringLiteral("org.kde.plasmashell"), QStringLiteral("/PlasmaShell"),
+                    QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Set"));
+                set << QStringLiteral("org.kde.PlasmaShell") << QStringLiteral("editMode") << QVariant::fromValue(QDBusVariant(false));
+                QDBusConnection::sessionBus().asyncCall(set);
             } else if (m.action.action == NDESK_ACTION_OVERVIEW) {
                 // A gesture: Overview, through its global shortcut (Meta+W).
                 QDBusMessage invoke = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kglobalaccel"),
                     QStringLiteral("/component/kwin"), QStringLiteral("org.kde.kglobalaccel.Component"), QStringLiteral("invokeShortcut"));
                 invoke << QStringLiteral("Overview");
+                QDBusConnection::sessionBus().asyncCall(invoke);
+            } else if (m.action.action >= NDESK_ACTION_WINDOW_MAXIMIZE && m.action.action <= NDESK_ACTION_WINDOW_CLOSE) {
+                // A gesture on the focused window: KWin's own shortcut for it, as a key combination would.
+                static const char *const shortcuts[] = {"Window Maximize", "Window Minimize", "Window Quick Tile Left",
+                    "Window Quick Tile Right", "Window Quick Tile Top", "Window Quick Tile Bottom", "Window Fullscreen", "Window Close"};
+                QDBusMessage invoke = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kglobalaccel"),
+                    QStringLiteral("/component/kwin"), QStringLiteral("org.kde.kglobalaccel.Component"), QStringLiteral("invokeShortcut"));
+                invoke << QString::fromLatin1(shortcuts[m.action.action - NDESK_ACTION_WINDOW_MAXIMIZE]);
                 QDBusConnection::sessionBus().asyncCall(invoke);
             }
             break;

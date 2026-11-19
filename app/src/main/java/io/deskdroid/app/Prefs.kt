@@ -6,6 +6,16 @@ import android.content.Context
 object Prefs {
     private fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    /**
+     * Debug Mode (DD Home › Settings): the DD menu shows Save log and the log
+     * collection tiles (DebugLogs). On by default while Steam and dd-hd are being debugged.
+     */
+    fun debugMode(c: Context) = prefs(c).getBoolean("debug_mode", true)
+    fun setDebugMode(c: Context, on: Boolean) = prefs(c).edit().putBoolean("debug_mode", on).apply()
+    /** The paths last pasted into More logs' dialog, one per line. */
+    fun debugPaths(c: Context) = prefs(c).getString("debug_paths", "")!!
+    fun setDebugPaths(c: Context, text: String) = prefs(c).edit().putString("debug_paths", text).apply()
+
     fun autoStart(c: Context) = prefs(c).getBoolean("auto_start", false)
     fun setAutoStart(c: Context, on: Boolean) = prefs(c).edit().putBoolean("auto_start", on).apply()
 

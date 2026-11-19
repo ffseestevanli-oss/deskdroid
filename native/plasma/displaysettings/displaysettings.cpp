@@ -13,7 +13,7 @@
 //                         every monitor's scale and the phone's
 //
 //   [Graphics]  written by the page, read by the app's GPU code
-//   Backend=auto|virgl|zink|turnip|software
+//   Backend=auto|virgl|zink|venus|turnip|software
 //   Available=auto,virgl,software   read only: what this phone and build can use
 //   FpsOverlay=false
 //   Legacy=false          Legacy Graphics Compatibility Fall back: build 1115's
@@ -33,7 +33,7 @@
 
 namespace
 {
-const QStringList kBackends = {QStringLiteral("auto"), QStringLiteral("virgl"), QStringLiteral("zink"), QStringLiteral("turnip"), QStringLiteral("software")};
+const QStringList kBackends = {QStringLiteral("auto"), QStringLiteral("virgl"), QStringLiteral("zink"), QStringLiteral("venus"), QStringLiteral("turnip"), QStringLiteral("software")};
 }
 
 class DisplaySettings : public KQuickConfigModule
@@ -93,7 +93,8 @@ public:
         const QList<QPair<QString, QString>> rows = {
             {QStringLiteral("auto"), QStringLiteral("Auto (recommended)")},
             {QStringLiteral("virgl"), QStringLiteral("Android GLES (virgl)")},
-            {QStringLiteral("zink"), QStringLiteral("DeskDroid GL layer (Zink on Vulkan, PowerVR)")},
+            {QStringLiteral("zink"), QStringLiteral("DeskDroid HD (dd-hd: desktop OpenGL on Vulkan, PowerVR)")},
+            {QStringLiteral("venus"), QStringLiteral("DeskDroid HD Venus (experimental: Vulkan for apps)")},
             {QStringLiteral("turnip"), QStringLiteral("Adreno (Turnip)")},
             {QStringLiteral("software"), QStringLiteral("Software")},
         };

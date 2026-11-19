@@ -30,6 +30,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <semaphore.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -228,6 +229,15 @@ static const struct sockaddr *map_addr(const struct sockaddr *a, socklen_t *len,
 
 static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, int r);
 EXPORT int bind(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, bind, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("bind", a, l, r); return r; }
+/* accept is one of the calls Android blocks (accept4 isn't): asked for as
+ * accept4, with the first few noted for Steam's programs. */
+EXPORT int accept(int s, struct sockaddr *a, socklen_t *l) {
+    REAL(int, accept4, int, struct sockaddr *, socklen_t *, int);
+    static int noted;
+    int r = real(s, a, l, 0);
+    if (noted < 6 && (r >= 0 || errno != EAGAIN)) { noted++; tlog("accept on %d: %s", s, r < 0 ? strerror(errno) : "ok"); }
+    return r;
+}
 static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, int r) {
     if (!trace_on || !a || a->sa_family != AF_UNIX || l <= offsetof(struct sockaddr_un, sun_path)) return;
     const struct sockaddr_un *u = (const struct sockaddr_un *)a;
@@ -476,6 +486,73 @@ EXPORT int semctl(int id, int num, int cmd, ...) {
     int r = sysv_semctl(id, num, cmd, arg);
     if (r < 0) tlog("semctl %d num %d cmd %d: %s", id, num, cmd, strerror(errno));
     return r;
+}
+
+/*
+ * get_robust_list. Android blocks set_robust_list and get_robust_list for
+ * apps, and FEX passes them through, so the C library's own set fails
+ * (harmlessly: robust mutexes just aren't cleaned up by the kernel) and a
+ * program that asks for the list back gets nothing. Steam's web helper does,
+ * and stops: "Fatal error: futex robust_list not initialized by pthreads".
+ * syscall(SYS_get_robust_list) for the calling thread answers with the list
+ * the C library keeps in the thread's descriptor: found there as the word
+ * that points at itself (an empty list) followed by the futex offset.
+ */
+#include <linux/futex.h>
+
+static struct robust_list_head *own_robust_head(void) {
+    static __thread struct robust_list_head *found;
+    static __thread struct robust_list_head spare;
+    if (found) return found;
+    uintptr_t *w = (uintptr_t *)pthread_self();
+    long off = -(long)(sizeof(void *) == 8 ? 32 : 20);   /* __lock - __list.__next in pthread_mutex_t */
+    for (int i = 0; i < 256; i++) {
+        if (w[i] == (uintptr_t)&w[i] && (long)w[i + 1] == off && w[i + 2] == 0) { found = (struct robust_list_head *)&w[i]; return found; }
+    }
+    spare.list.next = &spare.list;
+    spare.futex_offset = off;
+    found = &spare;
+    return found;
+}
+
+EXPORT long syscall(long n, ...) {
+    static long (*real)(long, ...);
+    if (!real) real = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+    va_list ap;
+    va_start(ap, n);
+    long a = va_arg(ap, long), b = va_arg(ap, long), c = va_arg(ap, long);
+    long d = va_arg(ap, long), e = va_arg(ap, long), f = va_arg(ap, long);
+    va_end(ap);
+    if (n == SYS_get_robust_list) {
+        struct robust_list_head **head = (struct robust_list_head **)b;
+        size_t *len = (size_t *)c;
+        long r = getenv("DESKDROID_TMP_NO_ROBUST") ? -1 : real(n, a, b, c);
+        int mine = a == 0 || a == (long)real(SYS_gettid);
+        if (mine && head && len && (r != 0 || !*head)) {
+            static int said;
+            *head = own_robust_head();
+            *len = sizeof(struct robust_list_head);
+            if (!said) { said = 1; tlog("get_robust_list: answered with the C library's list (%p)", (void *)*head); }
+            return 0;
+        }
+        return r;
+    }
+#ifdef SYS_accept
+    if (n == SYS_accept) return real(SYS_accept4, a, b, c, 0L);
+#endif
+    if (n == SYS_set_robust_list) {
+        /* Chromium's zygote sets the list again in each process it forks and
+         * stops the child when that fails. The list is still the C library's;
+         * only the kernel's clean-up of robust mutexes is lost. */
+        long r = getenv("DESKDROID_TMP_NO_ROBUST") ? -1 : real(n, a, b);
+        if (r != 0) {
+            static int said;
+            if (!said) { said = 1; tlog("set_robust_list: refused (%s), reported as done", ERRSTR(1)); }
+            return 0;
+        }
+        return r;
+    }
+    return real(n, a, b, c, d, e, f);
 }
 
 /* Steam's own programs start their notes (tlog) here; DESKDROID_TMP_VERBOSE=1

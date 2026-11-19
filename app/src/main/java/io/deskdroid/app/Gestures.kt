@@ -27,6 +27,14 @@ object Gestures {
     const val TOP = "top"                   // swipe down from the top edge
     const val THREE_FINGER_TAP = "three_finger_tap" // three fingers tapped once, together
     const val TWO_FINGER_TAP = "two_finger_tap" // two fingers tapped once, together (Do nothing: Touchpad's right click)
+    // Three fingers together (System Settings › Gestures › Edge Swipes): swiped one way, or resting.
+    const val THREE_FINGER_UP = "three_finger_up"
+    const val THREE_FINGER_DOWN = "three_finger_down"
+    const val THREE_FINGER_LEFT = "three_finger_left"
+    const val THREE_FINGER_RIGHT = "three_finger_right"
+    const val THREE_FINGER_HOLD = "three_finger_hold" // Move/Resize a window: the window under them follows the fingers
+    val THREE_FINGER_GESTURES = listOf(THREE_FINGER_TAP, THREE_FINGER_UP, THREE_FINGER_DOWN, THREE_FINGER_LEFT,
+        THREE_FINGER_RIGHT, THREE_FINGER_HOLD)
 
     // Actions (the file's values). The same list is in native/plasma/gestures/gesturemodule.h.
     const val NONE = "none"                 // nothing: the touch goes to the desktop (and Android) as usual
@@ -43,8 +51,19 @@ object Gestures {
     const val MOVE_WINDOW = "move_window"   // the next drag moves the window under it (Meta+drag)
     const val RESIZE_WINDOW = "resize_window" // the next drag resizes it from the nearest corner or edge (Meta+right-drag)
 
+    // The focused window (KWin's shortcuts): maximize or restore, minimize, snap to a half
+    // (Quick Tile; again on the same side restores it), full screen or not, close.
+    const val MAXIMIZE = "maximize"
+    const val MINIMIZE = "minimize"
+    const val SNAP_LEFT = "snap_left"
+    const val SNAP_RIGHT = "snap_right"
+    const val SNAP_TOP = "snap_top"
+    const val SNAP_BOTTOM = "snap_bottom"
+    const val FULLSCREEN = "fullscreen"
+    const val CLOSE_WINDOW = "close_window"
+
     val ACTIONS = setOf(NONE, DD_MENU, KEYBOARD, TOUCH_MODE, START_MENU, OVERVIEW, SHOW_DESKTOP, SWITCH_WINDOW, BACK, APP_DRAWER,
-        MOVE_WINDOW, RESIZE_WINDOW)
+        MOVE_WINDOW, RESIZE_WINDOW, MAXIMIZE, MINIMIZE, SNAP_LEFT, SNAP_RIGHT, SNAP_TOP, SNAP_BOTTOM, FULLSCREEN, CLOSE_WINDOW)
 
     /** Before anything is set: the corner swipes DeskDroid always had, a three-finger tap switches the touch mode. */
     val DEFAULTS = mapOf(
@@ -56,6 +75,11 @@ object Gestures {
         TOP to NONE,    // Android's own: its status bar
         THREE_FINGER_TAP to TOUCH_MODE,
         TWO_FINGER_TAP to NONE,
+        THREE_FINGER_UP to MAXIMIZE,
+        THREE_FINGER_DOWN to SHOW_DESKTOP, // every window minimized (again: back)
+        THREE_FINGER_LEFT to NONE,
+        THREE_FINGER_RIGHT to NONE,
+        THREE_FINGER_HOLD to MOVE_WINDOW,
     )
 
     // On/off switches (the file's true/false values), also in System Settings › Gestures.

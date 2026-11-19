@@ -28,7 +28,6 @@ ac_add_options --disable-webspeech
 ac_add_options --disable-synth-speechd
 ac_add_options --disable-elf-hack
 ac_add_options --disable-webrtc
-ac_add_options --disable-dbus
 # Sound: PulseAudio first, into the desktop's sound server (PipeWire, where
 # ViPER FX and EasyEffects hear it; libpulse is native/plasma's, opened as
 # libpulse.so.0, the stand-in native/nativedesk puts next to the browser),

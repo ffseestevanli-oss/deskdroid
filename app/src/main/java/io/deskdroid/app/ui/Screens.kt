@@ -746,6 +746,11 @@ class SettingsScreen(a: Activity, n: Navigator) : Screen(a, n) {
             "desktop starts.", 13f, Party.MUTED))
 
 
+        addView(ui.switchRow(null, "Debug Mode",
+            "Shows Save log, Steam logs and More logs in the DD menu. Steam logs zips every Steam log into " +
+                "Desktop/steam_logs.zip; More logs zips dd-hd's logs and any paths you paste into Desktop/logs.zip.",
+            Prefs.debugMode(c)) { Prefs.setDebugMode(c, it) }, LinearLayout.LayoutParams(-1, -2))
+
         addView(ui.text("LOG", 12f, Party.MUTED, 700).apply { letterSpacing = 0.14f })
         addView(ui.outlineButton("Save log to Downloads", Party.CYAN, Party.CYAN) { saveLog() },
             LinearLayout.LayoutParams(-1, -2))

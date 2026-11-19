@@ -61,11 +61,11 @@ object VenusServer {
      * driver (libdd_vulkan_virtio.so) instead of the rootfs's.
      */
     fun startServer(c: Context, paths: Paths, socket: File, venus: Boolean = true,
-                    extraEnv: Map<String, String> = emptyMap(), label: String = "Android's GLES",
+                    memory: String? = null, extraEnv: Map<String, String> = emptyMap(), label: String = "Android's GLES",
                     log: (Process) -> Unit): Process? {
         // virgl (OpenGL over Android's GLES, the driver KWin draws with) needs
         // no render server and no memory mode.
-        val mode = if (venus) memoryMode(c, paths) else "dmabuf"
+        val mode = if (venus) memory ?: memoryMode(c, paths) else "dmabuf"
         val suffix = if (mode == "ahb") "_ahb" else ""
         val server = File(paths.nativeLibs, "libvirgl_test_server$suffix.so")
         val renderServer = File(paths.nativeLibs, "libvirgl_render_server$suffix.so")

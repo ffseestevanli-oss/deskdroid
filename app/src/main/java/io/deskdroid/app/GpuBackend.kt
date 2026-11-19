@@ -13,17 +13,23 @@ import java.io.File
  *
  *  - virgl:    the phone's own GLES driver, the one KWin uses. Apps get up to
  *              OpenGL 4.x core on GLES 3.2 phones, limited by what GLES lacks.
- *  - zink:     the DeskDroid GL layer: Mesa's Zink (native/mesa) turns the
+ *  - zink:     DeskDroid HD (dd-hd), our GL layer: Mesa's Zink (native/mesa) turns the
  *              server's desktop OpenGL into Vulkan for the phone's own Vulkan
  *              driver, through the GPU bridge (native/gpubridge), which applies
  *              the GPU quirks file. Meant for PowerVR, whose GLES driver refuses
  *              things desktop apps rely on.
+ *  - venus:    DeskDroid HD's Vulkan side, experimental: apps get Vulkan through
+ *              Mesa's Venus driver (adpk-run.sh), and OpenGL through Zink in the
+ *              app on top of it; the server runs the Vulkan calls on the phone's
+ *              driver through the same GPU bridge and quirks file (virgl patch
+ *              0020). Needs the driver to share memory with the app (dma-buf,
+ *              or AHardwareBuffer: VenusServer.memoryMode).
  *  - turnip:   Adreno's open driver. Only the proot desktop uses it
  *              (GpuProfile, deskdroid-session); listed when its Mesa is installed.
  *  - software: no server; Mesa's llvmpipe in each app.
  *
  * The choice lives in deskdroidrc (DeskdroidRc), [Graphics] (Plasma's Display
- * Settings page writes it): Backend (auto, virgl, zink, turnip, software),
+ * Settings page writes it): Backend (auto, virgl, zink, venus, turnip, software),
  * Legacy (true: build 1115's GPU setup, virgl with DESKDROID_VIRGL_LEGACY=1)
  * and FpsOverlay (true: Mesa's frame counter in each app's corner). The app
  * writes Available, the backends this phone and build can use. Settings' old
@@ -48,9 +54,33 @@ object GpuBackend {
             (libs.listFiles()?.any { it.name.startsWith("libgallium-") } ?: false)
     }
 
+    /** The Venus server (either memory mode), the apps' Venus driver and the GPU bridge. */
+    fun hasVenus(c: Context): Boolean {
+        val libs = File(c.applicationInfo.nativeLibraryDir)
+        return File(libs, "libdd_vulkan_virtio.so").exists() && File(libs, "libdd_vkbridge.so").exists() &&
+            (File(libs, "libvirgl_render_server.so").exists() || File(libs, "libvirgl_render_server_ahb.so").exists())
+    }
+
+    fun hasVenusAhb(c: Context) = File(c.applicationInfo.nativeLibraryDir, "libvirgl_render_server_ahb.so").exists()
+
+    /**
+     * Venus's memory sharing for DeskDroid HD: Settings' choice if set, else the
+     * quirks file's DD_VENUS_MEMORY (PowerVR: ahb, its dma-buf export fails),
+     * else AHardwareBuffer once dma-buf has failed this session ([failed]), else
+     * what the driver says (VenusServer.memoryMode).
+     */
+    fun venusMemory(c: Context, failed: Boolean): String {
+        val pref = Prefs.venusMemory(c)
+        if (pref == "dmabuf" || pref == "ahb") return pref
+        val ahb = hasVenusAhb(c)
+        if (ahb && (failed || quirkEnv(c)["DD_VENUS_MEMORY"] == "ahb")) return "ahb"
+        return VenusServer.memoryMode(c, Paths(c))
+    }
+
     fun available(c: Context): List<String> = buildList {
         add("auto"); add("virgl")
         if (hasZink(c)) add("zink")
+        if (hasVenus(c)) add("venus")
         if (GpuProfile.hasKgsl() && File(Paths(c).rootfs, "opt/deskdroid-mesa/lib").exists()) add("turnip")
         add("software")
     }
@@ -59,6 +89,7 @@ object GpuBackend {
     fun choose(c: Context): Choice {
         val cfg = DeskdroidRc.read(c)[GROUP].orEmpty()
         val asked = cfg["Backend"]?.lowercase()?.trim().orEmpty().ifEmpty { "auto" }
+            .let { when (it) { "dd-hd" -> "zink"; "dd-hd-venus" -> "venus"; else -> it } } // DeskDroid HD's own names
         val legacy = cfg["Legacy"]?.trim() == "true"
         val fps = cfg["FpsOverlay"]?.trim() == "true"
         val avail = available(c)
@@ -66,7 +97,7 @@ object GpuBackend {
             !Prefs.linuxAppsGpu(c) -> "software"
             legacy -> "virgl"
             asked !in avail -> "virgl"
-            // Auto stays on Android's GLES until the GL layer has been proven
+            // Auto stays on Android's GLES until dd-hd has been proven
             // on a phone; Display Settings picks the layer by name meanwhile.
             asked == "auto" -> "virgl"
             // Turnip serves the proot desktop only; native apps keep virgl.
@@ -77,7 +108,8 @@ object GpuBackend {
     }
 
     fun describe(backend: String) = when (backend) {
-        "zink" -> "DeskDroid GL layer (desktop OpenGL through Zink on the phone's Vulkan driver)"
+        "zink" -> "DeskDroid HD, dd-hd (desktop OpenGL through Zink on the phone's Vulkan driver)"
+        "venus" -> "DeskDroid HD Venus, experimental (apps' Vulkan through Venus to the phone's Vulkan driver)"
         "virgl" -> "Android's GLES (virgl)"
         "turnip" -> "Adreno (Turnip)"
         else -> "software (llvmpipe)"
@@ -106,8 +138,16 @@ object GpuBackend {
     fun serverEnv(c: Context, choice: Choice): Map<String, String> {
         val env = linkedMapOf<String, String>()
         if (choice.legacy) env["DESKDROID_VIRGL_LEGACY"] = "1"
-        if (choice.backend != "zink") return env
         val libs = File(c.applicationInfo.nativeLibraryDir)
+        if (choice.backend == "venus") {
+            // The render server opens the GPU bridge instead of libvulkan (virgl patch 0020).
+            env["DD_VK_LIBRARY"] = File(libs, "libdd_vkbridge.so").path
+            env["DD_VK_REAL"] = "libvulkan.so"
+            env["DD_GPU_QUIRKS"] = quirksFiles(c).joinToString(":") { it.path }
+            env["DD_GPU_REPORT"] = vulkanReport(c).path
+            return env
+        }
+        if (choice.backend != "zink") return env
         val cache = File(c.cacheDir, "mesa").apply { mkdirs() }
         env["LD_LIBRARY_PATH"] = libs.path // libEGL_dd.so needs libgallium-*.so beside it
         env["DD_VIRGL_EGL"] = File(libs, "libEGL_dd.so").path

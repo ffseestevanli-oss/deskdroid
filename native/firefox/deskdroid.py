@@ -61,6 +61,33 @@ edit(R + "nsRemoteService.cpp",
      '#  else\n  mRemoteServer = MakeUnique<nsGTKRemoteServer>();',
      '#  elif !defined(MOZ_X11)  // DeskDroid\n  mRemoteServer = MakeUnique<nsSocketRemoteServer>();\n#  else\n  mRemoteServer = MakeUnique<nsGTKRemoteServer>();')
 
+# D-Bus is on (MPRIS: the desktop's media controls and Android's media
+# notification show what Etherium plays). Gecko's remote would then go over
+# D-Bus; it keeps DeskDroid's socket remote above, which works with or
+# without a session bus.
+edit(R + "moz.build",
+     '        CXXFLAGS += CONFIG["MOZ_DBUS_CFLAGS"]\n    elif not CONFIG["MOZ_X11"]:  # DeskDroid\n',
+     '        CXXFLAGS += CONFIG["MOZ_DBUS_CFLAGS"]\n'
+     '        if not CONFIG["MOZ_X11"]:  # DeskDroid: the socket remote, D-Bus or not\n'
+     '            SOURCES += ["nsSocketRemote.cpp"]\n'
+     '    elif not CONFIG["MOZ_X11"]:  # DeskDroid\n')
+edit(R + "nsRemoteService.cpp",
+     '#  ifdef MOZ_ENABLE_DBUS\n#    include "nsDBusRemoteServer.h"',
+     '#  if defined(MOZ_ENABLE_DBUS) && defined(MOZ_X11)  // DeskDroid\n#    include "nsDBusRemoteServer.h"')
+edit(R + "nsRemoteService.cpp",
+     '#  if defined(MOZ_ENABLE_DBUS)\n  client = MakeUnique<nsDBusRemoteClient>',
+     '#  if defined(MOZ_ENABLE_DBUS) && defined(MOZ_X11)  // DeskDroid\n  client = MakeUnique<nsDBusRemoteClient>')
+edit(R + "nsRemoteService.cpp",
+     '#  if defined(MOZ_ENABLE_DBUS)\n  mRemoteServer = MakeUnique<nsDBusRemoteServer>();',
+     '#  if defined(MOZ_ENABLE_DBUS) && defined(MOZ_X11)  // DeskDroid\n  mRemoteServer = MakeUnique<nsDBusRemoteServer>();')
+# A download's "Show in Folder": with D-Bus, Firefox asks a file manager
+# service (org.freedesktop.FileManager1) to show the file, which nothing on
+# the desktop provides. It opens the file's folder through GIO instead, as
+# without D-Bus (Dolphin, gio-launch-desktop.sh).
+edit("toolkit/system/gnome/nsGIOService.cpp",
+     "  } else if (NS_SUCCEEDED(RevealDirectory(aFile, /* aForce = */ false))) {",
+     "  } else if (NS_SUCCEEDED(RevealDirectory(aFile, /* aForce = */ true))) {  // DeskDroid")
+
 # Android runs programs only from the APK's library folder, so Firefox's
 # program is a link in its own folder to a file there, and /proc/self/exe
 # names the library folder. bin/firefox (native/nativedesk/firefox.sh) says

@@ -1,9 +1,11 @@
-# DeskDroid GL layer
+# DeskDroid HD (dd-hd)
 
 Desktop OpenGL for Linux apps on phones whose GLES driver falls short of what
 desktop programs expect, PowerVR first. It plays the part DXVK plays in
 Proton: one well-tested translation (Mesa's Zink, OpenGL to Vulkan) plus a
-thin layer of per-driver workarounds.
+thin layer of per-driver workarounds. The name is a nod to when "HD" was the
+buzzword; in config files and logs it is `dd-hd` (backend id `zink`, and
+`Backend=dd-hd` is accepted too).
 
 ```
 Linux app (Flathub, store)            GPU server (APK, bionic)
@@ -35,12 +37,24 @@ until it runs on the phone).
 ## Choosing it
 
 Plasma's System Settings › Display Settings writes `deskdroidrc` `[Graphics]`
-`Backend` (`auto`, `virgl`, `zink`, `turnip`, `software`); `GpuBackend.kt`
+`Backend` (`auto`, `virgl`, `zink`, `venus`, `turnip`, `software`); `GpuBackend.kt`
 reads it, restarts the server when it changes, and writes `Available`. Auto is
 still virgl until the layer has been proven on a phone. If the layer's server
 fails to start, the app falls back to virgl and logs why. The Adreno path
 (Turnip and Zink on `/dev/kgsl` for the proot desktop, `GpuProfile.kt`) is
 unchanged.
+
+### Venus (experimental)
+
+`Backend=venus` (Display Settings: "DeskDroid HD Venus") starts the server in
+Venus mode instead (`venus.sock`): apps get Vulkan through Mesa's Venus driver
+and OpenGL through Zink inside the app, and the server's render server runs
+the Vulkan calls on the phone's driver through the same GPU bridge
+(`DD_VK_LIBRARY`, virgl patch 0020), so the quirks file applies here too.
+Unlike `zink` it needs the driver to share memory with the app (dma-buf, or
+AHardwareBuffer on drivers without dma-buf export); on the Pixel 10 Pro that
+sharing failed before (export_blob -22). If the Venus server doesn't start,
+the app falls back to virgl.
 
 `FpsOverlay=true` adds Mesa's frame counter (`GALLIUM_HUD=simple,fps`) to
 apps opened afterwards, through `$XDG_RUNTIME_DIR/gpu.env`.

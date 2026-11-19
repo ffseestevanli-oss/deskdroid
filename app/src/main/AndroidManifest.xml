@@ -214,6 +214,11 @@
             android:exported="false"
             tools:replace="android:exported" />
 
+        <!-- The desktop media notification's buttons (DesktopMedia) -->
+        <receiver
+            android:name=".DesktopMedia$Button"
+            android:exported="false" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="false">

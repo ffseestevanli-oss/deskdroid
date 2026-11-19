@@ -761,6 +761,9 @@ build_kwin() {
   unandroid "$s"
   # Our backend: KWin's desktop as a window of DeskDroid's Android compositor.
   python3 "$HERE/kwin-nativedesk/add-to-kwin.py" "$s"
+  # Launch feedback (the app's icon bouncing while it starts) for touch too:
+  # upstream gives up while a finger has hidden the pointer.
+  python3 "$HERE/kwin-nativedesk/startup-feedback.py" "$s"
   # Xwayland: sockets in $XDG_RUNTIME_DIR, the X server from $KWIN_XWAYLAND.
   python3 "$HERE/kwin-nativedesk/xwayland-android.py" "$s"
   # Android is Linux underneath: /proc/self/exe, the same scheduler and so on.
@@ -1742,6 +1745,13 @@ build_plasma_desktop_folder() {
   # Desktop widgets dragged onto a Widget Pager go into it.
   python3 "$HERE/desktopcontainment/pager-drop.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
   grep -q "ddPagerDrop" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
+  # Widgets move only in edit mode, not after a press and hold.
+  python3 "$HERE/desktopcontainment/widget-hold.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
+  grep -q "widget-hold.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
+  # The selection box only follows a held button (a press that lost its
+  # release made it draw with the button up after a touch mode switch).
+  python3 "$HERE/desktopcontainment/marquee-reset.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
+  grep -q "DeskDroid: no button held" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/FolderView.qml"
   # The desktop containment alone is Plasma's "Desktop" layout, which shows
   # no files; "Folder View" (org.kde.plasma.folder) is its metadata with
   # the desktop containment's files as its root.
