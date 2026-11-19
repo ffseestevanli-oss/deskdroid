@@ -51,6 +51,10 @@ chmod 644 "$T/app/bin/nox"
 out="$(run "$T/app/bin/probe" execv "$T/app/bin/nox")"
 expect "a program without its execute bit runs" "$out" "argv0=$T/app/bin/nox exe=$T/app/bin/nox"
 [ -x "$T/app/bin/nox" ] && echo "ok   ...and gets its execute bits back" || { echo "FAIL nox still not executable"; fails=$((fails + 1)); }
+# (the glibc build, started the way ddmask starts a glibc program)
+out="$(env LD_PRELOAD="$T/glib/libddmask_glibc.so" DDMASK_EXE="$T/app/bin/probe" "$LD" "$T/app/bin/probe" self 2>&1)"
+expect "a program that reads itself gets its own file (yt-dlp, PyInstaller)" "$out" \
+  "self realpath=$T/app/bin/probe canonicalize=$T/app/bin/probe open=own fopen=own"
 chmod 644 "$T/app/bin/nox"
 out="$(run /bin/sh -c "nox from-path")"
 expect "a shell finds it on PATH" "$out" "argv0=nox .*arg=from-path"

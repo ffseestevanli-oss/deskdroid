@@ -47,6 +47,10 @@ LOADER='cmd0=[^ ]*ld-linux'
 out="$(run /bin/sh -c "exec $P one")"
 expect "a shell starts a program by path" "$out" "argv0=$P " "exe=$P " "comm=probe " "$LOADER" "arg=one"
 
+out="$(run /bin/sh -c "exec $P self")"
+expect "a program that reads itself gets its own file (yt-dlp, PyInstaller)" "$out" \
+  "self realpath=$P canonicalize=$P open=[a-z]* fopen=own" # open: glibc and musl builds (compat.sh)
+
 out="$(run /bin/sh -c "exec probe two")"
 expect "a shell finds it on PATH" "$out" "argv0=probe " "exe=$P " "$LOADER" "arg=two"
 

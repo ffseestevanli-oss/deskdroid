@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -22,6 +23,21 @@ int main(int argc, char **argv) {
     printf("argv0=%s exe=%s comm=%s cmd0=%s", argv[0], exe, comm, cmd);
     for (int i = 1; i < argc; i++) printf(" arg=%s", argv[i]);
     printf("\n");
+    if (argc >= 2 && strcmp(argv[1], "self") == 0) {
+        /* A program that reads itself (PyInstaller's one-file programs, yt-dlp):
+         * every way of reaching /proc/self/exe must give its own file. */
+        struct stat me, st;
+        char rp[4096] = "";
+        if (stat(exe, &me) != 0) me.st_ino = 0;
+        if (!realpath("/proc/self/exe", rp)) rp[0] = 0;
+        char *canon = canonicalize_file_name("/proc/self/exe");
+        int ofd = open("/proc/self/exe", O_RDONLY);
+        int o = ofd >= 0 && fstat(ofd, &st) == 0 && st.st_ino == me.st_ino;
+        FILE *f = fopen("/proc/self/exe", "rb");
+        int fo = f && fstat(fileno(f), &st) == 0 && st.st_ino == me.st_ino;
+        printf("self realpath=%s canonicalize=%s open=%s fopen=%s\n", rp, canon ? canon : "",
+               o ? "own" : "other", fo ? "own" : "other");
+    }
     fflush(stdout);
     if (argc >= 3 && strcmp(argv[1], "execvp") == 0) {
         char *a[] = { argv[2], (char *)"child", NULL };
