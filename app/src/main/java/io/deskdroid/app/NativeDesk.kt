@@ -44,6 +44,8 @@ private const val STATUS_ZONE = "status_bar" // a pull down from the top edge wi
 private const val SWIPE_MS = 500L // a swipe in from an edge or corner is clear by then, or it isn't one
 private const val THREE_DOWN_MS = 250L // a three-finger tap's third finger lands this soon after the first
 private const val THREE_TAP_MS = 500L // and all three are up again this soon
+private const val THREE_HOLD_MS = 450L // three fingers resting this long: the three-finger hold (grab a window)
+private const val THREE_SWIPE_DP = 48f // three fingers moving this far together: a three-finger swipe
 private const val TWO_DOWN_MS = 150L // a two-finger tap's (or scroll's) second finger lands this soon after the first
 private const val TWO_TAP_MS = 400L // and both are up again this soon
 private const val WINDOW_DRAG_MS = 6000L // a Move/Resize window gesture waits this long for its drag
@@ -220,6 +222,15 @@ object NativeDesk {
     const val ACTION_OVERVIEW = 6
     /** NDESK_ACTION_LEAVE_EDIT: Plasma's edit mode off, if it's on (the app drawer opening). */
     const val ACTION_LEAVE_EDIT = 7
+    /** NDESK_ACTION_WINDOW_*: the focused window, through KWin's own shortcuts (gestures). */
+    const val ACTION_WINDOW_MAXIMIZE = 8
+    const val ACTION_WINDOW_MINIMIZE = 9
+    const val ACTION_WINDOW_TILE_LEFT = 10
+    const val ACTION_WINDOW_TILE_RIGHT = 11
+    const val ACTION_WINDOW_TILE_TOP = 12
+    const val ACTION_WINDOW_TILE_BOTTOM = 13
+    const val ACTION_WINDOW_FULLSCREEN = 14
+    const val ACTION_WINDOW_CLOSE = 15
     /** The phone asleep (SleepMode): the compositor hands out a frame a second, not twenty. */
     @JvmStatic external fun nativeSetSleeping(sleeping: Boolean)
     /** The power profile's frame cap (PowerProfile): at most fps frames a second, 0 for the screen's rate. */
@@ -2983,6 +2994,15 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     // Two or three fingers: where each was when the last landed (by pointer id), and whether that's still a tap.
     private val threeAt = HashMap<Int, android.graphics.PointF>()
     private var threeTap = false
+    // Three-finger swipes and hold: whether the fingers have moved (no hold then),
+    // and a window grabbed by the hold (the mouse button it holds with Meta, 0 none).
+    private var threeMoved = false
+    private var grabButton = 0
+    private var grabX = 0f      // the pointer while grabbing, on the desktop
+    private var grabY = 0f
+    private var grabLastX = 0f  // the fingers' middle at the last event, in the window
+    private var grabLastY = 0f
+    private val threeHold = Runnable { threeFingerHold() }
     // A finger that rests where a gesture could start, without moving: once
     // it's clearly not a gesture, the desktop gets it (a press and hold).
     private val releaseHeld = Runnable {
@@ -2998,7 +3018,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         if (act == MotionEvent.ACTION_DOWN) {
             NativeDesk.touched = -1 // KWin says what this finger lands on (onTouched)
             main.removeCallbacks(releaseHeld)
+            main.removeCallbacks(threeHold)
             held.forEach { it.recycle() }; held.clear()
+            if (grabButton != 0) { // a grab whose fingers never lifted (a lost UP): let go
+                NativeDesk.nativePointer(grabX, grabY, 0)
+                NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
+                grabButton = 0
+            }
             hold = 0
             downX = e.rawX; downY = e.rawY
             if (started && menu.visibility != android.view.View.VISIBLE && !appDrawerOpen)
@@ -3042,11 +3068,21 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             -1 -> { if (end) hold = 0; return true }
             4 -> return drawerFollow(e)
             3 -> {
+                if (grabButton != 0) { grabMove(e); return true }
                 if (e.pointerCount > 3 || e.eventTime - e.downTime > THREE_TAP_MS || fingersMoved(e)) threeTap = false
+                if (fingersMoved(e)) { threeMoved = true; main.removeCallbacks(threeHold) }
+                if (act == MotionEvent.ACTION_MOVE && e.pointerCount == 3) threeFingerSwipe(e)?.let { g ->
+                    // A three-finger swipe: its action, and the rest of the touch is ignored.
+                    gestureDone()
+                    runGesture(Gestures.action(g))
+                    return true
+                }
+                if (act == MotionEvent.ACTION_POINTER_UP) main.removeCallbacks(threeHold)
                 if (act == MotionEvent.ACTION_UP) {
                     hold = 0
+                    main.removeCallbacks(threeHold)
                     if (threeTap) runGesture(Gestures.action(Gestures.THREE_FINGER_TAP))
-                } else if (act == MotionEvent.ACTION_CANCEL) hold = 0
+                } else if (act == MotionEvent.ACTION_CANCEL) { hold = 0; main.removeCallbacks(threeHold) }
                 return true
             }
         }
@@ -3085,16 +3121,94 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private fun startThreeFingers(e: MotionEvent): Boolean {
         if (!started || menu.visibility == android.view.View.VISIBLE ||
                 e.eventTime - e.downTime > THREE_DOWN_MS ||
-                Gestures.action(Gestures.THREE_FINGER_TAP) == Gestures.NONE) return false
+                Gestures.THREE_FINGER_GESTURES.all { Gestures.action(it) == Gestures.NONE }) return false
         val cancel = MotionEvent.obtain(e)
         cancel.action = MotionEvent.ACTION_CANCEL
         super.dispatchTouchEvent(cancel)
         cancel.recycle()
         hold = 3
         threeTap = true
+        threeMoved = false
+        grabButton = 0
         threeAt.clear()
         for (i in 0 until e.pointerCount) threeAt[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
+        main.removeCallbacks(threeHold)
+        if (Gestures.action(Gestures.THREE_FINGER_HOLD) != Gestures.NONE) main.postDelayed(threeHold, THREE_HOLD_MS)
         return true
+    }
+
+    /** Three fingers moved together far enough, mostly one way: that swipe's gesture (with an action), or null. */
+    private fun threeFingerSwipe(e: MotionEvent): String? {
+        var dx = 0f; var dy = 0f
+        for (i in 0 until 3) {
+            val p = threeAt[e.getPointerId(i)] ?: return null
+            dx += e.getX(i) - p.x; dy += e.getY(i) - p.y
+        }
+        dx /= 3; dy /= 3
+        val g = when {
+            abs(dy) > dp(THREE_SWIPE_DP) && abs(dy) > abs(dx) * 1.5f -> if (dy < 0) Gestures.THREE_FINGER_UP else Gestures.THREE_FINGER_DOWN
+            abs(dx) > dp(THREE_SWIPE_DP) && abs(dx) > abs(dy) * 1.5f -> if (dx < 0) Gestures.THREE_FINGER_LEFT else Gestures.THREE_FINGER_RIGHT
+            else -> return null
+        }
+        return if (Gestures.action(g) != Gestures.NONE) g else null
+    }
+
+    /**
+     * Three fingers rested THREE_HOLD_MS: the hold's action. Move or Resize
+     * a window grabs the window under them (Direct touch) or under the pointer
+     * (Touchpad) with Meta and a mouse button held, the way Win+drag does,
+     * and the window follows the fingers until they lift.
+     */
+    private fun threeFingerHold() {
+        if (hold != 3 || threeMoved || grabButton != 0) return
+        val action = Gestures.action(Gestures.THREE_FINGER_HOLD)
+        threeTap = false
+        if (action != Gestures.MOVE_WINDOW && action != Gestures.RESIZE_WINDOW) {
+            hold = -1
+            runGesture(action)
+            return
+        }
+        grabButton = if (action == Gestures.MOVE_WINDOW) 1 else 2
+        val w = surfaceView.width.toFloat(); val h = surfaceView.height.toFloat()
+        if (Prefs.touchMode(this) == "direct") {
+            var cx = 0f; var cy = 0f
+            for (p in threeAt.values) { cx += p.x; cy += p.y }
+            grabX = cx / threeAt.size - surfaceView.left; grabY = cy / threeAt.size - surfaceView.top
+        } else {
+            val (x, y) = touchpad.position() ?: Pair(w / 2, h / 2)
+            grabX = x; grabY = y
+        }
+        grabX = grabX.coerceIn(0f, w - 1); grabY = grabY.coerceIn(0f, h - 1)
+        grabLastX = Float.NaN
+        NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, true)
+        NativeDesk.nativePointer(grabX, grabY, 0)
+        NativeDesk.nativePointer(grabX, grabY, grabButton)
+        surfaceView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    /** The grabbed window follows the fingers' middle (Touchpad: at the touchpad's speed); lifting them lets go. */
+    private fun grabMove(e: MotionEvent) {
+        val act = e.actionMasked
+        val skip = if (act == MotionEvent.ACTION_POINTER_UP) e.actionIndex else -1
+        var cx = 0f; var cy = 0f; var n = 0
+        for (i in 0 until e.pointerCount) if (i != skip) { cx += e.getX(i); cy += e.getY(i); n++ }
+        if (n > 0) { cx /= n; cy /= n }
+        if (act == MotionEvent.ACTION_MOVE && !grabLastX.isNaN()) {
+            val speed = if (Prefs.touchMode(this) == "direct") 1f else Touchpad.SPEED
+            val w = surfaceView.width.toFloat(); val h = surfaceView.height.toFloat()
+            grabX = (grabX + (cx - grabLastX) * speed).coerceIn(0f, w - 1)
+            grabY = (grabY + (cy - grabLastY) * speed).coerceIn(0f, h - 1)
+            NativeDesk.nativePointer(grabX, grabY, grabButton)
+            if (Prefs.touchMode(this) != "direct") touchpad.moveTo(grabX, grabY)
+        }
+        // Re-anchored whenever the finger count changes, so the window doesn't jump.
+        grabLastX = cx; grabLastY = cy
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            NativeDesk.nativePointer(grabX, grabY, 0)
+            NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
+            grabButton = 0
+            hold = 0
+        }
     }
 
     /**
@@ -4597,6 +4711,14 @@ fun desktopGesture(action: String) {
         Gestures.OVERVIEW -> NativeDesk.nativeAction(NativeDesk.ACTION_OVERVIEW)
         Gestures.SHOW_DESKTOP -> NativeDesk.nativeAction(NativeDesk.ACTION_SHOW_DESKTOP)
         Gestures.BACK -> NativeDesk.nativeAction(NativeDesk.ACTION_BACK)
+        Gestures.MAXIMIZE -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_MAXIMIZE)
+        Gestures.MINIMIZE -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_MINIMIZE)
+        Gestures.SNAP_LEFT -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_TILE_LEFT)
+        Gestures.SNAP_RIGHT -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_TILE_RIGHT)
+        Gestures.SNAP_TOP -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_TILE_TOP)
+        Gestures.SNAP_BOTTOM -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_TILE_BOTTOM)
+        Gestures.FULLSCREEN -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_FULLSCREEN)
+        Gestures.CLOSE_WINDOW -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_CLOSE)
         Gestures.SWITCH_WINDOW -> {
             // Alt+Tab, let go at once: KWin goes to the window used before.
             NativeDesk.nativeKey(KeyEvent.KEYCODE_ALT_LEFT, 0, true)
