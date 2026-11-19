@@ -408,7 +408,22 @@ static VKAPI_ATTR void VKAPI_CALL w_fmt2(VkPhysicalDevice pd, VkFormat f, VkForm
 {
     learn(pd);
     real_fmt2(pd, f, p);
-    if (disabled_format(f)) memset(&p->formatProperties, 0, sizeof p->formatProperties);
+    if (!disabled_format(f)) return;
+    memset(&p->formatProperties, 0, sizeof p->formatProperties);
+    /* Zink reads the features from VkFormatProperties3 when it's chained
+     * (build 1125: BC textures still looked supported, image creation then
+     * failed and SuperTuxKart's race crashed the server), and modifier lists
+     * would offer the format too. */
+    for (VkBaseOutStructure *n = (VkBaseOutStructure *)p->pNext; n; n = n->pNext) {
+        if (n->sType == VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3) {
+            VkFormatProperties3 *p3 = (VkFormatProperties3 *)n;
+            p3->linearTilingFeatures = p3->optimalTilingFeatures = p3->bufferFeatures = 0;
+        } else if (n->sType == VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT) {
+            ((VkDrmFormatModifierPropertiesListEXT *)n)->drmFormatModifierCount = 0;
+        } else if (n->sType == VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_2_EXT) {
+            ((VkDrmFormatModifierPropertiesList2EXT *)n)->drmFormatModifierCount = 0;
+        }
+    }
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL w_ifmt(VkPhysicalDevice pd, VkFormat f, VkImageType t, VkImageTiling til,

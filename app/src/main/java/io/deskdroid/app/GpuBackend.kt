@@ -61,6 +61,22 @@ object GpuBackend {
             (File(libs, "libvirgl_render_server.so").exists() || File(libs, "libvirgl_render_server_ahb.so").exists())
     }
 
+    fun hasVenusAhb(c: Context) = File(c.applicationInfo.nativeLibraryDir, "libvirgl_render_server_ahb.so").exists()
+
+    /**
+     * Venus's memory sharing for DeskDroid HD: Settings' choice if set, else the
+     * quirks file's DD_VENUS_MEMORY (PowerVR: ahb, its dma-buf export fails),
+     * else AHardwareBuffer once dma-buf has failed this session ([failed]), else
+     * what the driver says (VenusServer.memoryMode).
+     */
+    fun venusMemory(c: Context, failed: Boolean): String {
+        val pref = Prefs.venusMemory(c)
+        if (pref == "dmabuf" || pref == "ahb") return pref
+        val ahb = hasVenusAhb(c)
+        if (ahb && (failed || quirkEnv(c)["DD_VENUS_MEMORY"] == "ahb")) return "ahb"
+        return VenusServer.memoryMode(c, Paths(c))
+    }
+
     fun available(c: Context): List<String> = buildList {
         add("auto"); add("virgl")
         if (hasZink(c)) add("zink")
