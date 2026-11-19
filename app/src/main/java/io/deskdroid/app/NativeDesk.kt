@@ -58,6 +58,20 @@ private const val TAP_SLOP_DP = 16f // a tap moves less
  * is for. Nothing here touches the Linux desktop or its files.
  */
 object NativeDesk {
+    /**
+     * Debug Mode's DD menu tiles (DD Home › Settings › Debug Mode), for the
+     * phone's DD menu and the touchpad screen's: Save log (as in Settings), and
+     * whole copies of Steam's logs, and of dd-hd's plus pasted paths (DebugLogs).
+     */
+    fun debugTiles(a: Activity, ui: io.deskdroid.app.ui.Ui, close: () -> Unit): List<android.view.View> {
+        val P = io.deskdroid.app.ui.Party
+        return listOf(
+            ui.tile("Save log", P.PINK) { close(); LogExport.saveAndToast(a) },
+            ui.tile("Steam logs", P.CYAN) { close(); DebugLogs.gatherSteam(a) },
+            ui.tile("More logs", P.ORANGE) { close(); DebugLogs.askAndGatherMore(a) },
+        )
+    }
+
     init {
         System.loadLibrary("nativedesk")
     }
@@ -2807,11 +2821,15 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             ui.tile("Keyboard", P.CYAN) { showMenu(false); toggleKeyboard() },
             // Agora, the desktop's own Software app (the phone-side store had fallen behind it).
             ui.tile("Agora (Software)", P.GREEN) { showMenu(false); NativeDesk.openAgora(this@NativeDeskActivity) },
-            // The same log as Settings › Save log, without leaving the desktop.
-            ui.tile("Save log", P.PINK) { showMenu(false); LogExport.saveAndToast(this@NativeDeskActivity) },
         )
         panel.addView(ui.row(6) { actions.forEach { addView(ui.weight(it)) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        // Debug Mode (DD Home › Settings): the log tiles, in a row of their own.
+        if (Prefs.debugMode(this)) {
+            val debug = NativeDesk.debugTiles(this, ui) { showMenu(false) }
+            panel.addView(ui.row(6) { debug.forEach { addView(ui.weight(it)) } },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        }
 
         // Session: Restart Desktop, End Session (not as the home app, which
         // can only restart), and Lock Private Profile while the Private Space
@@ -4188,7 +4206,8 @@ class PhoneTouchpadActivity : Activity() {
 
     // ---- The DD menu on the touchpad screen: the parts of the phone's DD menu
     // that matter with the desktop on a monitor (the rest is on the monitor's
-    // own System Settings), and Save log, so the log needn't wait for unplugging.
+    // own System Settings), and in Debug Mode Save log and the log tiles, so
+    // logs needn't wait for unplugging.
 
     private fun buildMenu(): android.view.View {
         menu = FrameLayout(this).apply {
@@ -4249,7 +4268,6 @@ class PhoneTouchpadActivity : Activity() {
         }
         menuPanel.addView(settings, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         val actions = listOf(
-            ui.tile("Save log", P.PINK) { showMenu(false); LogExport.saveAndToast(this) },
             ui.tile("Agora (Software)", P.GREEN) { showMenu(false); NativeDesk.openAgora(this) },
             ui.tile("Restart desktop", P.YELLOW) {
                 android.app.AlertDialog.Builder(this)
@@ -4265,6 +4283,12 @@ class PhoneTouchpadActivity : Activity() {
         )
         menuPanel.addView(ui.row(6) { actions.forEach { addView(ui.weight(it)) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        // Debug Mode (DD Home › Settings): Save log and the log collection tiles.
+        if (Prefs.debugMode(this)) {
+            val debug = NativeDesk.debugTiles(this, ui) { showMenu(false) }
+            menuPanel.addView(ui.row(6) { debug.forEach { addView(ui.weight(it)) } },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        }
     }
 
     override fun onResume() {
