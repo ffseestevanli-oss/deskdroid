@@ -104,6 +104,16 @@ private:
     QString engineError;
     QString fileErr;
     QTimer meterTimer;
+    bool metersShown = true;   // the window is on screen: meters are drawn
+    double lastSent[4] = {-1, -1, -1, -1};
+
+public:
+    // The window: on screen and focused (meters 20 a second), on screen
+    // behind others (10), or hidden or minimized (no meters, a status check a
+    // second). Each meter frame makes KWin and the GPU server draw a frame.
+    void setWindowState(bool shown, bool active);
+
+private:
     double mInL = 0, mInR = 0, mOutL = 0, mOutR = 0;
     bool lastFlowing = false;
     QString lastOutput;
