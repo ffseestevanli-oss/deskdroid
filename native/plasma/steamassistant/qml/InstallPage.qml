@@ -204,7 +204,7 @@ PartyPage {
                 visible: page.phase === "done"
                 primary: true
                 text: "Launch Steam"
-                onClicked: backend.launchSteam()
+                onClicked: if (backend.launchSteam()) applicationWindow().showMinimized()
             }
             PartyButton {
                 visible: page.phase === "done"

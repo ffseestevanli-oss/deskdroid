@@ -69,10 +69,9 @@ object X86 {
 
     /**
      * At each desktop start: the launchers, steam:// link handling, and the x86
-     * system's /etc for this phone. The handler is hidden from the menu
-     * (NoDisplay): the Steam Installation Assistant is the menu's one Steam entry,
-     * and rewriting the file each start takes the old "Steam (experimental)"
-     * entry off existing installs too.
+     * system's /etc for this phone. Steam's entry is hidden from the menu
+     * (NoDisplay) until Steam is installed; the Steam Installation Assistant
+     * is always there.
      */
     fun prepare(c: Context) {
         try {
@@ -82,13 +81,16 @@ object X86 {
                 c.assets.open("x86/$name").use { input -> f.outputStream().use { input.copyTo(it) } }
                 f.setExecutable(true, false)
             }
+            // In the menus once Steam is installed (the assistant flips it too,
+            // right after an install or uninstall: steamassistant/backend.cpp).
+            val steamInstalled = File(c.filesDir, ".local/share/Steam/steam.sh").exists()
             File(c.filesDir, ".local/share/applications").apply { mkdirs() }
                 .resolve("deskdroid-steam.desktop").writeText(
                     "[Desktop Entry]\n# Written by DeskDroid (X86.kt) at each start.\nType=Application\n" +
-                    "Name=Steam\nComment=Valve's x86 Steam client through FEX-Emu\nNoDisplay=true\n" +
+                    "Name=Steam\nComment=Valve's x86 Steam client through FEX-Emu\nNoDisplay=${!steamInstalled}\n" +
                     "Exec=${File(bin, "deskdroid-steam").path} %U\nIcon=applications-games\nTerminal=false\n" +
                     "Categories=Game;\nMimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;\n" +
-                    "StartupWMClass=Xwayland\nKeywords=games;x86;FEX;\n")
+                    "StartupWMClass=steam\nKeywords=games;x86;FEX;\n")
             if (installed(c)) writeEtc(c)
         } catch (e: Exception) {
             AppLog.i("x86: couldn't prepare: $e")
