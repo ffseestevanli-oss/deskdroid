@@ -101,7 +101,13 @@ kwin_x() {
     xs=$(sed -n '/^\[Xwayland\]/,/^\[/{s/^Scale *= *//p}' "${XDG_CONFIG_HOME:-$HOME/.config}/kwinrc" 2>/dev/null | tail -n 1)
     case "$xs" in '' | 1 | 1.0 | *[!0-9.]*) ;; *)
       export STEAM_FORCE_DESKTOPUI_SCALING="${STEAM_FORCE_DESKTOPUI_SCALING:-$xs}"
-      say "desktop scale $xs (STEAM_FORCE_DESKTOPUI_SCALING)" ;;
+      # The client's own windows take the scale as an argument too, and its
+      # GTK dialogs (GTK: whole numbers, the rest as text size) from GDK_SCALE.
+      STEAM_ARGS="$STEAM_ARGS -forcedesktopscaling $STEAM_FORCE_DESKTOPUI_SCALING"
+      local whole="${xs%%.*}"; [ "${whole:-0}" -ge 1 ] 2>/dev/null || whole=1
+      export GDK_SCALE="${GDK_SCALE:-$whole}"
+      export GDK_DPI_SCALE="${GDK_DPI_SCALE:-$(awk -v s="$xs" -v w="$whole" 'BEGIN { printf "%.3f", s / w }')}"
+      say "desktop scale $xs (STEAM_FORCE_DESKTOPUI_SCALING, -forcedesktopscaling, GDK_SCALE $GDK_SCALE)" ;;
     esac
     return 0
   done
