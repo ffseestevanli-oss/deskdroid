@@ -747,8 +747,8 @@ class SettingsScreen(a: Activity, n: Navigator) : Screen(a, n) {
 
 
         addView(ui.switchRow(null, "Debug Mode",
-            "Shows Save log, Steam logs and More logs in the DD menu. Steam logs copies every Steam log to " +
-                "Desktop/steam_logs; More logs copies dd-hd's logs and any paths you paste to Desktop/logs.",
+            "Shows Save log, Steam logs and More logs in the DD menu. Steam logs zips every Steam log into " +
+                "Desktop/steam_logs.zip; More logs zips dd-hd's logs and any paths you paste into Desktop/logs.zip.",
             Prefs.debugMode(c)) { Prefs.setDebugMode(c, it) }, LinearLayout.LayoutParams(-1, -2))
 
         addView(ui.text("LOG", 12f, Party.MUTED, 700).apply { letterSpacing = 0.14f })
