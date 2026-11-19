@@ -7,18 +7,18 @@ import java.io.File
 /**
  * Debug Mode's log tiles in the DD menu (DD Home › Settings › Debug Mode).
  * Unlike Save log, which puts the tail of each log in one text file, these
- * copy whole files into the desktop's Desktop folder, so nothing is cut:
+ * copy whole files, so nothing is cut, and zip them into one file on the
+ * desktop's Desktop folder, for a single upload:
  *
- *  - Steam logs → ~/Desktop/steam_logs: every Steam log, DeskDroid's own Steam
- *    logs (x86/), the x86 shim's trace and the Steam Runtime's logs.
- *  - More logs → ~/Desktop/logs: the dd-hd (DeskDroid HD, the GL layer) logs
- *    and settings, the apps' launcher logs, and any files or folders pasted
- *    into the dialog.
+ *  - Steam logs → ~/Desktop/steam_logs.zip: every Steam log, DeskDroid's own
+ *    Steam logs (x86/), the x86 shim's trace and the Steam Runtime's logs.
+ *  - More logs → ~/Desktop/logs.zip: the dd-hd (DeskDroid HD, the GL layer)
+ *    logs and settings, the apps' launcher logs, and any files or folders
+ *    pasted into the dialog.
  *
- * Each folder is emptied first (when an earlier collection made it), so it
- * only ever holds one fresh collection, and gets a _collected.txt saying what was copied from where and what wasn't
- * there. Paths are relative to the app's files folder, which is $HOME on the
- * desktop.
+ * Each zip is replaced by the next collection, and has a _collected.txt
+ * saying what was copied from where and what wasn't there. Paths are relative
+ * to the app's files folder, which is $HOME on the desktop.
  */
 object DebugLogs {
     const val STEAM_DIR = "Desktop/steam_logs"
@@ -33,6 +33,7 @@ object DebugLogs {
         val missing = mutableListOf<String>()
         val failed = mutableListOf<String>()
         var bytes = 0L
+        var zip: File? = null
     }
 
     // ---- Steam logs
@@ -148,16 +149,20 @@ object DebugLogs {
 
     private fun collect(c: Context, dirName: String, title: String, items: List<Item>, extra: (File, Report) -> Unit): Report {
         val r = Report(title)
-        val dir = File(c.filesDir, dirName)
-        // A fresh collection each time: old copies would look like new evidence.
-        // Only a folder an earlier collection made (it has _collected.txt) is
-        // emptied, so a Desktop/logs folder of the user's own is left alone.
-        if (File(dir, "_collected.txt").exists()) clear(dir)
+        // Gathered in the app's cache, then zipped to ~/<dirName>.zip on the
+        // desktop: one file to upload. A fresh collection each time: old copies
+        // would look like new evidence.
+        val dir = File(c.cacheDir, "debug-logs/" + dirName.substringAfterLast('/'))
+        if (dir.exists()) clear(dir)
         dir.mkdirs()
         if (!dir.isDirectory) {
-            r.failed += "couldn't make ~/$dirName"
+            r.failed += "couldn't make ${dir.path}"
             return r
         }
+        // The folder builds 1125 and 1126 left on the Desktop (it has
+        // _collected.txt; a Desktop/logs folder of the user's own is left alone).
+        val oldFolder = File(c.filesDir, dirName)
+        if (File(oldFolder, "_collected.txt").exists()) { clear(oldFolder); oldFolder.delete() }
         val used = HashSet<String>()
         items.forEach { item ->
             val src = item.src
@@ -181,15 +186,39 @@ object DebugLogs {
             File(dir, "_collected.txt").writeText(buildString {
                 appendLine("${r.title}, DeskDroid ${BuildConfig.VERSION_NAME}, " +
                     java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()))
-                appendLine("Folder: ${dir.path}")
+                appendLine("Zip: ${File(c.filesDir, "$dirName.zip").path}")
                 appendLine("\nCopied (${r.copied.size}, ${r.bytes / 1024} KB):")
                 r.copied.forEach { appendLine("  $it") }
                 if (r.missing.isNotEmpty()) { appendLine("\nNot there:"); r.missing.forEach { appendLine("  $it") } }
                 if (r.failed.isNotEmpty()) { appendLine("\nCouldn't copy:"); r.failed.forEach { appendLine("  $it") } }
             })
         } catch (_: Exception) {}
-        AppLog.i("[debug-logs] ${r.title}: ${r.copied.size} files (${r.bytes / 1024} KB) to ~/$dirName, " +
-            "${r.missing.size} not there, ${r.failed.size} failed")
+        // One zip on the Desktop, written whole then renamed, so a half-written
+        // zip never sits there. Its folder is <dirName>/ inside, as the old folder was.
+        val zip = File(c.filesDir, "$dirName.zip")
+        try {
+            zip.parentFile?.mkdirs()
+            val tmp = File(zip.parentFile, ".${zip.name}.tmp")
+            java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(tmp.outputStream())).use { out ->
+                val top = dir.name
+                java.nio.file.Files.walk(dir.toPath()).use { s ->
+                    s.filter { java.nio.file.Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+                        .sorted().forEach { p ->
+                            out.putNextEntry(java.util.zip.ZipEntry(top + "/" + dir.toPath().relativize(p).toString()))
+                            p.toFile().inputStream().use { it.copyTo(out) }
+                            out.closeEntry()
+                        }
+                }
+            }
+            if (!tmp.renameTo(zip)) { zip.delete(); if (!tmp.renameTo(zip)) error("couldn't rename ${tmp.path}") }
+            r.zip = zip
+        } catch (e: Exception) {
+            r.failed += "zip: ${e.message}"
+            AppLog.i("[debug-logs] couldn't write ${zip.path}: $e")
+        }
+        clear(dir)
+        AppLog.i("[debug-logs] ${r.title}: ${r.copied.size} files (${r.bytes / 1024} KB) zipped to ~/$dirName.zip " +
+            "(${zip.length() / 1024} KB), ${r.missing.size} not there, ${r.failed.size} failed")
         return r
     }
 
@@ -215,9 +244,12 @@ object DebugLogs {
     }
 
     private fun toast(c: Context, r: Report, dirName: String) {
-        val msg = if (r.copied.isEmpty()) "${r.title}: nothing copied (${r.failed.firstOrNull() ?: "no logs found"})"
-        else "${r.title}: ${r.copied.size} files to $dirName" +
-            (if (r.missing.isNotEmpty() || r.failed.isNotEmpty()) " (see _collected.txt)" else "")
+        val msg = when {
+            r.copied.isEmpty() -> "${r.title}: nothing copied (${r.failed.firstOrNull() ?: "no logs found"})"
+            r.zip == null -> "${r.title}: couldn't make the zip (${r.failed.lastOrNull()})"
+            else -> "${r.title}: ${r.copied.size} files in $dirName.zip" +
+                (if (r.missing.isNotEmpty() || r.failed.isNotEmpty()) " (see _collected.txt inside)" else "")
+        }
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_LONG).show()
         }
@@ -251,7 +283,7 @@ object DebugLogs {
             setPadding(pad, pad / 2, pad, 0)
             addView(android.widget.TextView(a).apply {
                 text = "dd-hd's logs and the apps' launcher logs are always copied. Paste any other files or " +
-                    "folders here, one per line (~ is the desktop's home). Everything goes to Desktop/logs."
+                    "folders here, one per line (~ is the desktop's home). Everything goes into Desktop/logs.zip."
                 textSize = 13f
                 setPadding(0, 0, 0, pad / 2)
             })
