@@ -57,24 +57,39 @@ case "$1" in
     # of the helper's processes is doing shortly before Steam gives up on it
     # (10 s): busy (ticks of processor time going up) or waiting.
     if [ ! -e "$HOME/.config/deskdroid-steam-quiet" ]; then
-      set -- "$@" --enable-logging --v=1
+      # --log-severity is CEF's own switch; --v alone left the log as it was.
+      set -- "$@" --enable-logging --v=1 --log-severity=verbose
+      # DeskDroid's /tmp library notes where each thread is, 6 s in (fex/xtmp.c).
+      export DESKDROID_STEAM_STACKS=1
       (
+        # Shell builtins only: starting a program for each process takes
+        # longer under FEX than the helper lives.
         look() {
           at=$1
-          for p in /proc/[0-9]*; do
-            c=$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null) || continue
-            case "$c" in *steamrt64/steamwebhelper*) ;; *) continue ;; esac
-            t=$(printf '%s' "$c" | sed -n 's/.*\(--type=[a-z-]*\).*/\1/p')
-            st=$(sed 's/.*) //' "$p/stat" 2>/dev/null) || continue
-            set -- $st
-            th=""
-            for k in "$p"/task/*; do
-              ts=$(sed 's/.*) //' "$k/stat" 2>/dev/null) || continue
-              th="$th $(cat "$k/comm" 2>/dev/null | tr ' ' '_'):${ts%% *}:$(echo "$ts" | cut -d' ' -f12)"
+          # This helper and what it started: its children, and theirs.
+          mine=" $root "
+          for pass in 1 2 3; do
+            for p in /proc/[0-9]*; do
+              read -r st <"$p/stat" 2>/dev/null || continue
+              set -- ${st##*) }
+              case "$mine" in *" ${p#/proc/} "*) continue ;; esac
+              case "$mine" in *" $2 "*) mine="$mine${p#/proc/} " ;; esac
             done
-            log "after ${at}s: process ${p#/proc/} ${t:-browser} state $1 ticks $(( ${12} + ${13} )) threads ${18}:$th"
+          done
+          for pid in $mine; do
+            read -r st <"/proc/$pid/stat" 2>/dev/null || continue
+            set -- ${st##*) }
+            run="" n=0
+            for k in /proc/$pid/task/*; do
+              read -r ts <"$k/stat" 2>/dev/null || continue
+              n=$((n + 1))
+              ts=${ts##*) }
+              [ "${ts%% *}" = R ] && { read -r cm <"$k/comm" 2>/dev/null; run="$run $cm"; }
+            done
+            log "after ${at}s: process $pid (parent $2) state $1, ticks ${12}+${13}, $n threads, running:${run:- none}"
           done
         }
+        root=$$
         sleep 4; look 4; sleep 4; look 8
       ) &
     fi ;;

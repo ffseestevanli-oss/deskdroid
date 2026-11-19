@@ -557,6 +557,104 @@ EXPORT long syscall(long n, ...) {
 
 /* Steam's own programs start their notes (tlog) here; DESKDROID_TMP_VERBOSE=1
  * names every program on stderr. */
+/*
+ * Where Steam's web helper is waiting. It starts, then says nothing until
+ * Steam gives up on it after 10 s, and there is no debugger for a program
+ * under FEX on a phone. With DESKDROID_STEAM_STACKS set (the entry point
+ * stand-in does), each steamwebhelper process notes, 6 s in, where each of
+ * its threads is: its name, the function it was in, and the calls above it,
+ * as library+offset (name of the nearest exported function). A timer and
+ * signals rather than a thread: Chromium's zygote has to stay single-threaded.
+ */
+#include <execinfo.h>
+#include <ucontext.h>
+#define STACK_ASK (SIGRTMIN + 11)
+#define STACK_SAY (SIGRTMIN + 12)
+
+static void stack_where(char *out, size_t cap, void *pc) {
+    Dl_info d;
+    if (dladdr(pc, &d) && d.dli_fname) {
+        const char *b = strrchr(d.dli_fname, '/');
+        snprintf(out, cap, "%s+0x%lx%s%s%s", b ? b + 1 : d.dli_fname, (unsigned long)((char *)pc - (char *)d.dli_fbase),
+                 d.dli_sname ? "(" : "", d.dli_sname ? d.dli_sname : "", d.dli_sname ? ")" : "");
+    } else snprintf(out, cap, "%p", pc);
+}
+
+static void stack_say(int sig, siginfo_t *si, void *ctx) {
+    (void)sig; (void)si;
+    int e = errno;
+    ucontext_t *uc = ctx;
+#if defined(__x86_64__)
+    void *pc = (void *)uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__i386__)
+    void *pc = (void *)uc->uc_mcontext.gregs[REG_EIP];
+#else
+    void *pc = NULL; (void)uc;
+#endif
+    char name[32] = "?", path[64], line[900], one[160];
+    int tid = (int)syscall(SYS_gettid);
+    snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+    static int (*ropen)(const char *, int, ...);
+    if (!ropen) ropen = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
+    int fd = ropen ? ropen(path, O_RDONLY | O_CLOEXEC) : -1;
+    if (fd >= 0) { ssize_t k = read(fd, name, sizeof name - 1); close(fd); if (k > 0) { name[k] = 0; if (name[k - 1] == '\n') name[k - 1] = 0; } }
+    stack_where(one, sizeof one, pc);
+    int n = snprintf(line, sizeof line, "thread %d %s: in %s;", tid, name, one);
+    void *bt[20];
+    int k = backtrace(bt, 20);
+    for (int i = 2; i < k && n < (int)sizeof line - 170; i++) {   /* 0, 1: this handler and the signal's frame */
+        stack_where(one, sizeof one, bt[i]);
+        n += snprintf(line + n, sizeof line - n, " %s", one);
+    }
+    tlog("%s", line);
+    errno = e;
+}
+
+static void stack_ask(int sig) {
+    (void)sig;
+    int e = errno, me = (int)syscall(SYS_gettid), pid = (int)getpid(), n = 0;
+    static int (*ropen)(const char *, int, ...);
+    if (!ropen) ropen = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
+    int fd = ropen ? ropen("/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+    tlog("6 s in: where each thread is");
+    if (fd >= 0) {
+        char buf[4096];
+        long got;
+        while ((got = syscall(SYS_getdents64, fd, buf, sizeof buf)) > 0)
+            for (long o = 0; o < got;) {
+                struct { uint64_t ino; int64_t off; unsigned short len; unsigned char type; char name[]; } *de = (void *)(buf + o);
+                int tid = atoi(de->name);
+                if (tid > 0 && tid != me && n++ < 80) syscall(SYS_tgkill, pid, tid, STACK_SAY);
+                o += de->len;
+            }
+        close(fd);
+    }
+    syscall(SYS_tgkill, pid, me, STACK_SAY);
+    errno = e;
+}
+
+static void stack_arm(void) {
+    void *warm[2];
+    backtrace(warm, 2);   /* loads the unwinder now, not in the signal handler */
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = stack_say;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(STACK_SAY, &sa, NULL);
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = stack_ask;
+    sa.sa_flags = SA_RESTART;
+    sigaction(STACK_ASK, &sa, NULL);
+    struct sigevent ev;
+    memset(&ev, 0, sizeof ev);
+    ev.sigev_notify = SIGEV_SIGNAL;
+    ev.sigev_signo = STACK_ASK;
+    timer_t t;
+    struct itimerspec its = { { 0, 0 }, { 6, 0 } };
+    if (timer_create(CLOCK_MONOTONIC, &ev, &t) != 0 || timer_settime(t, 0, &its, NULL) != 0)
+        tlog("stacks: no timer: %s", strerror(errno));
+}
+
 __attribute__((constructor)) static void xtmp_hello(void) {
     char exe[PATH_MAX];
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
@@ -579,6 +677,7 @@ __attribute__((constructor)) static void xtmp_hello(void) {
             for (size_t i = 0; i + 7 < k; i++) if (i == 0 || !cmd[i - 1]) if (!strncmp(cmd + i, "--type=", 7)) type = cmd + i;
         }
         tlog("start %d-bit %s %s%s", (int)sizeof(void *) * 8, exe, type, getenv("DESKDROID_TMP") ? "" : " (environment without DESKDROID_TMP)");
+        if (getenv("DESKDROID_STEAM_STACKS") && strcmp(base, "steamwebhelper") == 0) stack_arm();
     }
 }
 
