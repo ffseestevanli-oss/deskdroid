@@ -178,7 +178,28 @@ void Backend::refresh()
         m_fex = fex;
         m_steam = steam;
     }
+    syncMenuEntry();
     Q_EMIT statusChanged();
+}
+
+// Steam's own entry in the application menus (deskdroid-steam.desktop, which
+// DeskDroid writes at each start, X86.kt): shown while Steam is installed,
+// hidden otherwise. The menus pick the change up by themselves.
+void Backend::syncMenuEntry()
+{
+    QFile f(home() + QStringLiteral("/.local/share/applications/deskdroid-steam.desktop"));
+    if (!f.open(QIODevice::ReadOnly))
+        return;
+    const QByteArray was = f.readAll();
+    f.close();
+    QByteArray now = was;
+    const QByteArray want = m_steam ? QByteArrayLiteral("NoDisplay=false") : QByteArrayLiteral("NoDisplay=true");
+    now.replace(QByteArrayLiteral("NoDisplay=true"), want);
+    now.replace(QByteArrayLiteral("NoDisplay=false"), want);
+    if (now == was || !f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return;
+    f.write(now);
+    f.close();
 }
 
 void Backend::start(const QStringList &args, bool install)
@@ -330,9 +351,15 @@ void Backend::detached(const QStringList &args)
     QProcess::startDetached(shell(), QStringList{script()} + args, home());
 }
 
-void Backend::launchSteam(const QString &url)
+// A second click (or a double tap) within a few seconds starts nothing more:
+// Steam takes a while to show anything, and each start is another FEX.
+bool Backend::launchSteam(const QString &url)
 {
+    if (m_sinceLaunch.isValid() && m_sinceLaunch.elapsed() < 5000)
+        return false;
+    m_sinceLaunch.start();
     detached(url.isEmpty() ? QStringList{} : QStringList{url});
+    return true;
 }
 
 QString Backend::localPath(const QString &url) const

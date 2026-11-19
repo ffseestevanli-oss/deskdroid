@@ -146,15 +146,16 @@ PartyPage {
                 primary: true
                 text: "Launch Steam"
                 onClicked: {
-                    backend.launchSteam()
-                    applicationWindow().showPassiveNotification("Starting Steam… the first start updates it, which takes a while", "long")
+                    // Out of Steam's way; a repeated click starts nothing.
+                    if (backend.launchSteam())
+                        applicationWindow().showMinimized()
                 }
             }
             PartyButton {
                 text: "Big Picture"
                 accent: Party.purple
                 implicitHeight: 56
-                onClicked: backend.launchSteam("steam://open/bigpicture")
+                onClicked: if (backend.launchSteam("steam://open/bigpicture")) applicationWindow().showMinimized()
             }
         }
 
