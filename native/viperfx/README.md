@@ -19,6 +19,10 @@ reimplementation of ViPER4Android's DSP, with these changes:
 
 - `include/log/log.h`: Android's log macros for desktop Linux (stderr when
   `VIPERFX_DEBUG` is set).
+- `viper/ViPER.*`: a switch to skip ViPER's own output limiter. It catches
+  every peak and takes about 0.2 s to let go, so loud bass ducks the whole
+  mix; `ViperDsp` runs its own limiter instead (`limiter.strength`, 0 = off
+  to 100, release 20 to 400 ms; 50 ducks about as much as ViPER's).
 - `viper/utils/PConvSingle.*`: the partitioned convolution was a stub
   upstream, so **Headphone Surround+ and the Convolver did nothing**. It is a
   uniformly partitioned FFT convolution now (one 4096-sample block of

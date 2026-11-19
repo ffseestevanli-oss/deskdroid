@@ -119,6 +119,7 @@ QVariantMap Backend::defaults(const QString &profile) {
     for (const std::string &k : ViperDsp::keys()) m[QString::fromStdString(k)] = 0;
     m.remove("master.enable");
     m["master.volume"] = 100; m["master.pan"] = 0; m["master.limit"] = 100;
+    m["limiter.strength"] = 50;
     m["agc.ratio"] = 100; m["agc.volume"] = 100; m["agc.maxgain"] = 300;
     m["spectrum.strength"] = 10;
     m["field.widen"] = 100; m["field.mid"] = 100; m["field.depth"] = 200;

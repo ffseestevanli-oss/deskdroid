@@ -81,6 +81,33 @@ int main() {
                peak, 3.0 / secs, finite && rms > 1e-6 ? "" : "  <-- BAD");
         if (!finite || rms <= 1e-6) bad++;
     }
+    // Ducking: a steady 1 kHz tone (0.2) with 100 ms 60 Hz bass hits (1.2)
+    // every 500 ms. How far the tone drops 50 ms after each hit ends shows
+    // how much the limiter "pumps"; the peak shows it still stops at 0 dBFS.
+    printf("\nlimiter: tone level 50 ms after a bass hit, and the peak\n");
+    const char *names[] = {"Off", "Low", "Med", "High"};
+    const int strengths[] = {0, 25, 50, 100};
+    for (int k = 0; k < 4; k++) {
+        ViperDsp d(48000);
+        d.set("master.enable", 1);
+        d.set("limiter.strength", strengths[k]);
+        std::vector<float> h(N * 2);
+        for (size_t i = 0; i < N; i++) {
+            double t = i / 48000.0, ph = fmod(t, 0.5);
+            float s = 0.2 * sin(2 * M_PI * 1000 * t) + (ph < 0.1 ? 1.2 * sin(2 * M_PI * 60 * t) : 0);
+            h[i * 2] = h[i * 2 + 1] = s;
+        }
+        for (size_t off = 0; off < N; off += 512) d.process(h.data() + off * 2, std::min<size_t>(512, N - off));
+        double peak = 0, after = 0; size_t n = 0;
+        for (size_t i = 48000; i < N; i++) {
+            peak = std::max(peak, (double) fabs(h[i * 2]));
+            double ph = fmod(i / 48000.0, 0.5);
+            if (ph >= 0.145 && ph < 0.155) { after += h[i * 2] * h[i * 2]; n++; }
+        }
+        double rmsAfter = sqrt(after / n), rmsTone = 0.2 / sqrt(2);
+        printf("  %-5s tone %+5.1f dB  peak %.2f\n", names[k], db(rmsAfter) - db(rmsTone), peak);
+        if (peak > 1.0001) bad++;
+    }
     std::vector<float> a, b;
     std::string vdc = "SR_44100:1,0,0,0,0\nSR_48000:1,0,0,0,0\n";
     printf("vdc parse: %s\n", ViperDsp::parseVdc(vdc, a, b) && a.size() == 5 ? "ok" : "FAILED");

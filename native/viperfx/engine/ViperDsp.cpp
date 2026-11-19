@@ -18,6 +18,8 @@ ViperDsp::ViperDsp(uint32_t samplingRate) : viper(new ViPER()), rate(samplingRat
     viper->reset();
     viper->setGain(1.0f, 1.0f);
     viper->setThresholdLimit(1.0f);
+    viper->softwareLimiterEnabled = false;
+    applyLimiter();
     chunk.resize(kChunk * 2);
 }
 
@@ -28,9 +30,11 @@ void ViperDsp::setSamplingRate(uint32_t samplingRate) {
     rate = samplingRate;
     viper->setSamplingRate(rate);
     viper->reset();
+    applyLimiter();
+    limGain = 1.0f;
 }
 
-void ViperDsp::reset() { viper->reset(); }
+void ViperDsp::reset() { viper->reset(); limGain = 1.0f; }
 
 void ViperDsp::applyGain() {
     float v = pct(volume);
@@ -50,6 +54,7 @@ void ViperDsp::applyDynamicSystem() {
 const std::vector<std::string> &ViperDsp::keys() {
     static const std::vector<std::string> k = {
         "master.enable", "master.volume", "master.pan", "master.limit",
+        "limiter.strength",
         "agc.enable", "agc.ratio", "agc.volume", "agc.maxgain",
         "ddc.enable", "conv.enable",
         "spectrum.enable", "spectrum.strength",
@@ -80,7 +85,8 @@ bool ViperDsp::set(const std::string &key, int v) {
         master = on;
     } else if (key == "master.volume") { volume = clampi(v, 0, 400); applyGain(); }
     else if (key == "master.pan") { pan = clampi(v, -100, 100); applyGain(); }
-    else if (key == "master.limit") x.setThresholdLimit(pct(clampi(v, 1, 100)));
+    else if (key == "master.limit") { limCeiling = clampi(v, 1, 100); applyLimiter(); }
+    else if (key == "limiter.strength") { limStrength = clampi(v, 0, 100); applyLimiter(); }
     // Playback gain control.
     else if (key == "agc.enable") x.playbackGain.SetEnable(on);
     else if (key == "agc.ratio") x.playbackGain.SetRatio(pct(clampi(v, 1, 1000)));
@@ -164,6 +170,36 @@ void ViperDsp::setConvolver(const std::vector<float> &left, const std::vector<fl
                                      static_cast<uint32_t>(left.size()));
 }
 
+// Strength 0 (Off): no limiting, only a hard stop at the ceiling, so loud
+// peaks clip. Above it: an instant-attack peak limiter, linked across both
+// channels, whose threshold sinks to 3 dB under the ceiling and whose release
+// grows from 20 ms (Low: lets go at once, hardly ducks) to 400 ms (High:
+// smooth, ducks like ViPER4Android's).
+void ViperDsp::applyLimiter() {
+    const float s = limStrength / 100.0f;
+    limCeil = limCeiling / 100.0f;
+    limThreshold = limCeil * std::pow(10.0f, -3.0f * s / 20.0f);
+    const float releaseMs = 20.0f * std::pow(20.0f, s);
+    limRelease = 1.0f - std::exp(-1.0f / (releaseMs * 0.001f * static_cast<float>(rate)));
+}
+
+void ViperDsp::limit(float *buf, uint32_t frames) {
+    const float c = limCeil;
+    if (limStrength == 0) {
+        for (uint32_t i = 0; i < frames * 2; i++) buf[i] = std::clamp(buf[i], -c, c);
+        return;
+    }
+    float g = limGain;
+    for (uint32_t i = 0; i < frames * 2; i += 2) {
+        const float peak = std::max(std::fabs(buf[i]), std::fabs(buf[i + 1]));
+        const float want = peak > limThreshold ? limThreshold / peak : 1.0f;
+        g = want < g ? want : g + (want - g) * limRelease;
+        buf[i] = std::clamp(buf[i] * g, -c, c);
+        buf[i + 1] = std::clamp(buf[i + 1] * g, -c, c);
+    }
+    limGain = g;
+}
+
 void ViperDsp::process(float *buf, uint32_t frames) {
     if (!master) return;
     while (frames > 0) {
@@ -177,6 +213,7 @@ void ViperDsp::process(float *buf, uint32_t frames) {
                 break;
             }
         }
+        limit(buf, n);
         buf += n * 2;
         frames -= n;
     }

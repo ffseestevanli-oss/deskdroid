@@ -49,6 +49,8 @@ public:
 private:
     void applyGain();
     void applyDynamicSystem();
+    void applyLimiter();
+    void limit(float *buf, uint32_t frames);
 
     std::unique_ptr<ViPER> viper;
     uint32_t rate;
@@ -56,4 +58,10 @@ private:
     int volume = 100, pan = 0;
     int dsX[2] = {100, 5600}, dsY[2] = {40, 80}, dsSide[2] = {50, 50};
     std::vector<float> chunk;
+
+    // The output limiter (limiter.strength, master.limit). ViPER's own one
+    // catches every peak and takes ~0.2 s to let go, so loud bass makes the
+    // whole mix duck; this one's strength sets how long it holds.
+    int limStrength = 50, limCeiling = 100;
+    float limThreshold = 1.0f, limCeil = 1.0f, limRelease = 0.0f, limGain = 1.0f;
 };
