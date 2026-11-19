@@ -761,6 +761,9 @@ build_kwin() {
   unandroid "$s"
   # Our backend: KWin's desktop as a window of DeskDroid's Android compositor.
   python3 "$HERE/kwin-nativedesk/add-to-kwin.py" "$s"
+  # Launch feedback (the app's icon bouncing while it starts) for touch too:
+  # upstream gives up while a finger has hidden the pointer.
+  python3 "$HERE/kwin-nativedesk/startup-feedback.py" "$s"
   # Xwayland: sockets in $XDG_RUNTIME_DIR, the X server from $KWIN_XWAYLAND.
   python3 "$HERE/kwin-nativedesk/xwayland-android.py" "$s"
   # Android is Linux underneath: /proc/self/exe, the same scheduler and so on.
