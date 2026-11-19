@@ -93,7 +93,7 @@ public:
         const QList<QPair<QString, QString>> rows = {
             {QStringLiteral("auto"), QStringLiteral("Auto (recommended)")},
             {QStringLiteral("virgl"), QStringLiteral("Android GLES (virgl)")},
-            {QStringLiteral("zink"), QStringLiteral("DeskDroid GL layer (Zink on Vulkan, PowerVR)")},
+            {QStringLiteral("zink"), QStringLiteral("DeskDroid HD (dd-hd: desktop OpenGL on Vulkan, PowerVR)")},
             {QStringLiteral("turnip"), QStringLiteral("Adreno (Turnip)")},
             {QStringLiteral("software"), QStringLiteral("Software")},
         };

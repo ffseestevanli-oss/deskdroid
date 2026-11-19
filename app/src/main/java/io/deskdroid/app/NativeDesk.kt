@@ -2208,7 +2208,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      * vtest server, native/virgl, VenusServer.kt) on $XDG_RUNTIME_DIR/virgl.sock;
      * apps use Mesa's virpipe driver from their runtime (native/flatpak/adpk-run.sh).
      * What the server draws with is GpuBackend's choice (Display Settings): the
-     * phone's GLES (virgl), or the DeskDroid GL layer (Zink on the phone's Vulkan
+     * phone's GLES (virgl), or DeskDroid HD, dd-hd (Zink on the phone's Vulkan
      * driver). Without a server they draw with llvmpipe. Saving Display Settings
      * restarts the server; apps opened afterwards use the new backend.
      */
@@ -2233,7 +2233,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         // GL layer keeps Vulkan inside the server, so nothing is shared.)
         var choice = GpuBackend.choose(applicationContext)
         if (choice.backend == "zink" && NativeDesk.gpuLayerFailed) {
-            AppLog.i("[gpu] the GL layer failed earlier in this session: using Android's GLES until the desktop restarts")
+            AppLog.i("[gpu] dd-hd failed earlier in this session: using Android's GLES until the desktop restarts")
             choice = GpuBackend.Choice("virgl", choice.legacy, choice.fps, choice.asked)
         }
         GpuBackend.writeClientEnv(runtime, choice)
@@ -2242,7 +2242,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         try {
             var p = startServerFor(choice, socket, runtime)
             if (p == null && choice.backend == "zink") {
-                AppLog.i("[gpu] the GL layer's server didn't start: falling back to Android's GLES")
+                AppLog.i("[gpu] dd-hd's server didn't start: falling back to Android's GLES")
                 choice = GpuBackend.Choice("virgl", choice.legacy, choice.fps, choice.asked)
                 GpuBackend.writeClientEnv(runtime, choice)
                 p = startServerFor(choice, socket, runtime)
@@ -2259,7 +2259,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private fun startServerFor(choice: GpuBackend.Choice, socket: File, runtime: File): Process? =
         VenusServer.startServer(this, Paths(this), socket, venus = false,
             extraEnv = GpuBackend.serverEnv(applicationContext, choice),
-            label = if (choice.backend == "zink") "DeskDroid GL layer: Zink on the phone's Vulkan" else "Android's GLES") { proc ->
+            label = if (choice.backend == "zink") "DeskDroid HD (dd-hd): Zink on the phone's Vulkan" else "Android's GLES") { proc ->
             Thread {
                 proc.inputStream.bufferedReader().outputLines { line ->
                     AppLog.i("[virgl] $line")
@@ -2268,7 +2268,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     // next ones get Android's GLES.
                     if (choice.backend == "zink" && "failed to initialise renderer" in line && !NativeDesk.gpuLayerFailed) {
                         NativeDesk.gpuLayerFailed = true
-                        AppLog.i("[gpu] the GL layer couldn't set up OpenGL: switching Linux apps to Android's GLES")
+                        AppLog.i("[gpu] dd-hd couldn't set up OpenGL: switching Linux apps to Android's GLES")
                         Thread { startGpuServer(runtime) }.start()
                     }
                 }
