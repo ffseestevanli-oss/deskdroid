@@ -184,8 +184,11 @@ private:
             icon = QIcon::fromTheme(df.readIcon(), icon);
         }
         qInfo("launch feedback: KIO starts '%s', desktop file %s, %s", qPrintable(appId),
-              desktopFilePath.isEmpty() ? "not found" : qPrintable(desktopFilePath), notify ? "bouncing" : "StartupNotify=false: no feedback");
-        if (!notify) {
+              desktopFilePath.isEmpty() ? "not found" : qPrintable(desktopFilePath),
+              desktopFilePath.isEmpty() ? "not an app: no feedback" : notify ? "bouncing" : "StartupNotify=false: no feedback");
+        // Only apps, as KWin does for tokens: a command a widget runs every
+        // so often has no desktop file and bounced a bare system-run icon.
+        if (!notify || desktopFilePath.isEmpty()) {
             return;
         }
         const QString id = QStringLiteral("deskdroid-launch-%1").arg(++m_next);
