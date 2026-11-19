@@ -1742,6 +1742,10 @@ build_plasma_desktop_folder() {
   # Desktop widgets dragged onto a Widget Pager go into it.
   python3 "$HERE/desktopcontainment/pager-drop.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
   grep -q "ddPagerDrop" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
+  # The selection box only follows a held button (a press that lost its
+  # release made it draw with the button up after a touch mode switch).
+  python3 "$HERE/desktopcontainment/marquee-reset.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
+  grep -q "DeskDroid: no button held" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/FolderView.qml"
   # The desktop containment alone is Plasma's "Desktop" layout, which shows
   # no files; "Folder View" (org.kde.plasma.folder) is its metadata with
   # the desktop containment's files as its root.
