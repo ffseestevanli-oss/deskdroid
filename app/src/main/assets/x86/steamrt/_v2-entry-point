@@ -51,6 +51,32 @@ case "$1" in
     if [ -f "$w" ] && command -v ldd >/dev/null 2>&1; then
       miss=$(LD_LIBRARY_PATH="${w%/*}:${1%/*}:$path" ldd "$w" 2>/dev/null | grep 'not found' | tr -s ' \t\n' ' ')
       [ -n "$miss" ] && log "steamwebhelper would miss:$miss"
+    fi
+    # While Steam is being brought up (not with ~/.config/deskdroid-steam-quiet):
+    # Chromium's own log (Steam points it at logs/cef_log.txt), and what each
+    # of the helper's processes is doing shortly before Steam gives up on it
+    # (10 s): busy (ticks of processor time going up) or waiting.
+    if [ ! -e "$HOME/.config/deskdroid-steam-quiet" ]; then
+      set -- "$@" --enable-logging --v=1
+      (
+        look() {
+          at=$1
+          for p in /proc/[0-9]*; do
+            c=$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null) || continue
+            case "$c" in *steamrt64/steamwebhelper*) ;; *) continue ;; esac
+            t=$(printf '%s' "$c" | sed -n 's/.*\(--type=[a-z-]*\).*/\1/p')
+            st=$(sed 's/.*) //' "$p/stat" 2>/dev/null) || continue
+            set -- $st
+            th=""
+            for k in "$p"/task/*; do
+              ts=$(sed 's/.*) //' "$k/stat" 2>/dev/null) || continue
+              th="$th $(cat "$k/comm" 2>/dev/null | tr ' ' '_'):${ts%% *}:$(echo "$ts" | cut -d' ' -f12)"
+            done
+            log "after ${at}s: process ${p#/proc/} ${t:-browser} state $1 ticks $(( ${12} + ${13} )) threads ${18}:$th"
+          done
+        }
+        sleep 4; look 4; sleep 4; look 8
+      ) &
     fi ;;
 esac
 exec "$@"

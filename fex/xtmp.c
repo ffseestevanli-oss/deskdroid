@@ -229,6 +229,15 @@ static const struct sockaddr *map_addr(const struct sockaddr *a, socklen_t *len,
 
 static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, int r);
 EXPORT int bind(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, bind, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("bind", a, l, r); return r; }
+/* accept is one of the calls Android blocks (accept4 isn't): asked for as
+ * accept4, with the first few noted for Steam's programs. */
+EXPORT int accept(int s, struct sockaddr *a, socklen_t *l) {
+    REAL(int, accept4, int, struct sockaddr *, socklen_t *, int);
+    static int noted;
+    int r = real(s, a, l, 0);
+    if (noted < 6 && (r >= 0 || errno != EAGAIN)) { noted++; tlog("accept on %d: %s", s, r < 0 ? strerror(errno) : "ok"); }
+    return r;
+}
 static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, int r) {
     if (!trace_on || !a || a->sa_family != AF_UNIX || l <= offsetof(struct sockaddr_un, sun_path)) return;
     const struct sockaddr_un *u = (const struct sockaddr_un *)a;
@@ -528,6 +537,9 @@ EXPORT long syscall(long n, ...) {
         }
         return r;
     }
+#ifdef SYS_accept
+    if (n == SYS_accept) return real(SYS_accept4, a, b, c, 0L);
+#endif
     if (n == SYS_set_robust_list) {
         /* Chromium's zygote sets the list again in each process it forks and
          * stops the child when that fails. The list is still the C library's;
