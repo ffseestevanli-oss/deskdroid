@@ -1207,6 +1207,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             NativeDesk.refreshAndroidApps { writeAndroidApps(applicationContext); AndroidWidgets.writeCatalog(applicationContext) } // before plasmashell reads the menu (KWin starts first)
             watchAndroidApps()
             val bus = startSessionBus(libs, data, runtime)
+            if (bus != null) DesktopMedia.watch(File(runtime, "bus")) // what's playing, for Bluetooth and the lock screen
             startSound(libs, runtime)
             startGpu(libs, runtime)
             val scale = NativeDesk.desktopScale(this).toDouble()
