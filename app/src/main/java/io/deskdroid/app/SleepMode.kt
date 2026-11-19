@@ -103,7 +103,7 @@ object SleepMode {
      * Why the desktop counts as awake (power log), or null when it may sleep.
      * DeskDroid's own private virtual displays (the Android widgets on the
      * desktop, AndroidWidgets) are always "on" and don't count: before build
-     * 1129 they kept the desktop awake with the screen off whenever a widget
+     * 1130 they kept the desktop awake with the screen off whenever a widget
      * was on the desktop.
      */
     fun awakeReason(c: Context): String? {
