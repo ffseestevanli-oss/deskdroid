@@ -6,6 +6,7 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.KeyEvent
 
 /**
@@ -20,6 +21,11 @@ import android.view.KeyEvent
  * notification, so Android's apps and desktop apps don't pause each other.
  * With nothing playing or paused on the desktop it goes away, and the
  * buttons belong to Android's apps again.
+ *
+ * Each key holds the phone awake for a few seconds. A paused player is
+ * silent now (no AudioTrack running, so nothing else keeps the processor
+ * up), and with the screen off the phone went back to sleep before the key
+ * had made its way through KWin, D-Bus and the player to new sound.
  */
 object DesktopMedia {
     private val main = Handler(Looper.getMainLooper())
@@ -41,6 +47,7 @@ object DesktopMedia {
             @Suppress("DEPRECATION")
             val e = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
             if (e.keyCode !in MEDIA_KEYS || !NativeDesk.running) return false
+            stayAwake()
             when (e.action) {
                 KeyEvent.ACTION_DOWN -> if (e.repeatCount == 0) NativeDesk.nativeKey(e.keyCode, 0, true)
                 KeyEvent.ACTION_UP -> NativeDesk.nativeKey(e.keyCode, 0, false)
@@ -59,11 +66,25 @@ object DesktopMedia {
 
     private fun tap(code: Int) {
         if (!NativeDesk.running) return
+        stayAwake()
         NativeDesk.nativeKey(code, 0, true)
         NativeDesk.nativeKey(code, 0, false)
     }
 
     @Volatile private var app: Context? = null
+    private var wake: PowerManager.WakeLock? = null
+
+    /** Long enough for the key to reach the player and its sound to start (which then keeps the phone up). */
+    private fun stayAwake() {
+        val c = app ?: return
+        val w = wake ?: c.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "deskdroid:media-key")
+            .apply { setReferenceCounted(false) }
+            .also { wake = it }
+        w.acquire(KEY_AWAKE_MS)
+    }
+
+    private const val KEY_AWAKE_MS = 10_000L
 
     /** The desktop started. */
     fun start(c: Context) {
