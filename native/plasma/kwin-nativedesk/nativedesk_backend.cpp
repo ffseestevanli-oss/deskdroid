@@ -1387,6 +1387,14 @@ void NativeDeskBackend::readMessages()
                     QStringLiteral("/component/kwin"), QStringLiteral("org.kde.kglobalaccel.Component"), QStringLiteral("invokeShortcut"));
                 invoke << QStringLiteral("Overview");
                 QDBusConnection::sessionBus().asyncCall(invoke);
+            } else if (m.action.action >= NDESK_ACTION_WINDOW_MAXIMIZE && m.action.action <= NDESK_ACTION_WINDOW_CLOSE) {
+                // A gesture on the focused window: KWin's own shortcut for it, as a key combination would.
+                static const char *const shortcuts[] = {"Window Maximize", "Window Minimize", "Window Quick Tile Left",
+                    "Window Quick Tile Right", "Window Quick Tile Top", "Window Quick Tile Bottom", "Window Fullscreen", "Window Close"};
+                QDBusMessage invoke = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kglobalaccel"),
+                    QStringLiteral("/component/kwin"), QStringLiteral("org.kde.kglobalaccel.Component"), QStringLiteral("invokeShortcut"));
+                invoke << QString::fromLatin1(shortcuts[m.action.action - NDESK_ACTION_WINDOW_MAXIMIZE]);
+                QDBusConnection::sessionBus().asyncCall(invoke);
             }
             break;
         }

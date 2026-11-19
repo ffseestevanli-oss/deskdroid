@@ -141,6 +141,15 @@ enum ndesk_action {
     NDESK_ACTION_LAUNCHER = 5, /* a gesture: Plasma's start menu */
     NDESK_ACTION_OVERVIEW = 6, /* a gesture: KWin's Overview */
     NDESK_ACTION_LEAVE_EDIT = 7, /* the app drawer opened: leave Plasma's edit mode, if it's on (nothing else) */
+    /* Gestures on the focused window, through KWin's shortcuts: */
+    NDESK_ACTION_WINDOW_MAXIMIZE = 8,    /* maximize, or restore */
+    NDESK_ACTION_WINDOW_MINIMIZE = 9,
+    NDESK_ACTION_WINDOW_TILE_LEFT = 10,  /* Quick Tile to a half */
+    NDESK_ACTION_WINDOW_TILE_RIGHT = 11,
+    NDESK_ACTION_WINDOW_TILE_TOP = 12,
+    NDESK_ACTION_WINDOW_TILE_BOTTOM = 13,
+    NDESK_ACTION_WINDOW_FULLSCREEN = 14,
+    NDESK_ACTION_WINDOW_CLOSE = 15,
 };
 
 enum ndesk_text {
