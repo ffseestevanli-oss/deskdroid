@@ -30,6 +30,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <semaphore.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -476,6 +477,58 @@ EXPORT int semctl(int id, int num, int cmd, ...) {
     int r = sysv_semctl(id, num, cmd, arg);
     if (r < 0) tlog("semctl %d num %d cmd %d: %s", id, num, cmd, strerror(errno));
     return r;
+}
+
+/*
+ * get_robust_list. Android blocks set_robust_list and get_robust_list for
+ * apps, and FEX passes them through, so the C library's own set fails
+ * (harmlessly: robust mutexes just aren't cleaned up by the kernel) and a
+ * program that asks for the list back gets nothing. Steam's web helper does,
+ * and stops: "Fatal error: futex robust_list not initialized by pthreads".
+ * syscall(SYS_get_robust_list) for the calling thread answers with the list
+ * the C library keeps in the thread's descriptor: found there as the word
+ * that points at itself (an empty list) followed by the futex offset.
+ */
+#include <linux/futex.h>
+
+static struct robust_list_head *own_robust_head(void) {
+    static __thread struct robust_list_head *found;
+    static __thread struct robust_list_head spare;
+    if (found) return found;
+    uintptr_t *w = (uintptr_t *)pthread_self();
+    long off = -(long)(sizeof(void *) == 8 ? 32 : 20);   /* __lock - __list.__next in pthread_mutex_t */
+    for (int i = 0; i < 256; i++) {
+        if (w[i] == (uintptr_t)&w[i] && (long)w[i + 1] == off && w[i + 2] == 0) { found = (struct robust_list_head *)&w[i]; return found; }
+    }
+    spare.list.next = &spare.list;
+    spare.futex_offset = off;
+    found = &spare;
+    return found;
+}
+
+EXPORT long syscall(long n, ...) {
+    static long (*real)(long, ...);
+    if (!real) real = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+    va_list ap;
+    va_start(ap, n);
+    long a = va_arg(ap, long), b = va_arg(ap, long), c = va_arg(ap, long);
+    long d = va_arg(ap, long), e = va_arg(ap, long), f = va_arg(ap, long);
+    va_end(ap);
+    if (n == SYS_get_robust_list) {
+        struct robust_list_head **head = (struct robust_list_head **)b;
+        size_t *len = (size_t *)c;
+        long r = getenv("DESKDROID_TMP_NO_ROBUST") ? -1 : real(n, a, b, c);
+        int mine = a == 0 || a == (long)real(SYS_gettid);
+        if (mine && head && len && (r != 0 || !*head)) {
+            static int said;
+            *head = own_robust_head();
+            *len = sizeof(struct robust_list_head);
+            if (!said) { said = 1; tlog("get_robust_list: answered with the C library's list (%p)", (void *)*head); }
+            return 0;
+        }
+        return r;
+    }
+    return real(n, a, b, c, d, e, f);
 }
 
 /* Steam's own programs start their notes (tlog) here; DESKDROID_TMP_VERBOSE=1
