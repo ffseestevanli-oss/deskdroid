@@ -2255,11 +2255,12 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private fun startGpuServer(runtime: File) {
         NativeDesk.gpuServer?.let { old -> old.destroy(); synchronized(apps) { apps -= old } }
         NativeDesk.gpuServer = null
-        val socket = File(runtime, "virgl.sock").apply { delete() }
-        File(runtime, "venus.sock").delete()
+        val virglSocket = File(runtime, "virgl.sock").apply { delete() }
+        val venusSocket = File(runtime, "venus.sock").apply { delete() }
         // (Venus, Vulkan to Android's Vulkan driver, couldn't share buffers on the
         // Pixel 10 Pro: export_blob -22, Kdenlive stuck at its splash screen. The
-        // GL layer keeps Vulkan inside the server, so nothing is shared.)
+        // GL layer keeps Vulkan inside the server, so nothing is shared. Display
+        // Settings offers Venus again as DeskDroid HD's experimental backend.)
         var choice = GpuBackend.choose(applicationContext)
         if (choice.backend == "zink" && NativeDesk.gpuLayerFailed) {
             AppLog.i("[gpu] dd-hd failed earlier in this session: using Android's GLES until the desktop restarts")
@@ -2269,9 +2270,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         if (choice.backend == "software") { AppLog.i("[virgl] GPU for Linux apps is off: they draw in software"); return }
         AppLog.i("[gpu] backend ${choice.backend} (asked ${choice.asked}${if (choice.legacy) ", Legacy" else ""}): ${GpuBackend.describe(choice.backend)}")
         try {
+            var socket = if (choice.backend == "venus") venusSocket else virglSocket
             var p = startServerFor(choice, socket, runtime)
-            if (p == null && choice.backend == "zink") {
-                AppLog.i("[gpu] dd-hd's server didn't start: falling back to Android's GLES")
+            if (p == null && (choice.backend == "zink" || choice.backend == "venus")) {
+                AppLog.i("[gpu] dd-hd's ${choice.backend} server didn't start: falling back to Android's GLES")
+                socket = virglSocket
                 choice = GpuBackend.Choice("virgl", choice.legacy, choice.fps, choice.asked)
                 GpuBackend.writeClientEnv(runtime, choice)
                 p = startServerFor(choice, socket, runtime)
@@ -2279,14 +2282,14 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (p == null) { AppLog.i("[virgl] no GPU server: Linux programs draw in software"); return }
             NativeDesk.gpuServer = p
             apps += p
-            AppLog.i("[virgl] Linux programs' OpenGL goes to ${GpuBackend.describe(choice.backend)} (server on ${socket.path})")
+            AppLog.i("[virgl] Linux programs' ${if (choice.backend == "venus") "Vulkan and OpenGL go" else "OpenGL goes"} to ${GpuBackend.describe(choice.backend)} (server on ${socket.path})")
         } catch (e: Exception) {
             AppLog.i("[virgl] couldn't start the GPU server: $e")
         }
     }
 
     private fun startServerFor(choice: GpuBackend.Choice, socket: File, runtime: File): Process? =
-        VenusServer.startServer(this, Paths(this), socket, venus = false,
+        VenusServer.startServer(this, Paths(this), socket, venus = choice.backend == "venus",
             extraEnv = GpuBackend.serverEnv(applicationContext, choice),
             label = if (choice.backend == "zink") "DeskDroid HD (dd-hd): Zink on the phone's Vulkan" else "Android's GLES") { proc ->
             Thread {
