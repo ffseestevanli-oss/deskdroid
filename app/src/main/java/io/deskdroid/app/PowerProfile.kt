@@ -165,6 +165,7 @@ object PowerProfile {
             val a = app ?: return
             val l = limits(effective, asleep)
             Affinity.apply(a.packageName, l.cores, quiet = true)
+            SleepMode.soundCycles(a) // the desktop went off screen or came back
             worker.postDelayed(this, if (asleep) REAPPLY_MS * 3 else REAPPLY_MS)
         }
     }
