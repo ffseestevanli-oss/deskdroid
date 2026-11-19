@@ -1387,6 +1387,8 @@ void NativeDeskBackend::readMessages()
                     QStringLiteral("/component/kwin"), QStringLiteral("org.kde.kglobalaccel.Component"), QStringLiteral("invokeShortcut"));
                 invoke << QStringLiteral("Overview");
                 QDBusConnection::sessionBus().asyncCall(invoke);
+            } else if (m.action.action == NDESK_ACTION_SLEEP || m.action.action == NDESK_ACTION_WAKE) {
+                sleepWindows(m.action.action == NDESK_ACTION_SLEEP);
             } else if (m.action.action >= NDESK_ACTION_WINDOW_MAXIMIZE && m.action.action <= NDESK_ACTION_WINDOW_CLOSE) {
                 // A gesture on the focused window: KWin's own shortcut for it, as a key combination would.
                 static const char *const shortcuts[] = {"Window Maximize", "Window Minimize", "Window Quick Tile Left",
@@ -1399,6 +1401,49 @@ void NativeDeskBackend::readMessages()
             break;
         }
     }
+}
+
+/*
+ * The phone asleep: every window gets the "suspended" state, as KWin gives a
+ * minimized one (WindowItem::updateVisibility), but stays where it is. Apps
+ * then behave as when minimized: Qt and GTK stop drawing, Firefox treats its
+ * pages as hidden (no video decoding, slowed timers), Electron throttles.
+ * Their sound goes on. On wake each window gets back the state its
+ * visibility gives it. Windows opened while asleep are suspended too.
+ */
+void NativeDeskBackend::sleepWindows(bool sleeping)
+{
+    if (!workspace() || sleeping == m_sleeping) {
+        return;
+    }
+    m_sleeping = sleeping;
+    static QMetaObject::Connection added;
+    QObject::disconnect(added);
+    if (sleeping) {
+        added = QObject::connect(workspace(), &Workspace::windowAdded, workspace(), [this](Window *w) {
+            // Once it has drawn (KWin sets the state from its visibility then).
+            QObject::connect(w, &Window::readyForPaintingChanged, w, [this, w]() {
+                if (m_sleeping && !w->isDeleted() && !w->isLockScreen() && !w->isInputMethod()) {
+                    w->setSuspended(true);
+                }
+            });
+        });
+    }
+    int n = 0;
+    const auto windows = workspace()->windows();
+    for (Window *w : windows) {
+        if (!w || w->isDeleted() || w->isLockScreen() || w->isInputMethod()) {
+            continue;
+        }
+        bool hidden = w->isMinimized() || w->isHidden() || w->isHiddenByShowDesktop()
+            || !w->isOnCurrentDesktop() || !w->isOnCurrentActivity();
+        bool suspend = sleeping || hidden;
+        if (w->isSuspended() != suspend) {
+            w->setSuspended(suspend);
+            ++n;
+        }
+    }
+    qInfo("nativedesk: %s: %d windows %s", sleeping ? "asleep" : "awake", n, sleeping ? "suspended" : "resumed");
 }
 
 void NativeDeskBackend::back()
