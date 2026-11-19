@@ -108,7 +108,43 @@ edit("    const QPoint cursorPos = effects->cursorPos().toPoint() + QPoint(xDiff
      "        cursorPos = anchor + QPoint(0, yOffset);\n"
      "    }\n")
 
+# Say in the log when a startup arrives and why it shows nothing, if so.
+edit("void StartupFeedbackEffect::gotNewStartup(const QString &id, const QIcon &icon)\n{\n",
+     "void StartupFeedbackEffect::gotNewStartup(const QString &id, const QIcon &icon)\n{\n"
+     "    qInfo(\"launch feedback: %s starting (%s, pointer %s, type %d%s)\", qPrintable(id), qPrintable(icon.name()),\n"
+     "          Cursors::self()->isCursorHidden() ? \"hidden: touch\" : \"shown\", int(m_type), m_splashVisible ? \", splash up: waiting\" : \"\"); // DeskDroid\n")
+
 if "#include <algorithm>" not in s:
     s = s.replace("#include <QApplication>\n", "#include <QApplication>\n#include <algorithm>\n", 1)
     assert "#include <algorithm>" in s
+p.write_text(s)
+
+# ---- the launch token -------------------------------------------------------
+# Plasma asks for an activation token as it starts a program, and KWin only
+# starts the feedback for a token it grants. It grants one to a client that
+# may use Plasma's window management (plasmashell), else only to the active
+# window. KWin tells by the interfaces it let the client bind; add-to-kwin.py
+# lets plasmashell bind them by its command line instead, which never records
+# them, so plasmashell counted as unprivileged: a launch from the panel, the
+# task manager or a menu that had already closed got "not-granted-666" and no
+# feedback. plasmashell counts as privileged here too, by the same test.
+p = kwin / "src/xdgactivationv1.cpp"
+s = p.read_text()
+edit("#include <KDesktopFile>\n", "#include <KDesktopFile>\n#include <QFile>\n")
+edit("    auto requestedInterfaces = client->property(\"requestedInterfaces\").toStringList();\n",
+     "    { // DeskDroid: plasmashell, as add-to-kwin.py tells it\n"
+     "        QFile cmdline(QStringLiteral(\"/proc/%1/cmdline\").arg(client->processId()));\n"
+     "        if (cmdline.open(QIODevice::ReadOnly) && cmdline.readAll().split('\\0').contains(QByteArrayLiteral(\"libplasmashell.so\"))) {\n"
+     "            return true;\n"
+     "        }\n"
+     "    }\n"
+     "    auto requestedInterfaces = client->property(\"requestedInterfaces\").toStringList();\n")
+edit("        qCDebug(KWIN_CORE) << \"Cannot grant a token to\" << client;\n",
+     "        qInfo(\"launch feedback: no token for %s (pid %d): not the active window\", qPrintable(appId), int(client->processId())); // DeskDroid\n")
+# Each token in the log: for which app, and whether it shows feedback.
+edit("    if (showNotify) {\n        Q_EMIT effects->startupAdded(m_currentActivationToken->token, icon);\n    }\n",
+     "    qInfo(\"launch feedback: token %s for '%s'%s, desktop file %s, %s\", qPrintable(newToken), qPrintable(appId), isPrivileged ? \" (plasmashell)\" : \"\",\n"
+     "          qPrintable(Window::findDesktopFile(appId).isEmpty() ? QStringLiteral(\"not found\") : Window::findDesktopFile(appId)),\n"
+     "          showNotify ? \"feedback on\" : \"no feedback\"); // DeskDroid\n"
+     "    if (showNotify) {\n        Q_EMIT effects->startupAdded(m_currentActivationToken->token, icon);\n    }\n")
 p.write_text(s)
