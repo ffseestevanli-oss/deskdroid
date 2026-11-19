@@ -379,6 +379,8 @@ object NativeDesk {
     @Volatile var gpuWatcher: android.os.FileObserver? = null
     /** The GL layer's server couldn't start its renderer this session: stay on virgl until the desktop restarts. */
     @Volatile var gpuLayerFailed = false
+    /** Venus's dma-buf server couldn't share memory with an app (export_blob -22): use the AHardwareBuffer one until the desktop restarts. */
+    @Volatile var venusAhb = false
     @Volatile var running = false
     @Volatile var activity: java.lang.ref.WeakReference<Activity>? = null
     // The window the compositor draws into now (the phone's or a monitor's), and its size.
@@ -763,6 +765,7 @@ object NativeDesk {
         gpuWatcher = null
         gpuServer = null
         gpuLayerFailed = false
+        venusAhb = false
         openWatcher?.stopWatching()
         openWatcher = null
         AndroidWidgets.stop()
@@ -2290,6 +2293,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     private fun startServerFor(choice: GpuBackend.Choice, socket: File, runtime: File): Process? =
         VenusServer.startServer(this, Paths(this), socket, venus = choice.backend == "venus",
+            memory = if (choice.backend == "venus") GpuBackend.venusMemory(applicationContext, NativeDesk.venusAhb) else null,
             extraEnv = GpuBackend.serverEnv(applicationContext, choice),
             label = if (choice.backend == "zink") "DeskDroid HD (dd-hd): Zink on the phone's Vulkan" else "Android's GLES") { proc ->
             Thread {
@@ -2298,6 +2302,14 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     // The server only sets up its renderer when the first app connects,
                     // so a GL layer that can't draw shows up here: that app is lost, the
                     // next ones get Android's GLES.
+                    // Venus on a driver that can't export dma-bufs (PowerVR): the app
+                    // that hit it is lost; the next ones get the AHardwareBuffer server.
+                    if (choice.backend == "venus" && "export_blob which failed" in line && !NativeDesk.venusAhb &&
+                        GpuBackend.venusMemory(applicationContext, false) == "dmabuf" && GpuBackend.hasVenusAhb(applicationContext)) {
+                        NativeDesk.venusAhb = true
+                        AppLog.i("[gpu] Venus couldn't share GPU memory as dma-buf: restarting it with AHardwareBuffer memory")
+                        Thread { startGpuServer(runtime) }.start()
+                    }
                     if (choice.backend == "zink" && "failed to initialise renderer" in line && !NativeDesk.gpuLayerFailed) {
                         NativeDesk.gpuLayerFailed = true
                         AppLog.i("[gpu] dd-hd couldn't set up OpenGL: switching Linux apps to Android's GLES")
