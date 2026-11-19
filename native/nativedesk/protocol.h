@@ -140,6 +140,7 @@ enum ndesk_action {
     NDESK_ACTION_BACK = 4, /* the phone's Back: leave Plasma's edit mode, else Escape */
     NDESK_ACTION_LAUNCHER = 5, /* a gesture: Plasma's start menu */
     NDESK_ACTION_OVERVIEW = 6, /* a gesture: KWin's Overview */
+    NDESK_ACTION_LEAVE_EDIT = 7, /* the app drawer opened: leave Plasma's edit mode, if it's on (nothing else) */
 };
 
 enum ndesk_text {

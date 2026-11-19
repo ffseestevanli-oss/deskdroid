@@ -1742,6 +1742,9 @@ build_plasma_desktop_folder() {
   # Desktop widgets dragged onto a Widget Pager go into it.
   python3 "$HERE/desktopcontainment/pager-drop.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
   grep -q "ddPagerDrop" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
+  # Widgets move only in edit mode, not after a press and hold.
+  python3 "$HERE/desktopcontainment/widget-hold.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
+  grep -q "widget-hold.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
   # The selection box only follows a held button (a press that lost its
   # release made it draw with the button up after a touch mode switch).
   python3 "$HERE/desktopcontainment/marquee-reset.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
