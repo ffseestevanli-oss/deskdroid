@@ -216,7 +216,7 @@ object DebugLogs {
 
     private fun toast(c: Context, r: Report, dirName: String) {
         val msg = if (r.copied.isEmpty()) "${r.title}: nothing copied (${r.failed.firstOrNull() ?: "no logs found"})"
-        else "${r.title}: ${r.copied.size} files to ${dirName.removePrefix("Desktop/").let { "Desktop/$it" }}" +
+        else "${r.title}: ${r.copied.size} files to $dirName" +
             (if (r.missing.isNotEmpty() || r.failed.isNotEmpty()) " (see _collected.txt)" else "")
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_LONG).show()
