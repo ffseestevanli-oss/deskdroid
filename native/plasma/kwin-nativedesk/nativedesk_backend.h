@@ -295,6 +295,8 @@ private:
     uint32_t m_pointerButtons = 0;
     std::unique_ptr<NativeDeskClipboard> m_clipboard; // shared with the phone's
     std::unique_ptr<NativeDeskMedia> m_media; // the phone's media keys, for MPRIS players
+    bool m_sleeping = false; // NDESK_ACTION_SLEEP: every window suspended (sleepWindows)
+    void sleepWindows(bool sleeping);
 };
 
 } // namespace KWin

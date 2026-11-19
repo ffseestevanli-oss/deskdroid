@@ -19,6 +19,9 @@ import java.io.File
  *  - The compositor hands out one frame a second instead of twenty
  *    (nativeSetSleeping), so KWin, Plasma's animations and the apps, a
  *    playing video included, draw almost nothing. Sound goes on as before.
+ *  - KWin marks every window suspended, as it does a minimized one, without
+ *    moving it: apps stop drawing, Etherium treats its pages as hidden (no
+ *    video decoding), and they come back to life in place on wake.
  *  - Every desktop process (KWin, Plasma, the Linux and Windows apps) runs at
  *    background priority, so Android keeps it off the fast cores when it can.
  *  - The battery, network and CPU widgets' status is written every 30 s, not 2.
@@ -117,7 +120,11 @@ object SleepMode {
 
     private fun setAsleep(c: Context, sleep: Boolean, why: String) {
         asleep = sleep
-        if (NativeDesk.running) NativeDesk.nativeSetSleeping(sleep)
+        if (NativeDesk.running) {
+            NativeDesk.nativeSetSleeping(sleep)
+            // Windows behave as minimized (they stop drawing, Etherium's pages count as hidden) but stay put.
+            NativeDesk.nativeAction(if (sleep) NativeDesk.ACTION_SLEEP else NativeDesk.ACTION_WAKE)
+        }
         PhoneStatus.setSlow(sleep)
         PowerProfile.sleepChanged(sleep)
         PowerLog.sleepChanged(sleep)

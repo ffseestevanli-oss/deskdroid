@@ -216,6 +216,9 @@ object NativeDesk {
     const val ACTION_SHOW_DESKTOP = 1
     /** NDESK_ACTION_BACK: leaves Plasma's edit mode, else Escape (Back). */
     const val ACTION_BACK = 4
+    /** NDESK_ACTION_SLEEP / WAKE: KWin suspends every window (as if minimized, in place) while asleep (SleepMode). */
+    const val ACTION_SLEEP = 16
+    const val ACTION_WAKE = 17
     /** NDESK_ACTION_LAUNCHER: Plasma's start menu (a gesture, System Settings › Gestures). */
     const val ACTION_LAUNCHER = 5
     /** NDESK_ACTION_OVERVIEW: KWin's Overview (a gesture). */
