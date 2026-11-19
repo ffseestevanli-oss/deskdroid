@@ -93,7 +93,7 @@ if [ -n "$NDK" ]; then
   echo "== virgl server"
   "$HERE/virgl/build.sh" "$OUT" "$NDK" "$API"
 
-  echo "== DeskDroid GL layer (Mesa's Zink and the GPU bridge)"
+  echo "== DeskDroid HD, dd-hd (Mesa's Zink and the GPU bridge)"
   # Desktop OpenGL on the phone's Vulkan driver, inside the virgl server
   # (mesa/build.sh, gpubridge/vkbridge.c, GpuBackend.kt).
   "$HERE/mesa/build.sh" "$OUT" "$NDK" "$API"

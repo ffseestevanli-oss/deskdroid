@@ -1,9 +1,11 @@
-# DeskDroid GL layer
+# DeskDroid HD (dd-hd)
 
 Desktop OpenGL for Linux apps on phones whose GLES driver falls short of what
 desktop programs expect, PowerVR first. It plays the part DXVK plays in
 Proton: one well-tested translation (Mesa's Zink, OpenGL to Vulkan) plus a
-thin layer of per-driver workarounds.
+thin layer of per-driver workarounds. The name is a nod to when "HD" was the
+buzzword; in config files and logs it is `dd-hd` (backend id `zink`, and
+`Backend=dd-hd` is accepted too).
 
 ```
 Linux app (Flathub, store)            GPU server (APK, bionic)

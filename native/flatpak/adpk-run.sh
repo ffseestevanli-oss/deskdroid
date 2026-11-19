@@ -445,7 +445,7 @@ elif [ -S "$R/virgl.sock" ]; then
     while IFS= read -r kv; do
       case "$kv" in
         GALLIUM_HUD=*) [ -n "${GALLIUM_HUD:-}" ] || export "$kv" ;;
-        DESKDROID_GPU_BACKEND=zink) gpu="GPU (DeskDroid GL layer: Zink on the phone's Vulkan driver)" ;;
+        DESKDROID_GPU_BACKEND=zink) gpu="GPU (DeskDroid HD (dd-hd): Zink on the phone's Vulkan driver)" ;;
       esac
     done < "$R/gpu.env"
   fi

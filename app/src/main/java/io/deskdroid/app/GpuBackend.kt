@@ -13,7 +13,7 @@ import java.io.File
  *
  *  - virgl:    the phone's own GLES driver, the one KWin uses. Apps get up to
  *              OpenGL 4.x core on GLES 3.2 phones, limited by what GLES lacks.
- *  - zink:     the DeskDroid GL layer: Mesa's Zink (native/mesa) turns the
+ *  - zink:     DeskDroid HD (dd-hd), our GL layer: Mesa's Zink (native/mesa) turns the
  *              server's desktop OpenGL into Vulkan for the phone's own Vulkan
  *              driver, through the GPU bridge (native/gpubridge), which applies
  *              the GPU quirks file. Meant for PowerVR, whose GLES driver refuses
@@ -59,6 +59,7 @@ object GpuBackend {
     fun choose(c: Context): Choice {
         val cfg = DeskdroidRc.read(c)[GROUP].orEmpty()
         val asked = cfg["Backend"]?.lowercase()?.trim().orEmpty().ifEmpty { "auto" }
+            .let { if (it == "dd-hd") "zink" else it } // DeskDroid HD's own name, same backend
         val legacy = cfg["Legacy"]?.trim() == "true"
         val fps = cfg["FpsOverlay"]?.trim() == "true"
         val avail = available(c)
@@ -66,7 +67,7 @@ object GpuBackend {
             !Prefs.linuxAppsGpu(c) -> "software"
             legacy -> "virgl"
             asked !in avail -> "virgl"
-            // Auto stays on Android's GLES until the GL layer has been proven
+            // Auto stays on Android's GLES until dd-hd has been proven
             // on a phone; Display Settings picks the layer by name meanwhile.
             asked == "auto" -> "virgl"
             // Turnip serves the proot desktop only; native apps keep virgl.
@@ -77,7 +78,7 @@ object GpuBackend {
     }
 
     fun describe(backend: String) = when (backend) {
-        "zink" -> "DeskDroid GL layer (desktop OpenGL through Zink on the phone's Vulkan driver)"
+        "zink" -> "DeskDroid HD, dd-hd (desktop OpenGL through Zink on the phone's Vulkan driver)"
         "virgl" -> "Android's GLES (virgl)"
         "turnip" -> "Adreno (Turnip)"
         else -> "software (llvmpipe)"
