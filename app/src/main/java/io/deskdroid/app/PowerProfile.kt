@@ -33,7 +33,8 @@ import java.io.File
  *    CPU is paused and resumed in short slices so it averages that share
  *    (SIGSTOP/SIGCONT, like cpulimit). Light work (music, downloads, a text
  *    editor) never reaches the cap and runs untouched. KWin, Plasma, the
- *    sound server and sound effects (ViPER FX, EasyEffects), D-Bus, the GPU server, terminal programs and anything
+ *    sound server and sound effects (ViPER FX, EasyEffects), whatever is playing
+ *    sound (SoundStreams), D-Bus, the GPU server, terminal programs and anything
  *    being debugged are never paused.
  *
  *                     frames/s   cores                     app CPU cap
@@ -78,6 +79,7 @@ object PowerProfile {
         if (app != null) return@post
         val a = c.applicationContext
         app = a
+        SoundStreams.init(a)
         a.registerReceiver(saverReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
         AppLog.i("Power: cores ${Cores.describe()}")
         // Anything a crash left paused goes again before the cap takes over.
@@ -376,6 +378,7 @@ object PowerProfile {
             // Sound effects run in the sound server's cycle: pausing one stops all sound.
             "viperfx", "easyeffects"
         )
+        // (And never a process playing sound, or its child: SoundStreams.isPlaying.)
 
         fun setCap(c: Double, asleep: Boolean) {
             sleeping = asleep
@@ -425,6 +428,8 @@ object PowerProfile {
                 val use = (ticks - k0) / ticksPerSecond / secs // cores
                 if (use > cap) {
                     lastBusy = now
+                    // A player keeps only tens of ms queued: any pause is a skip in the music.
+                    if (pid !in paused && SoundStreams.isPlaying(pid)) continue
                     if (paused.add(pid)) { signal(pid, OsConstants.SIGSTOP); pausesSinceLog++ }
                 } else if (pid in paused) {
                     paused -= pid

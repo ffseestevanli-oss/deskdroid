@@ -23,11 +23,15 @@ import java.io.File
  *    moving it: apps stop drawing, Etherium treats its pages as hidden (no
  *    video decoding), and they come back to life in place on wake.
  *  - Every desktop process (KWin, Plasma, the Linux and Windows apps) runs at
- *    background priority, so Android keeps it off the fast cores when it can.
+ *    background priority, so Android keeps it off the fast cores when it can,
+ *    except the sound server, its effects and whatever is playing sound
+ *    (SoundStreams): a late wakeup there is a skip in the music.
  *  - The battery, network and CPU widgets' status is written every 30 s, not 2.
- *  - Sound: the sound server works in 8192-frame cycles (~6 a second, not up to
- *    190 when a player asks for low latency), and so do the players and
- *    effects (ViPER FX, EasyEffects) it runs; AudioBridge plays through a
+ *  - Sound: the sound server works in 2048-frame cycles (~23 a second, not up
+ *    to 190 when a player asks for low latency), and so do the players and
+ *    effects (ViPER FX, EasyEffects) it runs. Not bigger: players keep only
+ *    ~22-64 ms queued (Qt's player in a 110 ms buffer), and build 1130's 8192
+ *    (170 ms) cycles emptied them every cycle, a skip each time. AudioBridge plays through a
  *    power-saving track with a second of buffer, which Android can feed from
  *    its deep buffer with the processor asleep in between.
  *
@@ -38,8 +42,12 @@ import java.io.File
 object SleepMode {
     /** Background priority (Process.THREAD_PRIORITY_BACKGROUND). */
     private const val SLEEP_NICE = 10
-    /** The sound server's cycle while asleep: 8192 frames at 48 kHz, ~170 ms. */
-    private const val SLEEP_QUANTUM = 8192
+    /**
+     * The sound server's cycle while asleep: 2048 frames at 48 kHz, ~43 ms. A
+     * cycle can't be longer than what players keep queued (Qt's FFmpeg
+     * player: 22-64 ms), or each one runs them dry: 8192 (1130-1131) skipped.
+     */
+    private const val SLEEP_QUANTUM = 2048
     /** Awake on Power Save: 2048 frames, ~43 ms, ~23 cycles a second instead of up to 190. */
     private const val SAVE_QUANTUM = 2048
 
@@ -67,6 +75,7 @@ object SleepMode {
             if (app != null) return@post
             val a = c.applicationContext
             app = a
+            SoundStreams.init(a)
             worker.post { lastQuantum = -1 } // a new sound server
             a.registerReceiver(receiver, IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
@@ -143,7 +152,7 @@ object SleepMode {
     private fun renice(pkg: String, sleep: Boolean) {
         var changed = 0
         if (sleep) before.clear()
-        for (tid in desktopThreads(pkg)) {
+        for (tid in desktopThreads(pkg, skipSound = sleep)) {
             val now = try { android.os.Process.getThreadPriority(tid) } catch (e: Exception) { continue }
             val target = if (sleep) {
                 before[tid] = now
@@ -164,8 +173,8 @@ object SleepMode {
 
     /**
      * The sound server's cycle (clock.force-quantum in its settings metadata,
-     * as `pw-metadata -n settings 0 clock.force-quantum 8192` in a terminal
-     * would): 8192 frames asleep; 2048 awake on Power Save (~43 ms, which
+     * as `pw-metadata -n settings 0 clock.force-quantum 2048` in a terminal
+     * would): 2048 frames asleep, and awake on Power Save (~43 ms, which
      * players are told about, so video stays in sync); otherwise 0, what
      * players ask for. Also called by PowerProfile when the profile changes.
      */
@@ -179,32 +188,15 @@ object SleepMode {
 
     private fun setQuantum(c: Context, q: Int) {
         if (q == lastQuantum) return
-        val libs = c.applicationInfo.nativeLibraryDir
-        val script = File(libs, "libdd_sound.so")
-        val runtime = File(c.cacheDir, "runtime")
-        if (!script.exists()) return
-        // The sound server may still be starting: a few more tries.
-        if (!File(runtime, "pipewire-0").exists()) {
-            if (quantumTries++ < 6) worker.postDelayed({ soundCycles(c) }, 10_000)
-            return
-        }
-        quantumTries = 0
         try {
-            val p = ProcessBuilder("/system/bin/sh", script.path, "pw-metadata", "-n", "settings", "0",
-                "clock.force-quantum", q.toString()).redirectErrorStream(true).also { pb ->
-                pb.environment().apply {
-                    remove("LD_PRELOAD")
-                    put("DESKDROID_FILES", c.filesDir.path)
-                    put("HOME", File(c.filesDir, "home").path)
-                    put("XDG_RUNTIME_DIR", runtime.path)
-                    put("PIPEWIRE_RUNTIME_DIR", runtime.path)
-                    DdmaskModule.dir(c.filesDir)?.let { put("DDMASK_MODULE", it.path) }
-                }
-            }.start()
-            val done = p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
-            if (!done) p.destroy()
-            val out = if (done) p.inputStream.bufferedReader().readText().trim() else ""
-            val code = if (done) p.exitValue() else -1
+            // The sound server may still be starting: a few more tries.
+            val r = SoundStreams.run(c, "pw-metadata", "-n", "settings", "0", "clock.force-quantum", q.toString())
+            if (r == null) {
+                if (quantumTries++ < 6) worker.postDelayed({ soundCycles(c) }, 10_000)
+                return
+            }
+            quantumTries = 0
+            val (code, out) = r
             if (code == 0) lastQuantum = q
             AppLog.i("Native desktop: sound cycles " + (if (q > 0) "of $q frames" else "back to normal") +
                 if (code != 0) " failed ($code${if (out.isNotEmpty()) ": " + out.take(200) else ""})" else "")
@@ -218,7 +210,8 @@ object SleepMode {
      * processes (those are named after the package): the compositor's
      * clients, KWin, Plasma, proot and what runs in it.
      */
-    private fun desktopThreads(pkg: String): List<Int> {
+    /** [skipSound]: not the sound server, its effects, or a process playing sound (SoundStreams). */
+    private fun desktopThreads(pkg: String, skipSound: Boolean = false): List<Int> {
         val me = android.os.Process.myPid()
         val uid = android.os.Process.myUid()
         val out = ArrayList<Int>()
@@ -227,8 +220,13 @@ object SleepMode {
             if (pid == me) continue
             try {
                 if (android.system.Os.stat(dir.path).st_uid != uid) continue
-                val cmd = File(dir, "cmdline").readBytes().takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.UTF_8)
+                val raw = File(dir, "cmdline").readBytes()
+                val cmd = raw.takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.UTF_8)
                 if (cmd.isEmpty() || cmd.startsWith(pkg)) continue
+                if (skipSound) {
+                    val full = String(raw, Charsets.UTF_8)
+                    if (SoundStreams.SOUND_PROCESSES.any { it in full } || SoundStreams.isPlaying(pid)) continue
+                }
                 File(dir, "task").list()?.forEach { t -> t.toIntOrNull()?.let(out::add) }
             } catch (e: Exception) {
                 // Gone already, or not ours to look at.
