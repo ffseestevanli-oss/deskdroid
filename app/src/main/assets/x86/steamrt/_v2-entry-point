@@ -86,11 +86,15 @@ case "$1" in
               ts=${ts##*) }
               [ "${ts%% *}" = R ] && { read -r cm <"$k/comm" 2>/dev/null; run="$run $cm"; }
             done
-            log "after ${at}s: process $pid (parent $2) state $1, ticks ${12}+${13}, $n threads, running:${run:- none}"
+            end=""
+            # A process that has ended (Z, until its parent collects it): how,
+            # as wait() would give it: a signal's number, or 256 times an exit code.
+            [ "$1" = Z ] && { eval "end=\${$#}"; end=", ended with status $end (signal $((end & 127)), exit code $((end >> 8)))"; }
+            log "after ${at}s: process $pid (parent $2) state $1, ticks ${12}+${13}, $n threads, running:${run:- none}$end"
           done
         }
         root=$$
-        sleep 4; look 4; sleep 4; look 8
+        sleep 1; look 1; sleep 1; look 2; sleep 2; look 4; sleep 4; look 8
       ) &
     fi ;;
 esac

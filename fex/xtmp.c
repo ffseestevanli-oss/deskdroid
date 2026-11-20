@@ -515,6 +515,8 @@ static struct robust_list_head *own_robust_head(void) {
     return found;
 }
 
+static int stacks_on;
+static void stack_here(const char *what);
 EXPORT long syscall(long n, ...) {
     static long (*real)(long, ...);
     if (!real) real = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
@@ -552,6 +554,7 @@ EXPORT long syscall(long n, ...) {
         }
         return r;
     }
+    if (n == SYS_exit_group && stacks_on) { char w[40]; snprintf(w, sizeof w, "exit_group(%ld)", a); stack_here(w); }
     return real(n, a, b, c, d, e, f);
 }
 
@@ -633,9 +636,133 @@ static void stack_ask(int sig) {
     errno = e;
 }
 
+/*
+ * How the helper ends. Build 1131's log has its main process dead within a
+ * second (a zombie Steam never collects, so Steam waits its 10 s out), with
+ * no line from it: not a plain exit, which the destructor notes. So, for the
+ * same processes: a note with the callers for _exit, _Exit, quick_exit,
+ * abort and exit_group, and for each signal that ends a program. The
+ * program's own handlers (Chromium's crash reporter) still run, after the note.
+ */
+static void stack_here(const char *what) {
+    char line[900], one[160];
+    void *bt[20];
+    int n = snprintf(line, sizeof line, "%s, from", what), k = backtrace(bt, 20);
+    for (int i = 2; i < k && n < (int)sizeof line - 170; i++) {
+        stack_where(one, sizeof one, bt[i]);
+        n += snprintf(line + n, sizeof line - n, " %s", one);
+    }
+    tlog("%s", line);
+}
+EXPORT void _exit(int c) {
+    if (stacks_on) { char w[40]; snprintf(w, sizeof w, "_exit(%d)", c); stack_here(w); stacks_on = 0; }
+    for (;;) syscall(SYS_exit_group, c);
+}
+EXPORT void _Exit(int c) {
+    if (stacks_on) { char w[40]; snprintf(w, sizeof w, "_Exit(%d)", c); stack_here(w); stacks_on = 0; }
+    for (;;) syscall(SYS_exit_group, c);
+}
+EXPORT void quick_exit(int c) {
+    if (stacks_on) { char w[40]; snprintf(w, sizeof w, "quick_exit(%d)", c); stack_here(w); }
+    void (*real)(int) = (void (*)(int))dlsym(RTLD_NEXT, "quick_exit");
+    if (real) real(c);
+    for (;;) syscall(SYS_exit_group, c);
+}
+EXPORT void abort(void) {
+    if (stacks_on) stack_here("abort()");
+    void (*real)(void) = (void (*)(void))dlsym(RTLD_NEXT, "abort");
+    if (real) real();
+    for (;;) syscall(SYS_exit_group, 134);
+}
+
+static const int fatal_sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP, SIGSYS, SIGPIPE, SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGALRM, SIGUSR1, SIGUSR2 };
+static struct sigaction fatal_prog[65];   /* what the program asked for */
+static unsigned char fatal_watch[65];
+static int (*real_sigaction)(int, const struct sigaction *, struct sigaction *);
+
+static void fatal_note(int sig, siginfo_t *si, void *ctx) {
+    int e = errno;
+    ucontext_t *uc = ctx;
+#if defined(__x86_64__)
+    void *pc = (void *)uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__i386__)
+    void *pc = (void *)uc->uc_mcontext.gregs[REG_EIP];
+#else
+    void *pc = NULL; (void)uc;
+#endif
+    struct sigaction prog = fatal_prog[sig];
+    static int notes;
+    if (notes < 12) {
+        notes++;
+        char w[300], one[160];
+        stack_where(one, sizeof one, pc);
+        snprintf(w, sizeof w, "signal %d (%s), code %d, address %p, sent by %d, thread %d, the program %s; in %s", sig, strsignal(sig),
+                 si ? si->si_code : 0, si ? si->si_addr : NULL, si && si->si_code <= 0 ? (int)si->si_pid : 0, (int)syscall(SYS_gettid),
+                 prog.sa_handler == SIG_IGN ? "ignores it" : prog.sa_handler == SIG_DFL ? "has no handler: it ends here" : "has a handler", one);
+        stack_here(w);
+    }
+    errno = e;
+    if (prog.sa_handler == SIG_IGN) return;
+    if (prog.sa_handler == SIG_DFL) {
+        /* SIGCHLD-like signals aren't watched: for these the default is to end. */
+        struct sigaction dfl;
+        memset(&dfl, 0, sizeof dfl);
+        dfl.sa_handler = SIG_DFL;
+        real_sigaction(sig, &dfl, NULL);
+        syscall(SYS_tgkill, (long)getpid(), (long)syscall(SYS_gettid), (long)sig);
+        return;   /* delivered as this handler returns */
+    }
+    if (prog.sa_flags & SA_RESETHAND) fatal_prog[sig].sa_handler = SIG_DFL;
+    if (prog.sa_flags & SA_SIGINFO) prog.sa_sigaction(sig, si, ctx);
+    else prog.sa_handler(sig);
+}
+
+static int fatal_install(int sig) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = fatal_note;
+    sa.sa_mask = fatal_prog[sig].sa_mask;
+    sa.sa_flags = SA_SIGINFO | (fatal_prog[sig].sa_flags & (SA_ONSTACK | SA_RESTART | SA_NODEFER));
+    return real_sigaction(sig, &sa, NULL);
+}
+
+EXPORT int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
+    if (!real_sigaction) real_sigaction = (int (*)(int, const struct sigaction *, struct sigaction *))dlsym(RTLD_NEXT, "sigaction");
+    if (!real_sigaction) { errno = ENOSYS; return -1; }
+    if (sig <= 0 || sig > 64 || !fatal_watch[sig]) return real_sigaction(sig, act, old);
+    struct sigaction was = fatal_prog[sig];
+    if (act) { fatal_prog[sig] = *act; fatal_install(sig); }
+    if (old) *old = was;
+    return 0;
+}
+EXPORT sighandler_t signal(int sig, sighandler_t h) {
+    struct sigaction sa, old;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = h;
+    sa.sa_flags = SA_RESTART;
+    if (sigaction(sig, &sa, &old) != 0) return SIG_ERR;
+    return old.sa_handler;
+}
+
+static void fatal_arm(void) {
+    if (!real_sigaction) real_sigaction = (int (*)(int, const struct sigaction *, struct sigaction *))dlsym(RTLD_NEXT, "sigaction");
+    if (!real_sigaction) return;
+    for (size_t i = 0; i < sizeof fatal_sigs / sizeof *fatal_sigs; i++) {
+        int sig = fatal_sigs[i];
+        if (real_sigaction(sig, NULL, &fatal_prog[sig]) != 0) continue;
+        if (fatal_prog[sig].sa_handler == SIG_IGN) continue;   /* inherited as ignored: stays so until the program says otherwise */
+        fatal_watch[sig] = 1;
+        fatal_install(sig);
+    }
+    /* Ignored ones too, once the program sets them. */
+    for (size_t i = 0; i < sizeof fatal_sigs / sizeof *fatal_sigs; i++) fatal_watch[fatal_sigs[i]] = 1;
+}
+
 static void stack_arm(void) {
     void *warm[2];
     backtrace(warm, 2);   /* loads the unwinder now, not in the signal handler */
+    stacks_on = 1;
+    fatal_arm();
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = stack_say;
