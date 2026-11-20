@@ -96,6 +96,7 @@ def main():
                  "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "file": f"{base}-{version}.adpk",
                  "icon": "", "source": "deskdroid"}
         if meta.get("needs"): entry["needs"] = meta["needs"]
+        if meta.get("kind"): entry["kind"] = meta["kind"]   # "runtime" lands in Dependencies
         if old and old.get("repo"): entry["repo"] = old["repo"]
         if icon:
             entry["icon"] = f"{base}-{version}.png"
