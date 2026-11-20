@@ -5,6 +5,7 @@ import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import "."
+import "Versions.js" as Versions
 
 PartyPage {
     id: page
@@ -19,7 +20,8 @@ PartyPage {
     readonly property bool working: progress !== undefined
     readonly property bool done: pkg.done === true
     readonly property string fileName: path.split("/").pop()
-    readonly property string verb: !installedBefore ? "Install" : pkg.installed === pkg.version ? "Reinstall" : "Update"
+    readonly property string verb: !installedBefore ? "Install" : pkg.installed === pkg.version ? "Reinstall"
+        : Versions.isUpdate(pkg.installed, pkg.version) ? "Update" : "Downgrade"
 
     ColumnLayout {
         spacing: 18
