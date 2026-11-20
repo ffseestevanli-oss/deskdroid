@@ -198,6 +198,15 @@ object GpuBackend {
         val lines = buildList {
             add("# Written by DeskDroid (GpuBackend.kt) for adpk-run.sh: the GPU backend's settings for apps.")
             add("DESKDROID_GPU_BACKEND=${choice.backend}")
+            // Venus is experimental: its driver and Mesa's loaders say what they
+            // do in each app's run.log (Save log, More logs), so a crash shows how
+            // far the app got (instance, device, Zink, memory).
+            if (choice.backend == "venus") {
+                add("VN_DEBUG=vtest,init,result,log_ctx_info")
+                add("LIBGL_DEBUG=verbose")
+                add("EGL_LOG_LEVEL=debug")
+                add("MESA_LOG_LEVEL=debug")
+            }
             if (choice.fps) add("GALLIUM_HUD=simple,fps")
         }
         try { File(runtime, "gpu.env").writeText(lines.joinToString("\n") + "\n") } catch (e: Exception) {
