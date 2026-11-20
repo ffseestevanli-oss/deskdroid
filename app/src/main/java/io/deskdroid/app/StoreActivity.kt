@@ -117,7 +117,8 @@ class StoreActivity : Activity() {
                 }
                 r.onSuccess { (file, pkg) ->
                     val have = Store.installedVersion(this, pkg.id)
-                    val verb = if (have == null) "Install" else if (have == pkg.version) "Reinstall" else "Update"
+                    val verb = if (have == null) "Install" else if (have == pkg.version) "Reinstall"
+                        else if (Store.isUpdate(have, pkg.version)) "Update" else "Downgrade"
                     val icon = pkg.icon?.let { b -> BitmapFactory.decodeByteArray(b, 0, b.size) }
                     AlertDialog.Builder(this)
                         .setTitle("$verb ${pkg.name}?")

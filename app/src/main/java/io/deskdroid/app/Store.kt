@@ -106,6 +106,40 @@ object Store {
         throw failure ?: Exception("no catalog")
     }
 
+    /**
+     * Version order, the same rules as Agora's Versions.js: numbers as numbers
+     * (0.1.11 > 0.1.7), a number after the release is a package revision
+     * (160.0-2 > 160.0), letters there are a pre-release (1.0.0-beta.7 < 1.0.0),
+     * and "+git.hash" build metadata doesn't order. < 0 when a is older than b.
+     */
+    fun compareVersions(a: String, b: String): Int {
+        if (a == b) return 0
+        fun parts(v: String) = Regex("(\\d+)|([a-z]+)").findAll(v.substringBefore('+').lowercase()).map { it.value }.toList()
+        val x = parts(a); val y = parts(b)
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val p = x.getOrNull(i); val q = y.getOrNull(i)
+            if (p == null) return if (q!![0].isDigit()) -1 else 1
+            if (q == null) return if (p[0].isDigit()) 1 else -1
+            val pn = p[0].isDigit(); val qn = q[0].isDigit()
+            val c = when {
+                pn && qn -> p.toBigInteger().compareTo(q.toBigInteger())
+                pn -> 1
+                qn -> -1
+                else -> p.compareTo(q)
+            }
+            if (c != 0) return c
+        }
+        return 0
+    }
+
+    /** Whether [offered] should replace [installed] as an update (not a downgrade). */
+    fun isUpdate(installed: String, offered: String): Boolean {
+        if (installed.isEmpty()) return offered.isNotEmpty()
+        if (offered.isEmpty() || installed == offered) return false
+        val c = compareVersions(installed, offered)
+        return c < 0 || (c == 0 && installed.substringBefore('+') == offered.substringBefore('+'))
+    }
+
     fun installedVersion(c: Context, id: String): String? =
         File(root(c), "$id/version.txt").takeIf { File(root(c), "$id/app.txt").exists() && it.exists() }?.readText()?.trim()
 
