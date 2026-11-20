@@ -456,6 +456,8 @@ if [ "$gpu" != "software (llvmpipe)" ] && [ -f "$R/gpu.env" ]; then
     case "$kv" in
       GALLIUM_HUD=*) [ -n "${GALLIUM_HUD:-}" ] || export "$kv" ;;
       DESKDROID_GPU_BACKEND=zink) gpu="GPU (DeskDroid HD (dd-hd): Zink on the phone's Vulkan driver)" ;;
+      # Venus's diagnostics (GpuBackend.writeClientEnv), only with its server.
+      VN_DEBUG=*|LIBGL_DEBUG=*|EGL_LOG_LEVEL=*|MESA_LOG_LEVEL=*) [ "${VTEST_SOCKET_NAME:-}" != "$R/venus.sock" ] || export "$kv" ;;
       DESKDROID_GPU_BACKEND=venus) gpu="GPU (DeskDroid HD Venus, experimental: Vulkan on the phone's Vulkan driver)" ;;
     esac
   done < "$R/gpu.env"

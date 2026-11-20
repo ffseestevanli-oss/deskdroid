@@ -193,9 +193,10 @@ expect "with a Venus server, apps draw on the GPU" "$out2" "^VN_DEBUG=vtest$" "^
 expect "...through the APK's Venus driver" "$(cat "$F/flatpak-tmp/venus_icd.json")" "\"library_path\": \"$L/libdd_vulkan_virtio.so\""
 expect "...and say so" "$(cat "$S/kid3/run.log")" "GPU \(Venus\)\)$"
 expect "a Venus server instead: Vulkan to Android's Vulkan driver" "$out2" "^VN_DEBUG=vtest$"
-printf 'DESKDROID_GPU_BACKEND=venus\nGALLIUM_HUD=simple,fps\n' > "$T/run/gpu.env"
+printf 'DESKDROID_GPU_BACKEND=venus\nGALLIUM_HUD=simple,fps\nVN_DEBUG=vtest,init,result\nLIBGL_DEBUG=verbose\n' > "$T/run/gpu.env"
 out2="$(run kid3)"
-expect "with DeskDroid HD's Venus picked in Display Settings, still Venus, plus Mesa's HUD" "$out2" "^VN_DEBUG=vtest$" "^GALLIUM_HUD=simple,fps$"
+expect "with DeskDroid HD's Venus picked in Display Settings, still Venus, plus Mesa's HUD and Venus's diagnostics" "$out2" \
+  "^VN_DEBUG=vtest,init,result$" "^LIBGL_DEBUG=verbose$" "^GALLIUM_HUD=simple,fps$"
 expect "...and says which backend" "$(cat "$S/kid3/run.log")" "GPU \(DeskDroid HD Venus, experimental: Vulkan on the phone's Vulkan driver\)\)$"
 rm -f "$T/run/gpu.env"
 expect "DESKDROID_GPU=software keeps one app on llvmpipe" "$(env -i HOME="$T/home" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$T/run" DESKDROID_GPU=software DDAPP_PROGRAM="$S/kid3/program" DESKDROID_FILES="$F" DESKDROID_LIBS="$L" DESKDROID_GLIBC_RUN="$T/loader" sh "$HERE/../adpk-run.sh"; cat "$S/kid3/run.log")" "software \(llvmpipe\)\)$"
