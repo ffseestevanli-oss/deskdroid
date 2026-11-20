@@ -54,10 +54,12 @@ object Store {
      * Software's tabs: "deskdroid" (DeskDroid Repo: apps built for DeskDroid),
      * "flathub" (Flathub's builds, unchanged, run through ddmask) and
      * "dependencies" (runtimes those apps need). A catalog entry may say
-     * "source": "flathub"; one that needs a runtime is a Flathub app too.
+     * "source": "flathub"; one that needs a runtime is a Flathub app too,
+     * unless it says "source": "deskdroid".
      */
     fun section(a: App): String = when {
         a.kind == "runtime" || a.id.startsWith("runtime-") -> "dependencies"
+        a.source == "deskdroid" -> "deskdroid" // DeskDroid's own Flatpak builds (ViPER FX) need runtimes too
         a.source == "flathub" || a.needs.any { it.startsWith("runtime-") } -> "flathub"
         else -> "deskdroid"
     }
