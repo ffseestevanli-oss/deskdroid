@@ -19,7 +19,7 @@ import java.io.FileInputStream
  * power-saving one with a second of buffer, which Android can play from its
  * deep buffer with the processor asleep in between, instead of the
  * low-latency path that wakes it every few milliseconds; the sound server
- * meanwhile writes big chunks (PowerProfile's sleep quantum), so the pipe grows to hold them.
+ * meanwhile writes in bigger cycles (SleepMode's sleep quantum), and the pipe grows to hold them.
  */
 class AudioBridge(private val pipe: File) {
     @Volatile private var running = false
@@ -127,7 +127,7 @@ class AudioBridge(private val pipe: File) {
         private const val FRAME_BYTES = 4
         private const val F_SETPIPE_SZ = 1031
         private const val AWAKE_PIPE = 16 * 1024
-        /** Asleep: room for a few of the sound server's 8192-frame (32 KiB) chunks; Linux allows up to 1 MiB. */
+        /** Asleep: room to spare for the sound server's chunks (2048 frames, 8 KiB; up to 8192 frames, 32 KiB); Linux allows up to 1 MiB. */
         private const val SLEEP_PIPE = 256 * 1024
         /** Silence after which the track pauses. */
         private const val IDLE_MS = 3000

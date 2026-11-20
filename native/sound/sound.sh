@@ -70,7 +70,8 @@ context.properties = {
     # asking for 5 ms (Qt Multimedia) woke the server, the player, effects and
     # the bridge to Android ~190 times a second; at 21 ms it's ~47.
     default.clock.min-quantum = 512
-    # Asleep the app forces 8192 (SleepMode: clock.force-quantum), ~6 cycles a second.
+    # Asleep or off screen the app forces 2048 (SleepMode: clock.force-quantum), ~23 cycles a
+    # second; no more, or players (Qt keeps 22-64 ms queued) run dry each cycle and skip.
     default.clock.max-quantum = 8192
     module.x11.bell = false
 }
