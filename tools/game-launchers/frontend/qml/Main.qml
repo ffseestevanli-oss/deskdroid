@@ -9,7 +9,6 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-import QtQuick.Shapes
 import Qt.labs.folderlistmodel
 
 Window {
@@ -74,21 +73,15 @@ Window {
         }
     }
     // A soft light behind the play panel.
-    Shape {
+    Canvas {
         anchors.fill: parent
-        ShapePath {
-            strokeColor: "transparent"
-            fillGradient: RadialGradient {
-                centerX: win.width * 0.72; centerY: win.height * 0.78; centerRadius: win.width * 0.6
-                focalX: centerX; focalY: centerY
-                GradientStop { position: 0.0; color: "#5540c8ff" }
-                GradientStop { position: 1.0; color: "#0040c8ff" }
-            }
-            startX: 0; startY: 0
-            PathLine { x: win.width; y: 0 }
-            PathLine { x: win.width; y: win.height }
-            PathLine { x: 0; y: win.height }
-            PathLine { x: 0; y: 0 }
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+            var g = getContext("2d"); g.reset();
+            var gr = g.createRadialGradient(width * 0.72, height * 0.78, 0, width * 0.72, height * 0.78, width * 0.6);
+            gr.addColorStop(0, "#5540c8ff"); gr.addColorStop(1, "#0040c8ff");
+            g.fillStyle = gr; g.fillRect(0, 0, width, height);
         }
     }
     Party {
@@ -408,15 +401,15 @@ Window {
             Chamfer {
                 anchors { fill: parent; margins: -6 }
                 cut: 30; edgeWidth: 0
-                fill: play.hot ? "#88ff3b9a" : "#44ff3b9a"
+                fill: play.hot ? "#883ddc84" : "#443ddc84"
                 Behavior on fill { ColorAnimation { duration: 150 } }
             }
             Chamfer {
                 anchors.fill: parent
                 cut: 26
-                fillTop: play.hot ? "#ff5aae" : "#ff3b9a"
-                fillBottom: play.hot ? "#e0177a" : "#c8106a"
-                edge: "#ffd1e8"; edgeWidth: 2
+                fillTop: play.hot ? "#5cf0a0" : "#3ddc84"
+                fillBottom: play.hot ? "#1fb866" : "#14a058"
+                edge: "#d8ffe9"; edgeWidth: 2.5
             }
             Rainbow {
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 30; rightMargin: 34; bottomMargin: 12 }
@@ -452,8 +445,9 @@ Window {
         Chamfer {
             anchors.fill: parent
             cut: 12
-            fill: t.current ? "#e6ffffff" : (ta.containsMouse ? "#4d0a1a3a" : "#33081d44")
+            fill: t.current ? "#5522c3ee" : (ta.containsMouse ? "#3322c3ee" : "#66081d44")
             edge: t.current ? "#ffffff" : "#4422c3ee"
+            edgeWidth: t.current ? 2.5 : 1.5
         }
         Rectangle {
             visible: t.current
@@ -465,7 +459,7 @@ Window {
             anchors { left: parent.left; leftMargin: 26; verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 12 }
             text: t.text
             font.family: win.head; font.pixelSize: 15; font.weight: Font.Bold; font.letterSpacing: 1
-            color: t.current ? "#0a2a66" : win.ink
+            color: "white"
             elide: Text.ElideRight
         }
         MouseArea { id: ta; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.page = t.key }
@@ -520,8 +514,9 @@ Window {
         Chamfer {
             anchors.fill: parent
             cut: 9
-            fill: p.checked ? win.accent : (pa.containsMouse ? "#3322c3ee" : "#14ffffff")
-            edge: p.checked ? "#ffd1e8" : "#5522c3ee"
+            fill: p.checked ? "#5522c3ee" : (pa.containsMouse ? "#3322c3ee" : "#33081d44")
+            edge: p.checked ? "#ffffff" : "#5522c3ee"
+            edgeWidth: p.checked ? 2.5 : 1.5
         }
         Text { id: pt; anchors.centerIn: parent; text: p.text; font.family: win.body; font.pixelSize: 15; font.weight: p.checked ? Font.Bold : Font.Normal; color: "white" }
         MouseArea { id: pa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: p.clicked() }

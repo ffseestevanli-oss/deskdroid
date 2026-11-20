@@ -3,7 +3,6 @@
 // drifting slowly while the window is in front (still otherwise, to spare
 // the battery). Laid out from a fixed seed, so it looks the same each time.
 import QtQuick
-import QtQuick.Shapes
 
 Item {
     id: party
@@ -48,16 +47,13 @@ Item {
             }
 
             // 0: triangle
-            Shape {
+            Canvas {
                 visible: bit.kind === 0
                 anchors.fill: parent
-                layer.enabled: visible; layer.samples: 4
-                ShapePath {
-                    fillColor: bit.tint; strokeColor: "transparent"
-                    startX: bit.size / 2; startY: 0
-                    PathLine { x: bit.size; y: bit.size * 0.87 }
-                    PathLine { x: 0; y: bit.size * 0.87 }
-                    PathLine { x: bit.size / 2; y: 0 }
+                onPaint: {
+                    var g = getContext("2d"); g.reset();
+                    g.beginPath(); g.moveTo(width / 2, 0); g.lineTo(width, height * 0.87); g.lineTo(0, height * 0.87); g.closePath();
+                    g.fillStyle = bit.tint; g.fill();
                 }
             }
             // 1: ring
@@ -77,17 +73,17 @@ Item {
                 color: bit.tint
             }
             // 3: squiggle
-            Shape {
+            Canvas {
                 visible: bit.kind === 3
                 anchors.fill: parent
-                layer.enabled: visible; layer.samples: 4
-                ShapePath {
-                    fillColor: "transparent"; strokeColor: bit.tint
-                    strokeWidth: Math.max(3, bit.size / 7); capStyle: ShapePath.RoundCap
-                    startX: 0; startY: bit.size / 2
-                    PathQuad { x: bit.size / 3; y: bit.size / 2; controlX: bit.size / 6; controlY: 0 }
-                    PathQuad { x: bit.size * 2 / 3; y: bit.size / 2; controlX: bit.size / 2; controlY: bit.size }
-                    PathQuad { x: bit.size; y: bit.size / 2; controlX: bit.size * 5 / 6; controlY: 0 }
+                onPaint: {
+                    var g = getContext("2d"); g.reset();
+                    var w = width, h = height;
+                    g.beginPath(); g.moveTo(2, h / 2);
+                    g.quadraticCurveTo(w / 6, 0, w / 3, h / 2);
+                    g.quadraticCurveTo(w / 2, h, w * 2 / 3, h / 2);
+                    g.quadraticCurveTo(w * 5 / 6, 0, w - 2, h / 2);
+                    g.lineWidth = Math.max(3, w / 7); g.lineCap = "round"; g.strokeStyle = bit.tint; g.stroke();
                 }
             }
             // 4: plus
