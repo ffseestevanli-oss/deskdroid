@@ -195,8 +195,56 @@ P1(int, mknod, (const char *p, mode_t m, dev_t v), (map(p, b), m, v), const char
 P1(int, utime, (const char *p, const struct utimbuf *t), (map(p, b), t), const char *, const struct utimbuf *)
 P1(int, utimes, (const char *p, const struct timeval t[2]), (map(p, b), t), const char *, const struct timeval *)
 EXPORT int utimensat(int d, const char *p, const struct timespec t[2], int f) { char b[PATH_MAX]; REAL(int, utimensat, int, const char *, const struct timespec *, int); return real(d, map(p, b), t, f); }
-P1(ssize_t, readlink, (const char *p, char *o, size_t n), (map(p, b), o, n), const char *, char *, size_t)
-EXPORT ssize_t readlinkat(int d, const char *p, char *o, size_t n) { char b[PATH_MAX]; REAL(ssize_t, readlinkat, int, const char *, char *, size_t); return real(d, map(p, b), o, n); }
+/*
+ * /proc/self/exe. Linux gives a program's own path with every ".." and
+ * symlink resolved; FEX gives it as the program was started, so Steam's web
+ * helper, started as ../steamrt64/steamwebhelper, read
+ * .../ubuntu12_64/../steamrt64/steamwebhelper. Chromium won't open a file
+ * whose path has a ".." in it (base::File), so nothing next to the helper
+ * loaded and it stopped at a CHECK (SIGTRAP) within a second. The answer is
+ * resolved here, as the kernel would have.
+ */
+static int is_own_exe(const char *p) {
+    if (!p || strncmp(p, "/proc/", 6) != 0) return 0;
+    const char *q = p + 6;
+    if (!strncmp(q, "self/", 5)) q += 5;
+    else if (!strncmp(q, "thread-self/", 12)) q += 12;
+    else {
+        char *end;
+        long pid = strtol(q, &end, 10);
+        if (end == q || *end != '/' || pid != (long)getpid()) return 0;
+        q = end + 1;
+    }
+    return strcmp(q, "exe") == 0;
+}
+static ssize_t own_exe(ssize_t r, char *o, size_t n) {
+    static char *(*rreal)(const char *, char *);
+    char in[PATH_MAX], out[PATH_MAX];
+    if (r <= 0 || (size_t)r >= sizeof in || o[0] != '/') return r;
+    memcpy(in, o, r);
+    in[r] = 0;
+    if (!strstr(in, "/../") && !strstr(in, "/./") && !strstr(in, "//")) return r;
+    if (!rreal) rreal = (char *(*)(const char *, char *))dlsym(RTLD_NEXT, "realpath");
+    int e = errno;
+    if (!rreal || !rreal(in, out)) { errno = e; return r; }
+    errno = e;
+    size_t k = strlen(out);
+    if (k > n) k = n;
+    memcpy(o, out, k);
+    return (ssize_t)k;
+}
+EXPORT ssize_t readlink(const char *p, char *o, size_t n) {
+    char b[PATH_MAX];
+    REAL(ssize_t, readlink, const char *, char *, size_t);
+    ssize_t r = real(map(p, b), o, n);
+    return is_own_exe(p) ? own_exe(r, o, n) : r;
+}
+EXPORT ssize_t readlinkat(int d, const char *p, char *o, size_t n) {
+    char b[PATH_MAX];
+    REAL(ssize_t, readlinkat, int, const char *, char *, size_t);
+    ssize_t r = real(d, map(p, b), o, n);
+    return is_own_exe(p) ? own_exe(r, o, n) : r;
+}
 EXPORT char *realpath(const char *p, char *o) { char b[PATH_MAX]; static char *(*real)(const char *, char *); if (!real) real = dlsym(RTLD_NEXT, "realpath"); return real(map(p, b), o); }
 
 /* Two paths. */
@@ -542,6 +590,10 @@ EXPORT long syscall(long n, ...) {
 #ifdef SYS_accept
     if (n == SYS_accept) return real(SYS_accept4, a, b, c, 0L);
 #endif
+#ifdef SYS_readlink
+    if (n == SYS_readlink && is_own_exe((const char *)a)) return readlink((const char *)a, (char *)b, (size_t)c);
+#endif
+    if (n == SYS_readlinkat && is_own_exe((const char *)b)) return readlinkat((int)a, (const char *)b, (char *)c, (size_t)d);
     if (n == SYS_set_robust_list) {
         /* Chromium's zygote sets the list again in each process it forks and
          * stops the child when that fails. The list is still the C library's;
