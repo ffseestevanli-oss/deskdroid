@@ -44,7 +44,9 @@ set -u
 # Wine's messages and ours go to the game's own log (game-run.sh's run.log).
 [ -n "${GAME_LOG:-}" ] && exec >>"$GAME_LOG" 2>&1
 say() { echo "game-x86 [$GAME_ID]: $*" >&2; }
-die() { say "$*"; [ -n "${WINEPREFIX:-}" ] && [ -d "$WINEPREFIX/drive_c" ] && tell "$GAME_NAME" "$*"; exit 1; }
+# GAME_UI=window: the launcher window started this and shows what happened
+# (the log, the crash window): no Wine message boxes.
+die() { say "$*"; [ "${GAME_UI:-}" != window ] && [ -n "${WINEPREFIX:-}" ] && [ -d "$WINEPREFIX/drive_c" ] && tell "$GAME_NAME" "$*"; exit 1; }
 
 : "${GAME_ID:?}" "${GAME_PKG:?}" "${WINE_RT:?}" "${GAME_DATA:?}" "${GAME_CONF:?}"
 mode="${1:-run}"; [ $# -gt 0 ] && shift
@@ -212,6 +214,7 @@ find_game() {
   if ! $pick; then
     found=$(search_game) && say "found the game in $found"
   fi
+  [ -n "$found" ] || [ "${GAME_UI:-}" != window ] || die "$GAME_NAME's folder isn't where it was: choose it again in the launcher window"
   [ -n "$found" ] || found=$(pick_game) || die "$GAME_NAME's folder wasn't chosen. Open $GAME_NAME again to choose it."
   GAME_DIR="$found"
   save_setting GAME_DIR "$GAME_DIR"
@@ -275,7 +278,7 @@ choose_renderer() {
         else
           say "graphics: WineD3D (OpenGL) on virgl (the phone's GLES driver, backend ${GPU_BACKEND:-unknown})"
           # Desktop OpenGL games want dd-hd; say so once.
-          if [ ! -e "$GAME_DATA/dd-hd-hint" ] && [ -d "$WINEPREFIX/drive_c" ]; then
+          if [ "${GAME_UI:-}" != window ] && [ ! -e "$GAME_DATA/dd-hd-hint" ] && [ -d "$WINEPREFIX/drive_c" ]; then
             : >"$GAME_DATA/dd-hd-hint"
             tell "$GAME_NAME" "$GAME_NAME runs best with DeskDroid HD (dd-hd). The desktop draws with Android's GLES driver now: choose DeskDroid HD in Display Settings (Graphics), then open $GAME_NAME again. It starts anyway this time." &
           fi

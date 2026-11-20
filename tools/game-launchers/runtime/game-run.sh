@@ -78,6 +78,12 @@ case "${1:-}" in
   --pick-folder) mode=pick-folder; shift ;;
   --winecfg) mode=winecfg; shift ;;
 esac
+# The menu's "Choose the game's folder" opens the window at its folder list.
+FRONT_PICK=""
+if [ "$mode" = pick-folder ] && [ "${DDGAME_FRONTEND:-1}" != 0 ]; then
+  . "$RT/launcher/frontend.sh"
+  front_ready && { mode=window; FRONT_PICK=1; }
+fi
 
 # DeskDroid's /tmp library in every x86 program, as deskdroid-steam does
 # before Steam (it isn't done for --run-x86 on builds up to 1131).
@@ -103,7 +109,9 @@ if [ "$mode" = window ]; then
   MODE=run
   front_loop
   case $? in
-    0) mode="$MODE" ;;
+    0) mode="$MODE"
+       # The window says what's wrong: no Wine message boxes or folder picker.
+       export GAME_UI=window ;;
     1) exit 0 ;;
     *) mode=run ;;   # no window (no KDE runtime): as before, straight to the game
   esac

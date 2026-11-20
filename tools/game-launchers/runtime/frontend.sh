@@ -67,6 +67,26 @@ front_search() {
   return 1
 }
 
+# The game's folder for one the person chose in the window: it, one above it
+# (they opened Game/Bin), or one or two below (the folder it's in).
+front_game_root() {
+  local d="$1" i c cc
+  for i in 0 1 2 3; do
+    front_exe_in "$d" >/dev/null && { echo "$d"; return 0; }
+    [ "$d" = / ] && break
+    d=$(dirname "$d")
+  done
+  for c in "$1"/*; do
+    [ -d "$c" ] || continue
+    front_exe_in "$c" >/dev/null && { echo "$c"; return 0; }
+  done
+  for c in "$1"/*/*; do
+    [ -d "$c" ] || continue
+    front_exe_in "$c" >/dev/null && { echo "$c"; return 0; }
+  done
+  return 1
+}
+
 # The prefix's Documents folder (Wine links it to the desktop's).
 front_documents() {
   local d
@@ -143,13 +163,23 @@ front_info() { # > info.json
       printf '%s\n' " \"modsSupported\":true,\"modsReady\":$(front_mods_ready "$docs" && echo true || echo false),\"mods\":$(js "$docs/${FRONT_MODS_DIR:-Mods}"),"
     fi
   fi
+  # Choosing the folder: where to start, the shortcuts, what went wrong.
+  local start roots="" rs=""
+  start="${GAME_DIR:-}"; [ -n "$start" ] && [ -d "$start" ] || start=""
+  for d in /storage/emulated/0 "$H"; do [ -z "$start" ] && [ -d "$d" ] && start="$d"; done
+  for d in "Phone storage|/storage/emulated/0" "Games|/storage/emulated/0/Games" "Download|/storage/emulated/0/Download" \
+           "Documents|/storage/emulated/0/Documents" "Home|$H" "Home Games|$H/Games"; do
+    [ -d "${d#*|}" ] || continue
+    roots="$roots$rs{\"label\":$(js "${d%%|*}"),\"path\":$(js "${d#*|}")}"; rs=","
+  done
+  printf '%s\n' " \"pick\":$([ -n "${FRONT_PICK:-}" ] && echo true || echo false),\"pickError\":$(js "${FRONT_PICK_ERROR:-}"),\"pickStart\":$(js "${start:-/}"),\"roots\":[$roots],"
   printf '%s\n' " \"settings\":["
   printf '  {"key":"RENDERER","label":"Graphics","value":%s,"note":%s,"choices":[%s,%s,%s,%s]},\n' "$(js "$RENDERER")" \
     "$(js "Automatic follows Display Settings: DXVK on DeskDroid HD Venus, WineD3D on DeskDroid HD.")" \
     "$(front_choice auto Automatic)" "$(front_choice wined3d "WineD3D (OpenGL)")" "$(front_choice dxvk "DXVK (Vulkan)")" "$(front_choice software Software software)"
   printf '  {"key":"RESOLUTION","label":"Window size","value":%s,"note":%s,"choices":[%s,%s,%s,%s,%s]},\n' "$(js "$RESOLUTION")" \
-    "$(js "The game gets a Windows desktop of this size. Smaller is faster.")" \
-    "$(front_choice native "Whole screen" "whole screen")" "$(front_choice 1024x768 "1024 x 768" "1024 x 768")" "$(front_choice 1280x720 "1280 x 720" "1280 x 720")" \
+    "$(js "A size runs the game in a Wine desktop window of that size; full screen runs it on its own. Smaller is faster.")" \
+    "$(front_choice native "Full screen, no Wine desktop" "full screen")" "$(front_choice 1024x768 "1024 x 768" "1024 x 768")" "$(front_choice 1280x720 "1280 x 720" "1280 x 720")" \
     "$(front_choice 1600x900 "1600 x 900" "1600 x 900")" "$(front_choice 1920x1080 "1920 x 1080" "1920 x 1080")"
   printf '  {"key":"FPS_LIMIT","label":"Frame rate limit","value":%s,"note":%s,"choices":[%s,%s,%s,%s]}\n' "$(js "$FPS_LIMIT")" \
     "$(js "With DXVK. Lower keeps the phone cooler and the battery going longer.")" \
@@ -280,8 +310,15 @@ front_loop() {
     done <"$res"
     case "$action" in
       play) MODE=run; return 0 ;;
-      pick-folder) front_x86 pick-only ;;
-      winecfg) front_x86 winecfg ;;
+      set-folder)
+        FRONT_PICK=""; FRONT_PICK_ERROR=""
+        if d=$(front_game_root "$path"); then
+          front_save GAME_DIR "$d"
+        else
+          FRONT_PICK=1
+          FRONT_PICK_ERROR="$NAME isn't in $path: no $(echo "$GAME_EXES" | sed 's/ / or /g') in it or near it. Open the folder that has the game's files."
+        fi ;;
+      winecfg) FRONT_PICK=""; front_x86 winecfg ;;
       log) front_open "$LOG" ;;
       open) [ -n "$path" ] && front_open "$path" ;;
       setup-mods)

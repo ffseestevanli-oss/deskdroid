@@ -2,21 +2,22 @@
 // DD Party's shapes: chamfered panels, rainbow bars, confetti drifting behind.
 // game-run.sh fills "info" (see frontend/README in tools/game-launchers) and
 // acts on "result" once the window closes:
-//   action=play|pick-folder|winecfg|log|open|setup-mods|close
-//   path=<folder>            (open)
+//   action=play|set-folder|winecfg|log|open|setup-mods|close
+//   path=<folder>            (open, set-folder)
 //   set:KEY=value            (settings the person changed)
 import QtQuick
 import QtQuick.Window
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQuick.Shapes
+import Qt.labs.folderlistmodel
 
 Window {
     id: win
     property var info: ({})
     property string result: ""
     property bool done: false
-    property string page: "play"
+    property string page: info.pick ? "folder" : "play"
     // Settings as the person leaves them: key -> value (strings; toggles "1"/"0").
     property var changed: ({})
 
@@ -186,7 +187,7 @@ Window {
                     Status { visible: info.lastRun === "crashed"; label: "Last time"; value: "The game stopped with an error. Help has its log."; good: false }
                     Row {
                         spacing: 10
-                        Action { visible: !!info.found; text: "Change folder"; onClicked: win.finish("pick-folder") }
+                        Action { visible: !!info.found; text: "Change folder"; onClicked: win.page = "folder" }
                         Action { visible: !!info.found && !!info.gameDir; text: "Open game folder"; onClicked: win.finish("open", info.gameDir) }
                     }
                 }
@@ -293,6 +294,97 @@ Window {
         }
     }
 
+    // --- choosing the game's folder (instead of Wine's folder picker) ---------
+    Chamfer {
+        id: picker
+        visible: win.page === "folder"
+        anchors.fill: pagePanel
+        fill: "#f2081d44"
+        edge: "#8822c3ee"
+        cut: 22
+        property string dir: info.pickStart || "/"
+        FolderListModel {
+            id: folders
+            folder: "file://" + picker.dir
+            showFiles: false
+            showDotAndDotDot: false
+            showHidden: false
+            sortCaseSensitive: false
+        }
+        Column {
+            id: pickHead
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 26 }
+            spacing: 10
+            Heading { text: "Where is " + (info.name || "the game") + "?" }
+            Para {
+                width: parent.width
+                text: info.pickError ? info.pickError : "Open the folder you copied " + (info.name || "the game") + " into, then press Use this folder. The game files are yours: DeskDroid doesn't come with them."
+                color: info.pickError ? win.warn : win.ink
+            }
+            Flow {
+                width: parent.width
+                spacing: 8
+                Repeater {
+                    model: info.roots || []
+                    Pick { text: modelData.label; checked: picker.dir === modelData.path; onClicked: picker.dir = modelData.path }
+                }
+            }
+            Row {
+                spacing: 10
+                width: parent.width
+                Action {
+                    id: upBtn
+                    text: "Up"
+                    enabled: picker.dir !== "/"
+                    onClicked: { var d = picker.dir.replace(/\/[^\/]*$/, ""); picker.dir = d === "" ? "/" : d; }
+                }
+                Text {
+                    width: parent.width - upBtn.width - 10
+                    anchors.verticalCenter: upBtn.verticalCenter
+                    text: picker.dir
+                    font.family: win.body; font.pixelSize: 15; color: win.dim
+                    elide: Text.ElideLeft
+                }
+            }
+        }
+        ListView {
+            id: list
+            anchors { left: parent.left; right: parent.right; top: pickHead.bottom; bottom: pickFoot.top; margins: 26; topMargin: 12; bottomMargin: 12 }
+            clip: true
+            model: folders
+            spacing: 4
+            ScrollBar.vertical: ScrollBar { }
+            delegate: Item {
+                width: list.width - 12; height: 40
+                Rectangle {
+                    anchors.fill: parent
+                    color: rowArea.containsMouse ? "#3322c3ee" : "#14ffffff"
+                }
+                Rectangle { width: 4; height: parent.height; color: win.cyan; opacity: 0.8 }
+                Text {
+                    anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 12 }
+                    text: fileName
+                    font.family: win.body; font.pixelSize: 16; color: win.ink
+                    elide: Text.ElideRight
+                }
+                MouseArea { id: rowArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: picker.dir = (picker.dir === "/" ? "" : picker.dir) + "/" + fileName }
+            }
+            Text {
+                visible: list.count === 0
+                text: "No folders here."
+                font.family: win.body; font.pixelSize: 15; color: win.dim
+            }
+        }
+        Row {
+            id: pickFoot
+            anchors { right: parent.right; bottom: parent.bottom; margins: 26 }
+            spacing: 10
+            Action { text: "Cancel"; visible: !!info.found; onClicked: win.page = "play" }
+            Action { text: "Use this folder"; onClicked: win.finish("set-folder", picker.dir) }
+        }
+    }
+
     // --- the play bar ----------------------------------------------------------
     Item {
         id: playBar
@@ -345,7 +437,7 @@ Window {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: win.finish(info.found ? "play" : "pick-folder")
+                onClicked: { if (info.found) win.finish("play"); else win.page = "folder"; }
             }
         }
     }
