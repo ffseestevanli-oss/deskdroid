@@ -225,7 +225,7 @@ object SleepMode {
                 if (cmd.isEmpty() || cmd.startsWith(pkg)) continue
                 if (skipSound) {
                     val full = String(raw, Charsets.UTF_8)
-                    if (SoundStreams.SOUND_PROCESSES.any { it in full } || SoundStreams.isPlaying(pid)) continue
+                    if (SoundStreams.SOUND_PROCESSES.any { it in full } || SoundStreams.isPlaying(pid, wait = true)) continue
                 }
                 File(dir, "task").list()?.forEach { t -> t.toIntOrNull()?.let(out::add) }
             } catch (e: Exception) {

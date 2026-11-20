@@ -44,7 +44,8 @@ import java.io.File
  *
  * While the phone sleeps (SleepMode: screen off, "Save power when off") the
  * desktop is on Power Save whatever profile was picked, with its sleep limits:
- * 1 frame a second, the efficient cores, apps capped at a quarter of a core,
+ * 1 frame a second, the efficient cores, apps capped at a tenth of a core
+ * (not what's playing sound),
  * animations off. On wake the picked profile comes back (the choice itself,
  * Prefs.powerProfile, is never changed by sleep).
  *
@@ -149,7 +150,9 @@ object PowerProfile {
         val all = Cores.all
         if (sleeping) return when (name) {
             "performance" -> Limits(0, Cores.efficient, 1.0)
-            "powersave" -> Limits(30, Cores.efficient, 0.25)
+            // A tenth of a core: Steam idling under FEX took 0.22 asleep, just under
+            // the old quarter. Players and their children are never capped.
+            "powersave" -> Limits(30, Cores.efficient, 0.1)
             else -> Limits(60, Cores.efficient, 0.5)
         }
         return when (name) {
