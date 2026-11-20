@@ -1,0 +1,11 @@
+{
+ "id": "game-sims3",
+ "name": "The Sims 3",
+ "summary": "Game launcher: plays your own copy of The Sims 3 (Windows) through Wine",
+ "version": "1.0",
+ "generic_name": "Game launcher",
+ "comment": "Plays your own copy of The Sims 3 with Wine, DXVK and FEX-Emu",
+ "keywords": "sims;sims3;ts3;life;simulation;wine;windows;game;",
+ "categories": "Game;Simulation;",
+ "description": "A launcher for The Sims 3 for Windows, which you copy to the phone yourself (from a PC install, a disc install or Steam): DeskDroid doesn't come with the game. It runs through Wine in DeskDroid's x86 system (FEX-Emu), with DXVK on the phone's Vulkan driver when the desktop has a Venus server, and sets up what a copied game folder lacks: the registry keys the game and its expansion packs look for, a 4 GB copy of TS3W.exe, a graphics card the game knows, a 30 FPS cap and a 1280x720 window. The first start asks where the game is."
+}
