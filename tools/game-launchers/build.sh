@@ -28,7 +28,7 @@ CACHE="${CACHE:-$OUT/.cache}"
 WINE_BRANCH="${WINE_BRANCH:-staging}"       # stable, devel or staging
 WINE_VERSION="${WINE_VERSION:-11.22}"
 DXVK_VERSION="${DXVK_VERSION:-3.1.1}"
-RUNTIME_RELEASE="${RUNTIME_RELEASE:-1}"      # bump for a new package of the same Wine
+RUNTIME_RELEASE="${RUNTIME_RELEASE:-2}"      # bump for a new package of the same Wine
 WINEHQ=https://dl.winehq.org/wine-builds/ubuntu
 DEBIAN=https://deb.debian.org/debian
 mkdir -p "$CACHE"
