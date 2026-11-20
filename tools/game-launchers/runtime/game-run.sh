@@ -3,7 +3,10 @@
 # .adpk made by tools/game-launchers/build.sh) has its game.conf and game.sh
 # and a small run.sh that hands over to this script in runtime-wine:
 #
-#   GAME_ID=<package id> GAME_PKG=<its program/ folder> game-run.sh [--pick-folder|--winecfg|--settings|--log] [args]
+#   GAME_ID=<package id> GAME_PKG=<its program/ folder> game-run.sh [--play|--pick-folder|--winecfg|--settings|--log] [args]
+#
+# With no option it opens the launcher window (frontend.sh) when the KDE
+# runtime package is installed, else it starts the game.
 #
 # Windows games run through Wine in DeskDroid's x86 system (FEX-Emu), the
 # one Steam uses: deskdroid-steam (files/x86/bin, written by the app at each
@@ -67,14 +70,14 @@ if [ ! -f "$X86/ready" ] || [ ! -e "$X86/fex/bin/FEXInterpreter" ]; then
   exec "$STEAM"
 fi
 
-mode=run
+# The launcher window first (runtime/frontend.sh), unless a menu action
+# asked for something else: --play starts the game straight away.
+mode=window
 case "${1:-}" in
+  --play) mode=run; shift ;;
   --pick-folder) mode=pick-folder; shift ;;
   --winecfg) mode=winecfg; shift ;;
 esac
-
-# A long first start says so (the prefix takes minutes under FEX).
-[ -f "$DATA/prefix/.deskdroid-ready" ] || note "Setting up $NAME's Wine prefix: the first start takes a few minutes."
 
 # DeskDroid's /tmp library in every x86 program, as deskdroid-steam does
 # before Steam (it isn't done for --run-x86 on builds up to 1131).
@@ -84,6 +87,31 @@ if [ -d "$X86/rootfs/etc" ] && [ -d "$X86/bin/lib" ]; then
 fi
 [ -d "$X86/rootfs/var/lib/xkb" ] && chmod 555 "$X86/rootfs/var/lib/xkb" 2>/dev/null
 
+export GAME_ID="$ID" GAME_PKG="$GP" WINE_RT="$RT" GAME_DATA="$DATA" GAME_CONF="$CONF" GAME_LOG="$LOG"
+
+# game-x86.sh for something other than the game (Wine's settings, choosing
+# the folder) from the window: its own log, appended.
+front_x86() {
+  echo "=== $(date) $1" >>"$LOG.tools"
+  GAME_LOG="$LOG.tools" "$STEAM" --run-x86 /bin/bash "$RT/launcher/game-x86.sh" "$1" >>"$LOG.tools" 2>&1
+}
+
+if [ "$mode" = window ]; then
+  . "$RT/launcher/frontend.sh"
+  [ -f "$GP/front.sh" ] && . "$GP/front.sh"
+  [ -f "$LOG.frontend" ] && tail -n 200 "$LOG.frontend" >"$LOG.frontend.new" 2>/dev/null && mv -f "$LOG.frontend.new" "$LOG.frontend"
+  MODE=run
+  front_loop
+  case $? in
+    0) mode="$MODE" ;;
+    1) exit 0 ;;
+    *) mode=run ;;   # no window (no KDE runtime): as before, straight to the game
+  esac
+fi
+
+# A long first start says so (the prefix takes minutes under FEX).
+[ -f "$DATA/prefix/.deskdroid-ready" ] || note "Setting up $NAME's Wine prefix: the first start takes a few minutes."
+
 # Keep the log from growing without end: the last two starts.
 [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
 {
@@ -91,10 +119,10 @@ fi
   echo "=== $(uname -srm), FEX $(cat "$X86/fex/share/deskdroid-fex/version" 2>/dev/null)"
 } >"$LOG"
 
-export GAME_ID="$ID" GAME_PKG="$GP" WINE_RT="$RT" GAME_DATA="$DATA" GAME_CONF="$CONF" GAME_LOG="$LOG"
 "$STEAM" --run-x86 /bin/bash "$RT/launcher/game-x86.sh" "$mode" "$@"
 status=$?
-[ $status -eq 0 ] && exit 0
+if [ $status -eq 0 ]; then echo ok >"$DATA/last-status"; exit 0; fi
+echo crashed >"$DATA/last-status"
 
 # The game didn't start or stopped with an error: Software's crash dialog,
 # which saves the log where the person chooses.

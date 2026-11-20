@@ -24,7 +24,8 @@ rebuilding the game packages.
 
 1. `game-run.sh` (Android's shell): FEX and the x86 system installed? If not,
    a Konsole window sets them up (`deskdroid-steam --install`), then starts
-   the game. Otherwise `deskdroid-steam --run-x86` runs `game-x86.sh` under
+   the game. Then the launcher window (below) when the KDE runtime package is
+   installed; Play there (or the menu's Play now, `--play`) goes on. Then `deskdroid-steam --run-x86` runs `game-x86.sh` under
    FEX with an X server (KWin's, else its own Xwayland).
 2. `game-x86.sh`: makes the game's Wine prefix the first time
    (`~/.local/share/deskdroid-games/<id>/prefix`; the phone's storage is D:),
@@ -43,6 +44,30 @@ The person's settings: `~/.config/deskdroid-games/<id>.conf` (menu entry >
 Settings), written on the first start with every setting commented out. Log:
 `~/.local/share/deskdroid-games/<id>/run.log` (menu entry > Show the log).
 
+## The launcher window
+
+`frontend/`: a Qt Quick window (`ddgame-frontend`, `main.cpp` and
+`qml/Main.qml`), blue with DD Party's chamfered panels, rainbow bars and
+drifting confetti shapes. It runs on `runtime-kde-6.11` (and
+`runtime-mesa-25.08`), started by `runtime/frontend.sh` the way
+`tools/flathub-adpk/run.sh` starts Flathub apps, with runtime-wine's
+`frontend/` as its `/app`. It shows whether the game was found, the graphics
+path (DeskDroid HD or not), packs, saves and mods, and the settings (graphics,
+window size, FPS limit, the game's own switches). game-run.sh writes what it
+knows as JSON; the window hands back an action (play, pick-folder, winecfg,
+log, open, setup-mods, close) and the changed settings, which go into the
+person's settings file. Choose folder, Wine settings, Show the log and the
+mods setup come back to the window. Without the KDE runtime, or if the window
+can't start, the game starts directly as before (`run.log.frontend` says why).
+`DDGAME_FRONTEND=0` in the environment skips it; tests set
+`DDGAME_FRONTEND_CMD` to a host build of the window.
+
+A game adds to it in `game.conf` (`GAME_TAGLINE`, `FRONT_PACKS_*`,
+`FRONT_DOCS*`, `FRONT_TOGGLES`) and an optional `front.sh` (Android's sh:
+`front_mods_ready`, `front_setup_mods`). The window is built for aarch64
+against Ubuntu 24.04's Qt 6.4 (headers and libraries from ports.ubuntu.com)
+and runs on the runtime's newer Qt 6 without moc.
+
 ## Adding a game
 
 Make `games/<name>/` with:
@@ -55,6 +80,7 @@ Make `games/<name>/` with:
   graphics card the game knows), DXVK_EXTRA, DLL_OVERRIDES, WINE_ENV,
   WINDOWS_VERSION. The full list is at the top of `runtime/game-x86.sh`.
 - `game.sh` (optional): `game_prepare`, for registry keys, patches and so on.
+- `front.sh` (optional): the launcher window's game parts (see above).
 - `icon.svg`: an original icon, never the game's own artwork or logo.
 
 Then `tools/game-launchers/build.sh OUT games`.
@@ -84,7 +110,8 @@ this way.
     tools/game-launchers/build.sh OUTDIR [runtime|games|all]
 
 On x86-64 Ubuntu 24.04 with the packages listed at the top of `build.sh`
-(MinGW with posix threads, meson, glslang, spirv-headers, librsvg2-bin).
+(MinGW with posix threads, meson, glslang, spirv-headers, librsvg2-bin,
+g++-aarch64-linux-gnu for the launcher window).
 Wine comes from dl.winehq.org; DXVK's source from Debian's archive (GitHub's
 release files aren't needed). `ddapp`, the packages' bionic main program, is
 built with the NDK, or taken from `DDAPP_BIN`.
@@ -99,6 +126,12 @@ folder picker; registry keys are read by the program; the 4 GB copy has 4 GB
 of address space; the program sees a GTX 460 through both DXVK (on lavapipe)
 and WineD3D; DXVK's FPS cap and settings are in effect; wineserver lives in
 DeskDroid's temp folder and nothing is written to /tmp.
+
+The launcher window: its aarch64 build runs on the KDE runtime package's Qt
+6.11 (qemu-user, the runtime's own libraries) and hands back Play; the whole
+loop (game found by itself, packs listed, mods set up, a setting saved, Play
+starts the game) works with a host build. Wine's code runs with PROT_EXEC on
+file mappings refused, as Android refuses it (runtime 11.22-2's fix).
 
 Not tested yet: on a phone, under real FEX, Venus or virgl from the x86
 system, and The Sims 3 itself.

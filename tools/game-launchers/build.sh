@@ -28,7 +28,7 @@ CACHE="${CACHE:-$OUT/.cache}"
 WINE_BRANCH="${WINE_BRANCH:-staging}"       # stable, devel or staging
 WINE_VERSION="${WINE_VERSION:-11.22}"
 DXVK_VERSION="${DXVK_VERSION:-3.1.1}"
-RUNTIME_RELEASE="${RUNTIME_RELEASE:-2}"      # bump for a new package of the same Wine
+RUNTIME_RELEASE="${RUNTIME_RELEASE:-3}"      # bump for a new package of the same Wine
 WINEHQ=https://dl.winehq.org/wine-builds/ubuntu
 DEBIAN=https://deb.debian.org/debian
 mkdir -p "$CACHE"
@@ -113,6 +113,35 @@ build_dxvk() { # -> $CACHE/dxvk-$DXVK_VERSION (x32/, x64/, version)
   echo "$D"
 }
 
+# The launcher window (frontend/) for the phone: aarch64, against Ubuntu
+# 24.04's Qt 6.4 headers and libraries (ports.ubuntu.com), so it runs on the
+# KDE runtime package's newer Qt 6. Needs aarch64-linux-gnu-g++.
+UBUNTU_PORTS=http://ports.ubuntu.com/ubuntu-ports
+QT_DEBS="qt6-base/qt6-base-dev_6.4.2+dfsg-21.1build5 qt6-base/libqt6core6t64_6.4.2+dfsg-21.1build5
+  qt6-base/libqt6gui6t64_6.4.2+dfsg-21.1build5 qt6-declarative/qt6-declarative-dev_6.4.2+dfsg-4build3
+  qt6-declarative/libqt6qml6_6.4.2+dfsg-4build3 qt6-declarative/libqt6quick6_6.4.2+dfsg-4build3"
+build_frontend() { # <out: an /app tree>
+  local A="$1" Q="$CACHE/qt6-arm64" d n
+  if [ ! -e "$Q/.done" ]; then
+    mkdir -p "$Q"
+    for d in $QT_DEBS; do
+      n="${d#*/}_arm64.deb"
+      fetch "$UBUNTU_PORTS/pool/universe/q/$d"_arm64.deb "$CACHE/$n"
+      dpkg-deb -x "$CACHE/$n" "$Q"
+    done
+    : >"$Q/.done"
+  fi
+  local I="$Q/usr/include/aarch64-linux-gnu/qt6" L="$Q/usr/lib/aarch64-linux-gnu"
+  mkdir -p "$A/bin" "$A/share/ddgame-frontend/fonts"
+  aarch64-linux-gnu-g++ -std=c++17 -O2 -fPIC -s -Wall \
+    -I"$I" -I"$I/QtCore" -I"$I/QtGui" -I"$I/QtQml" -I"$I/QtQuick" -DQT_NO_DEBUG \
+    "$HERE/frontend/main.cpp" -o "$A/bin/ddgame-frontend" \
+    -Wl,--as-needed -Wl,--allow-shlib-undefined \
+    "$L/libQt6Quick.so.6" "$L/libQt6Qml.so.6" "$L/libQt6Gui.so.6" "$L/libQt6Core.so.6"
+  cp "$HERE"/frontend/qml/*.qml "$A/share/ddgame-frontend/"
+  cp "$HERE"/frontend/qml/fonts/* "$A/share/ddgame-frontend/fonts/"
+}
+
 runtime() {
   local W D R="$OUT/stage/runtime-wine" P
   W=$(build_wine); D=$(build_dxvk)
@@ -133,7 +162,10 @@ JSON
   install -m 755 "$(ddapp)" "$P/bin/ddapp"
   install -m 755 "$HERE/runtime/run.sh" "$P/run.sh"
   install -m 755 "$HERE/runtime/game-run.sh" "$HERE/runtime/game-x86.sh" "$P/launcher/"
+  install -m 644 "$HERE/runtime/frontend.sh" "$P/launcher/"
+  build_frontend "$P/frontend"
   cp -a "$W" "$P/wine"; rm -f "$P/wine/.done"
+  echo "$WINE_VERSION ($WINE_BRANCH)" >"$P/wine/version"
   mkdir -p "$P/dxvk"; cp -a "$D/x32" "$D/x64" "$D/version" "$P/dxvk/"
   gcc -O2 -Wall -shared -fPIC -fvisibility=hidden -o "$P/tools/ddgame-tmp.so" "$HERE/runtime/ddgame-tmp.c" -ldl
   x86_64-w64-mingw32-gcc -O2 -s -municode -mwindows -o "$P/tools/pickfolder.exe" "$HERE/runtime/pickfolder.c" -lshell32 -lole32 -luuid
@@ -149,7 +181,10 @@ DXVK $DXVK_VERSION is built from Debian's source tarball
 ($DEBIAN/pool/main/d/dxvk/) with MinGW-w64 by tools/game-launchers/build.sh.
 DXVK is under the zlib/libpng licence (DXVK-LICENSE).
 
-ddgame-tmp.so and pickfolder.exe are DeskDroid's (tools/game-launchers/runtime).
+ddgame-tmp.so, pickfolder.exe and the launcher window (frontend/) are
+DeskDroid's (tools/game-launchers). The window uses Qt 6 (LGPL 3) from the
+KDE runtime package, and the Orbitron and Chakra Petch fonts (SIL Open Font
+License, frontend/share/ddgame-frontend/fonts).
 TXT
   python3 "$HERE/pack.py" "$R" "$OUT/runtime-wine-$version.adpk"
 }
@@ -177,7 +212,11 @@ Icon={i}
 Categories={m["categories"]}
 Keywords={m["keywords"]}
 StartupNotify=true
-Actions=pick-folder;settings;winecfg;log;
+Actions=play;pick-folder;settings;winecfg;log;
+
+[Desktop Action play]
+Name=Play now
+Exec={i} --play
 
 [Desktop Action pick-folder]
 Name=Choose the game's folder…
@@ -213,6 +252,8 @@ PY
   install -m 755 "$HERE/launcher/run.sh" "$P/run.sh"
   install -m 644 "$g/game.conf" "$P/game.conf"
   [ -f "$g/game.sh" ] && install -m 644 "$g/game.sh" "$P/game.sh"
+  [ -f "$g/front.sh" ] && install -m 644 "$g/front.sh" "$P/front.sh"
+  rsvg-convert -w 256 -h 256 "$g/icon.svg" -o "$P/icon.png"
   cp "$g/icon.svg" "$R/share/icons/hicolor/scalable/apps/$id.svg"
   rsvg-convert -w 128 -h 128 "$g/icon.svg" -o "$R/share/icons/hicolor/128x128/apps/$id.png"
   local version

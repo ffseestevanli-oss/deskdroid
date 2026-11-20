@@ -10,6 +10,7 @@
 #
 #   game-x86.sh run [ARGS]      set up what's missing, then start the game
 #   game-x86.sh pick-folder     choose the game's folder again, then start it
+#   game-x86.sh pick-only       choose the game's folder again (the launcher window)
 #   game-x86.sh winecfg         Wine's settings for the game's prefix
 #
 # From game-run.sh: GAME_ID, GAME_PKG (the game package's program/ folder:
@@ -47,6 +48,7 @@ die() { say "$*"; [ -n "${WINEPREFIX:-}" ] && [ -d "$WINEPREFIX/drive_c" ] && te
 
 : "${GAME_ID:?}" "${GAME_PKG:?}" "${WINE_RT:?}" "${GAME_DATA:?}" "${GAME_CONF:?}"
 mode="${1:-run}"; [ $# -gt 0 ] && shift
+pick=false; case "$mode" in pick-folder|pick-only) pick=true ;; esac
 
 # Defaults, the game's, the person's.
 GAME_NAME="$GAME_ID"; GAME_EXES=""; GAME_SEARCH=""; GAME_DIR=""; GAME_ARGS=""
@@ -204,10 +206,10 @@ Your phone's storage is drive D:, and the whole system is drive Z:. The game fil
 }
 
 find_game() {
-  if [ -n "$GAME_DIR" ] && [ "$mode" != pick-folder ] && exe_in "$GAME_DIR" >/dev/null; then return 0; fi
-  [ -n "$GAME_DIR" ] && [ "$mode" != pick-folder ] && say "the saved folder $GAME_DIR no longer has the game"
+  if [ -n "$GAME_DIR" ] && ! $pick && exe_in "$GAME_DIR" >/dev/null; then return 0; fi
+  [ -n "$GAME_DIR" ] && ! $pick && say "the saved folder $GAME_DIR no longer has the game"
   local found=""
-  if [ "$mode" != pick-folder ]; then
+  if ! $pick; then
     found=$(search_game) && say "found the game in $found"
   fi
   [ -n "$found" ] || found=$(pick_game) || die "$GAME_NAME's folder wasn't chosen. Open $GAME_NAME again to choose it."
@@ -350,6 +352,7 @@ if [ "$mode" = winecfg ]; then
 fi
 
 find_game
+[ "$mode" = pick-only ] && exit 0
 GAME_EXE=$(exe_in "$GAME_DIR")
 GAME_CWD=$(dirname "$GAME_EXE")
 
