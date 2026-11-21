@@ -90,6 +90,19 @@ static const char *tmp_dir(void) {
  */
 static int trace_on;
 static long trace_start;
+/* The last paths Steam's programs asked for and how each went, kept in memory
+ * and written out only if the program ends on a signal (below). */
+static struct { char what[10]; char path[140]; int err; } ring[64];
+static unsigned ring_n;
+static void ring_note(const char *what, const char *p, int failed) {
+    if (!trace_on) return;
+    int e = errno;
+    unsigned i = __sync_fetch_and_add(&ring_n, 1) % 64;
+    snprintf(ring[i].what, sizeof ring[i].what, "%s", what);
+    snprintf(ring[i].path, sizeof ring[i].path, "%s", p ? p : "(null)");
+    ring[i].err = failed ? (e ? e : -1) : 0;
+    errno = e;
+}
 static void tlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void tlog(const char *fmt, ...) {
     if (!trace_on) return;
@@ -139,10 +152,10 @@ static const char *map(const char *path, char *buf) {
 #define MODE(flags) mode_t mode = 0; \
     if ((flags) & (O_CREAT | O_TMPFILE)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
 
-EXPORT int open(const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, open, const char *, int, mode_t); return real(map(p, b), f, mode); }
-EXPORT int open64(const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, open64, const char *, int, mode_t); return real(map(p, b), f, mode); }
-EXPORT int openat(int d, const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, openat, int, const char *, int, mode_t); return real(d, map(p, b), f, mode); }
-EXPORT int openat64(int d, const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, openat64, int, const char *, int, mode_t); return real(d, map(p, b), f, mode); }
+EXPORT int open(const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, open, const char *, int, mode_t); __typeof__(real(map(p, b), f, mode)) r = real(map(p, b), f, mode); ring_note("open", p, r < 0); return r; }
+EXPORT int open64(const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, open64, const char *, int, mode_t); __typeof__(real(map(p, b), f, mode)) r = real(map(p, b), f, mode); ring_note("open64", p, r < 0); return r; }
+EXPORT int openat(int d, const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, openat, int, const char *, int, mode_t); __typeof__(real(d, map(p, b), f, mode)) r = real(d, map(p, b), f, mode); ring_note("openat", p, r < 0); return r; }
+EXPORT int openat64(int d, const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, openat64, int, const char *, int, mode_t); __typeof__(real(d, map(p, b), f, mode)) r = real(d, map(p, b), f, mode); ring_note("openat64", p, r < 0); return r; }
 P1(int, __open_2, (const char *p, int f), (map(p, b), f), const char *, int)
 P1(int, __open64_2, (const char *p, int f), (map(p, b), f), const char *, int)
 EXPORT int __openat_2(int d, const char *p, int f) { char b[PATH_MAX]; REAL(int, __openat_2, int, const char *, int); return real(d, map(p, b), f); }
@@ -150,34 +163,34 @@ EXPORT int __openat64_2(int d, const char *p, int f) { char b[PATH_MAX]; REAL(in
 P1(int, creat, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
 P1(int, creat64, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
 
-EXPORT FILE *fopen(const char *p, const char *m) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *); if (!real) real = dlsym(RTLD_NEXT, "fopen"); return real(map(p, b), m); }
-EXPORT FILE *fopen64(const char *p, const char *m) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *); if (!real) real = dlsym(RTLD_NEXT, "fopen64"); return real(map(p, b), m); }
+EXPORT FILE *fopen(const char *p, const char *m) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *); if (!real) real = dlsym(RTLD_NEXT, "fopen"); __typeof__(real(map(p, b), m)) r = real(map(p, b), m); ring_note("fopen", p, !r); return r; }
+EXPORT FILE *fopen64(const char *p, const char *m) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *); if (!real) real = dlsym(RTLD_NEXT, "fopen64"); __typeof__(real(map(p, b), m)) r = real(map(p, b), m); ring_note("fopen64", p, !r); return r; }
 EXPORT FILE *freopen(const char *p, const char *m, FILE *s) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *, FILE *); if (!real) real = dlsym(RTLD_NEXT, "freopen"); return real(map(p, b), m, s); }
 EXPORT FILE *freopen64(const char *p, const char *m, FILE *s) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *, FILE *); if (!real) real = dlsym(RTLD_NEXT, "freopen64"); return real(map(p, b), m, s); }
 EXPORT DIR *opendir(const char *p) { char b[PATH_MAX]; static DIR *(*real)(const char *); if (!real) real = dlsym(RTLD_NEXT, "opendir"); return real(map(p, b)); }
 
 /* stat and friends: the plain names (glibc 2.33 and later) and the older
  * __xstat ones that programs built against older glibc call. */
-P1(int, stat, (const char *p, struct stat *s), (map(p, b), s), const char *, struct stat *)
-P1(int, stat64, (const char *p, struct stat64 *s), (map(p, b), s), const char *, struct stat64 *)
+EXPORT int stat(const char *p, struct stat *s) { char b[PATH_MAX]; REAL(int, stat, const char *, struct stat *); int r = real(map(p, b), s); ring_note("stat", p, r < 0); return r; }
+EXPORT int stat64(const char *p, struct stat64 *s) { char b[PATH_MAX]; REAL(int, stat64, const char *, struct stat64 *); int r = real(map(p, b), s); ring_note("stat64", p, r < 0); return r; }
 P1(int, lstat, (const char *p, struct stat *s), (map(p, b), s), const char *, struct stat *)
 P1(int, lstat64, (const char *p, struct stat64 *s), (map(p, b), s), const char *, struct stat64 *)
-EXPORT int fstatat(int d, const char *p, struct stat *s, int f) { char b[PATH_MAX]; REAL(int, fstatat, int, const char *, struct stat *, int); return real(d, map(p, b), s, f); }
-EXPORT int fstatat64(int d, const char *p, struct stat64 *s, int f) { char b[PATH_MAX]; REAL(int, fstatat64, int, const char *, struct stat64 *, int); return real(d, map(p, b), s, f); }
+EXPORT int fstatat(int d, const char *p, struct stat *s, int f) { char b[PATH_MAX]; REAL(int, fstatat, int, const char *, struct stat *, int); __typeof__(real(d, map(p, b), s, f)) r = real(d, map(p, b), s, f); ring_note("fstatat", p, r < 0); return r; }
+EXPORT int fstatat64(int d, const char *p, struct stat64 *s, int f) { char b[PATH_MAX]; REAL(int, fstatat64, int, const char *, struct stat64 *, int); __typeof__(real(d, map(p, b), s, f)) r = real(d, map(p, b), s, f); ring_note("fstatat64", p, r < 0); return r; }
 EXPORT int __xstat(int v, const char *p, struct stat *s) { char b[PATH_MAX]; REAL(int, __xstat, int, const char *, struct stat *); return real(v, map(p, b), s); }
 EXPORT int __xstat64(int v, const char *p, struct stat64 *s) { char b[PATH_MAX]; REAL(int, __xstat64, int, const char *, struct stat64 *); return real(v, map(p, b), s); }
 EXPORT int __lxstat(int v, const char *p, struct stat *s) { char b[PATH_MAX]; REAL(int, __lxstat, int, const char *, struct stat *); return real(v, map(p, b), s); }
 EXPORT int __lxstat64(int v, const char *p, struct stat64 *s) { char b[PATH_MAX]; REAL(int, __lxstat64, int, const char *, struct stat64 *); return real(v, map(p, b), s); }
 EXPORT int __fxstatat(int v, int d, const char *p, struct stat *s, int f) { char b[PATH_MAX]; REAL(int, __fxstatat, int, int, const char *, struct stat *, int); return real(v, d, map(p, b), s, f); }
 EXPORT int __fxstatat64(int v, int d, const char *p, struct stat64 *s, int f) { char b[PATH_MAX]; REAL(int, __fxstatat64, int, int, const char *, struct stat64 *, int); return real(v, d, map(p, b), s, f); }
-EXPORT int statx(int d, const char *p, int f, unsigned int m, struct statx *s) { char b[PATH_MAX]; REAL(int, statx, int, const char *, int, unsigned int, struct statx *); return real(d, map(p, b), f, m, s); }
+EXPORT int statx(int d, const char *p, int f, unsigned int m, struct statx *s) { char b[PATH_MAX]; REAL(int, statx, int, const char *, int, unsigned int, struct statx *); __typeof__(real(d, map(p, b), f, m, s)) r = real(d, map(p, b), f, m, s); ring_note("statx", p, r < 0); return r; }
 P1(int, statfs, (const char *p, struct statfs *s), (map(p, b), s), const char *, struct statfs *)
 P1(int, statfs64, (const char *p, struct statfs64 *s), (map(p, b), s), const char *, struct statfs64 *)
 P1(int, statvfs, (const char *p, struct statvfs *s), (map(p, b), s), const char *, struct statvfs *)
 P1(int, statvfs64, (const char *p, struct statvfs64 *s), (map(p, b), s), const char *, struct statvfs64 *)
 
-P1(int, access, (const char *p, int m), (map(p, b), m), const char *, int)
-EXPORT int faccessat(int d, const char *p, int m, int f) { char b[PATH_MAX]; REAL(int, faccessat, int, const char *, int, int); return real(d, map(p, b), m, f); }
+EXPORT int access(const char *p, int m) { char b[PATH_MAX]; REAL(int, access, const char *, int); int r = real(map(p, b), m); ring_note("access", p, r < 0); return r; }
+EXPORT int faccessat(int d, const char *p, int m, int f) { char b[PATH_MAX]; REAL(int, faccessat, int, const char *, int, int); __typeof__(real(d, map(p, b), m, f)) r = real(d, map(p, b), m, f); ring_note("faccessat", p, r < 0); return r; }
 P1(int, mkdir, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
 EXPORT int mkdirat(int d, const char *p, mode_t m) { char b[PATH_MAX]; REAL(int, mkdirat, int, const char *, mode_t); return real(d, map(p, b), m); }
 P1(int, rmdir, (const char *p), (map(p, b)), const char *)
@@ -732,6 +745,123 @@ static struct sigaction fatal_prog[65];   /* what the program asked for */
 static unsigned char fatal_watch[65];
 static int (*real_sigaction)(int, const struct sigaction *, struct sigaction *);
 
+/*
+ * What a crash was about. Steam's web helper ends on a CHECK inside libcef.so
+ * (SIGTRAP), which Chromium's release builds make without a word, and there
+ * is no copy of that library to look the address up in. So, once, at the
+ * signal: the registers, the code around it, the return addresses on the
+ * stack that fall in the same library, the text each of those places refers
+ * to (file names, messages: they say which function it is), and the last
+ * paths asked for.
+ */
+#if defined(__x86_64__)
+#include <link.h>
+struct crash_mod { uintptr_t pc, base; struct { uintptr_t a, b; int x; } seg[16]; int n; char name[48]; };
+static int crash_find(struct dl_phdr_info *i, size_t size, void *data) {
+    (void)size;
+    struct crash_mod *m = data;
+    for (int k = 0; k < i->dlpi_phnum; k++) {
+        const ElfW(Phdr) *h = &i->dlpi_phdr[k];
+        if (h->p_type != PT_LOAD || m->pc < i->dlpi_addr + h->p_vaddr || m->pc >= i->dlpi_addr + h->p_vaddr + h->p_memsz) continue;
+        m->base = i->dlpi_addr;
+        const char *b = i->dlpi_name ? strrchr(i->dlpi_name, '/') : NULL;
+        snprintf(m->name, sizeof m->name, "%s", b ? b + 1 : i->dlpi_name && *i->dlpi_name ? i->dlpi_name : "program");
+        for (int j = 0; j < i->dlpi_phnum && m->n < 16; j++) {
+            const ElfW(Phdr) *l = &i->dlpi_phdr[j];
+            if (l->p_type != PT_LOAD) continue;
+            m->seg[m->n].a = i->dlpi_addr + l->p_vaddr;
+            m->seg[m->n].b = i->dlpi_addr + l->p_vaddr + l->p_filesz;
+            m->seg[m->n].x = (l->p_flags & PF_X) != 0;
+            m->n++;
+        }
+        return 1;
+    }
+    return 0;
+}
+/* 1: in the library's code; 2: in its other loaded parts; 0: neither. */
+static int crash_in(const struct crash_mod *m, uintptr_t a, size_t len) {
+    for (int k = 0; k < m->n; k++) if (a >= m->seg[k].a && a + len <= m->seg[k].b && a + len >= a) return m->seg[k].x ? 1 : 2;
+    return 0;
+}
+static void crash_text(const struct crash_mod *m, uintptr_t at) {
+    char line[900];
+    int n = snprintf(line, sizeof line, "near %s+0x%lx:", m->name, (unsigned long)(at - m->base)), found = 0;
+    uintptr_t last = 0;
+    for (uintptr_t j = at - 900; j < at + 200 && found < 12; j++) {
+        if (crash_in(m, j, 7) != 1) continue;
+        const unsigned char *c = (const unsigned char *)j;
+        if ((c[0] != 0x48 && c[0] != 0x4c) || c[1] != 0x8d || (c[2] & 0xc7) != 0x05) continue;   /* lea x(%rip), reg */
+        int32_t disp;
+        memcpy(&disp, c + 3, 4);
+        uintptr_t t = j + 7 + (intptr_t)disp;
+        if (t == last || crash_in(m, t, 8) != 2) continue;
+        const char *str = (const char *)t;
+        int len = 0;
+        while (len < 120 && crash_in(m, t + len, 1) == 2 && ((str[len] >= 0x20 && str[len] < 0x7f) || str[len] == '\n' || str[len] == '\t')) len++;
+        if (len < 6 || len >= 120 || crash_in(m, t + len, 1) != 2 || str[len] != 0) continue;
+        last = t;
+        found++;
+        if (n < (int)sizeof line - 140) n += snprintf(line + n, sizeof line - n, " %s\"%.110s\"", j > at ? "(after) " : "", str);
+        for (char *q = line; *q; q++) if (*q == '\n' || *q == '\t') *q = ' ';
+    }
+    if (!found) n += snprintf(line + n, sizeof line - n, " no text");
+    tlog("%s", line);
+}
+static void crash_dump(ucontext_t *uc) {
+    static int done;
+    if (done || !stacks_on) return;
+    done = 1;
+    greg_t *g = uc->uc_mcontext.gregs;
+    struct crash_mod m;
+    memset(&m, 0, sizeof m);
+    m.pc = (uintptr_t)g[REG_RIP];
+    tlog("registers: rax %llx rbx %llx rcx %llx rdx %llx rsi %llx rdi %llx rbp %llx rsp %llx r8 %llx r9 %llx r10 %llx r11 %llx r12 %llx r13 %llx r14 %llx r15 %llx",
+         g[REG_RAX], g[REG_RBX], g[REG_RCX], g[REG_RDX], g[REG_RSI], g[REG_RDI], g[REG_RBP], g[REG_RSP], g[REG_R8], g[REG_R9], g[REG_R10], g[REG_R11], g[REG_R12], g[REG_R13], g[REG_R14], g[REG_R15]);
+    char line[900];
+    int n = 0;
+    for (unsigned i = 0; i < 40; i++) {   /* newest last */
+        unsigned at = ring_n - 40 + i;
+        if ((int)at < 0 && ring_n < 64) continue;
+        n += snprintf(line + n, sizeof line - n, " %s %s%s%s;", ring[at % 64].what, ring[at % 64].path, ring[at % 64].err ? ": " : "", ring[at % 64].err > 0 ? strerror(ring[at % 64].err) : ring[at % 64].err ? "failed" : "");
+        if (n > 700 || i == 39) { tlog("paths asked for:%s", line); n = 0; }
+    }
+    if (!dl_iterate_phdr(crash_find, &m)) { tlog("the signal's address is in no loaded library"); return; }
+    if (crash_in(&m, m.pc - 64, 80) == 1) {
+        n = snprintf(line, sizeof line, "code at %s+0x%lx, from 64 bytes before:", m.name, (unsigned long)(m.pc - m.base));
+        for (int i = -64; i < 16; i++) n += snprintf(line + n, sizeof line - n, "%s%02x", i == 0 ? " | " : " ", ((const unsigned char *)m.pc)[i]);
+        tlog("%s", line);
+    }
+    crash_text(&m, m.pc);
+    /* Return addresses: words on the stack that point into the library's code.
+     * A write() of each page tells a readable one from the end of the stack. */
+    int pfd[2], shown = 0;
+    if (pipe(pfd) != 0) return;
+    uintptr_t sp = (uintptr_t)g[REG_RSP] & ~(uintptr_t)7, page = 0, ret[10];
+    n = snprintf(line, sizeof line, "stack, addresses in %s:", m.name);
+    for (int i = 0; i < 3000 && shown < 40; i++) {
+        uintptr_t a = sp + (uintptr_t)i * 8;
+        if (((a + 7) & ~(uintptr_t)4095) != page) {
+            char c;
+            page = (a + 7) & ~(uintptr_t)4095;
+            if (write(pfd[1], (const void *)a, 8) != 8) break;
+            for (int k = 0; k < 8; k++) if (read(pfd[0], &c, 1) != 1) break;
+        }
+        uintptr_t w = *(const uintptr_t *)a;
+        if (crash_in(&m, w, 1) != 1) continue;
+        if (shown < 10) ret[shown] = w;
+        shown++;
+        n += snprintf(line + n, sizeof line - n, " +0x%lx", (unsigned long)(w - m.base));
+        if (n > 800) { tlog("%s", line); n = snprintf(line, sizeof line, "stack, more:"); }
+    }
+    tlog("%s", line);
+    close(pfd[0]);
+    close(pfd[1]);
+    for (int i = 0; i < shown && i < 10; i++) crash_text(&m, ret[i]);
+}
+#else
+static void crash_dump(ucontext_t *uc) { (void)uc; }
+#endif
+
 static void fatal_note(int sig, siginfo_t *si, void *ctx) {
     int e = errno;
     ucontext_t *uc = ctx;
@@ -752,6 +882,7 @@ static void fatal_note(int sig, siginfo_t *si, void *ctx) {
                  si ? si->si_code : 0, si ? si->si_addr : NULL, si && si->si_code <= 0 ? (int)si->si_pid : 0, (int)syscall(SYS_gettid),
                  prog.sa_handler == SIG_IGN ? "ignores it" : prog.sa_handler == SIG_DFL ? "has no handler: it ends here" : "has a handler", one);
         stack_here(w);
+        if (sig == SIGTRAP || sig == SIGSEGV || sig == SIGILL || sig == SIGBUS || sig == SIGFPE || sig == SIGABRT) crash_dump(uc);
     }
     errno = e;
     if (prog.sa_handler == SIG_IGN) return;
