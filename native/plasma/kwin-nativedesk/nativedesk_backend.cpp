@@ -48,6 +48,7 @@
 
 #include <chrono>
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 #include "protocol.h"
@@ -1389,6 +1390,10 @@ void NativeDeskBackend::readMessages()
                 QDBusConnection::sessionBus().asyncCall(invoke);
             } else if (m.action.action == NDESK_ACTION_SLEEP || m.action.action == NDESK_ACTION_WAKE) {
                 sleepWindows(m.action.action == NDESK_ACTION_SLEEP);
+            } else if (m.action.action == NDESK_ACTION_WINDOW_MINIMIZE) {
+                minimizeFront();
+            } else if (m.action.action == NDESK_ACTION_MINIMIZE_ALL) {
+                minimizeAll();
             } else if (m.action.action >= NDESK_ACTION_WINDOW_MAXIMIZE && m.action.action <= NDESK_ACTION_WINDOW_CLOSE) {
                 // A gesture on the focused window: KWin's own shortcut for it, as a key combination would.
                 static const char *const shortcuts[] = {"Window Maximize", "Window Minimize", "Window Quick Tile Left",
@@ -1444,6 +1449,91 @@ void NativeDeskBackend::sleepWindows(bool sleeping)
         }
     }
     qInfo("nativedesk: %s: %d windows %s", sleeping ? "asleep" : "awake", n, sleeping ? "suspended" : "resumed");
+}
+
+/*
+ * A window the minimize gestures may take: an app's own window on the screen
+ * now, not a panel, the desktop, a popup or the keyboard. Minimized, KWin's
+ * Squash effect shrinks it into the button the task manager published for it
+ * (its iconGeometry), rather than Show Desktop's slide off the screen.
+ */
+static bool minimizableOnScreen(Window *w)
+{
+    return w && !w->isDeleted() && w->isClient() && (w->isNormalWindow() || w->isDialog()) && w->isMinimizable()
+        && !w->isMinimized() && !w->isHiddenByShowDesktop() && !w->isHidden() && w->isOnCurrentDesktop()
+        && w->isOnCurrentActivity() && !w->isLockScreen() && !w->isInputMethod();
+}
+
+// The front window: the one in use, else the topmost one (the desktop or a panel had focus).
+void NativeDeskBackend::minimizeFront()
+{
+    if (!workspace()) {
+        return;
+    }
+    Window *front = workspace()->activeWindow();
+    if (!minimizableOnScreen(front)) {
+        front = nullptr;
+        const auto &stack = workspace()->stackingOrder();
+        for (auto it = stack.crbegin(); it != stack.crend(); ++it) {
+            if (minimizableOnScreen(*it)) {
+                front = *it;
+                break;
+            }
+        }
+    }
+    if (front) {
+        front->setMinimized(true);
+    }
+}
+
+// Every window into the taskbar; with none left on the screen, the ones it
+// minimized come back, in their order, and the one in use is again.
+void NativeDeskBackend::minimizeAll()
+{
+    if (!workspace()) {
+        return;
+    }
+    // Ones restored or closed meanwhile are no longer ours to bring back.
+    m_minimizedAll.removeIf([](const QPointer<Window> &w) {
+        return !w || w->isDeleted() || !w->isMinimized();
+    });
+    QList<Window *> take;
+    for (Window *w : workspace()->stackingOrder()) {
+        if (minimizableOnScreen(w)) {
+            take << w;
+        }
+    }
+    if (!take.isEmpty()) {
+        if (m_minimizedAll.isEmpty() || minimizableOnScreen(workspace()->activeWindow())) {
+            m_minimizedAllActive = workspace()->activeWindow();
+        }
+        for (Window *w : std::as_const(take)) {
+            m_minimizedAll << QPointer<Window>(w);
+            w->setMinimized(true);
+        }
+        qInfo("nativedesk: minimize all: %lld windows into the taskbar", (long long)take.size());
+        return;
+    }
+    const auto back = std::exchange(m_minimizedAll, {});
+    for (const QPointer<Window> &w : back) {
+        if (w && !w->isDeleted()) {
+            w->setMinimized(false);
+        }
+    }
+    Window *active = m_minimizedAllActive;
+    if (!active || active->isDeleted() || active->isMinimized()) {
+        active = nullptr;
+        for (auto it = back.crbegin(); it != back.crend() && !active; ++it) {
+            if (*it && !(*it)->isDeleted() && !(*it)->isMinimized()) {
+                active = *it;
+            }
+        }
+    }
+    if (active) {
+        workspace()->activateWindow(active);
+    }
+    m_minimizedAllActive.clear();
+    qInfo("nativedesk: minimize all: %lld windows back", (long long)back.size());
 }
 
 void NativeDeskBackend::back()

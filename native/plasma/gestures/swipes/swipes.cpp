@@ -33,8 +33,10 @@ public:
                              QStringLiteral("Swipe up with three fingers together, anywhere. The window actions act on the window in focus."),
                              QStringLiteral("maximize")},
                             {QStringLiteral("three_finger_down"), QStringLiteral("Three fingers down"),
-                             QStringLiteral("Show the desktop minimizes every window; swipe down again to bring them back."),
-                             QStringLiteral("show_desktop")},
+                             QStringLiteral("Minimize the front window shrinks the window you're using into its taskbar button. "
+                                            "Minimize all windows sends every window into the taskbar; swipe down again to bring "
+                                            "them back."),
+                             QStringLiteral("minimize")},
                             {QStringLiteral("three_finger_left"), QStringLiteral("Three fingers left"), QString(), QStringLiteral("none")},
                             {QStringLiteral("three_finger_right"), QStringLiteral("Three fingers right"), QString(), QStringLiteral("none")},
                             {QStringLiteral("three_finger_hold"), QStringLiteral("Three fingers held"),

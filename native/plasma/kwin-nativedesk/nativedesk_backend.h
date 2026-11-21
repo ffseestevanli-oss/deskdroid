@@ -297,6 +297,11 @@ private:
     std::unique_ptr<NativeDeskMedia> m_media; // the phone's media keys, for MPRIS players
     bool m_sleeping = false; // NDESK_ACTION_SLEEP: every window suspended (sleepWindows)
     void sleepWindows(bool sleeping);
+    // Gestures: the front window minimized, or every window, into the taskbar.
+    QList<QPointer<Window>> m_minimizedAll; // what minimizeAll() minimized, bottom to top
+    QPointer<Window> m_minimizedAllActive; // the window in use then
+    void minimizeFront();
+    void minimizeAll();
 };
 
 } // namespace KWin

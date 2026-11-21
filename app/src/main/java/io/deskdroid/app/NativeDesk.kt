@@ -219,13 +219,15 @@ object NativeDesk {
     /** NDESK_ACTION_SLEEP / WAKE: KWin suspends every window (as if minimized, in place) while asleep (SleepMode). */
     const val ACTION_SLEEP = 16
     const val ACTION_WAKE = 17
+    /** NDESK_ACTION_MINIMIZE_ALL: every window minimized into the taskbar, or back again (a gesture). */
+    const val ACTION_MINIMIZE_ALL = 18
     /** NDESK_ACTION_LAUNCHER: Plasma's start menu (a gesture, System Settings › Gestures). */
     const val ACTION_LAUNCHER = 5
     /** NDESK_ACTION_OVERVIEW: KWin's Overview (a gesture). */
     const val ACTION_OVERVIEW = 6
     /** NDESK_ACTION_LEAVE_EDIT: Plasma's edit mode off, if it's on (the app drawer opening). */
     const val ACTION_LEAVE_EDIT = 7
-    /** NDESK_ACTION_WINDOW_*: the focused window, through KWin's own shortcuts (gestures). */
+    /** NDESK_ACTION_WINDOW_*: the focused window, through KWin's own shortcuts (gestures); minimize takes the front window. */
     const val ACTION_WINDOW_MAXIMIZE = 8
     const val ACTION_WINDOW_MINIMIZE = 9
     const val ACTION_WINDOW_TILE_LEFT = 10
@@ -4738,6 +4740,7 @@ fun desktopGesture(action: String) {
         Gestures.START_MENU -> NativeDesk.nativeAction(NativeDesk.ACTION_LAUNCHER)
         Gestures.OVERVIEW -> NativeDesk.nativeAction(NativeDesk.ACTION_OVERVIEW)
         Gestures.SHOW_DESKTOP -> NativeDesk.nativeAction(NativeDesk.ACTION_SHOW_DESKTOP)
+        Gestures.MINIMIZE_ALL -> NativeDesk.nativeAction(NativeDesk.ACTION_MINIMIZE_ALL)
         Gestures.BACK -> NativeDesk.nativeAction(NativeDesk.ACTION_BACK)
         Gestures.MAXIMIZE -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_MAXIMIZE)
         Gestures.MINIMIZE -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_MINIMIZE)

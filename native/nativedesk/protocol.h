@@ -143,7 +143,7 @@ enum ndesk_action {
     NDESK_ACTION_LEAVE_EDIT = 7, /* the app drawer opened: leave Plasma's edit mode, if it's on (nothing else) */
     /* Gestures on the focused window, through KWin's shortcuts: */
     NDESK_ACTION_WINDOW_MAXIMIZE = 8,    /* maximize, or restore */
-    NDESK_ACTION_WINDOW_MINIMIZE = 9,
+    NDESK_ACTION_WINDOW_MINIMIZE = 9,    /* the front window (the active one, else the topmost), into its taskbar entry */
     NDESK_ACTION_WINDOW_TILE_LEFT = 10,  /* Quick Tile to a half */
     NDESK_ACTION_WINDOW_TILE_RIGHT = 11,
     NDESK_ACTION_WINDOW_TILE_TOP = 12,
@@ -154,6 +154,10 @@ enum ndesk_action {
      * is suspended, as it does for a minimized one, without moving it. */
     NDESK_ACTION_SLEEP = 16,
     NDESK_ACTION_WAKE = 17,
+    /* A gesture: every window on the screen minimized into its taskbar entry
+     * (KWin's Squash effect, unlike Show Desktop's slide off screen); with
+     * none left to minimize, the ones it minimized come back. */
+    NDESK_ACTION_MINIMIZE_ALL = 18,
 };
 
 enum ndesk_text {
