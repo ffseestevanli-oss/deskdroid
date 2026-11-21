@@ -10,6 +10,7 @@
 #
 #   game-x86.sh run [ARGS]      set up what's missing, then start the game
 #   game-x86.sh pick-folder     choose the game's folder again, then start it
+#   game-x86.sh pick-only       choose the game's folder again (the launcher window)
 #   game-x86.sh winecfg         Wine's settings for the game's prefix
 #
 # From game-run.sh: GAME_ID, GAME_PKG (the game package's program/ folder:
@@ -43,10 +44,13 @@ set -u
 # Wine's messages and ours go to the game's own log (game-run.sh's run.log).
 [ -n "${GAME_LOG:-}" ] && exec >>"$GAME_LOG" 2>&1
 say() { echo "game-x86 [$GAME_ID]: $*" >&2; }
-die() { say "$*"; [ -n "${WINEPREFIX:-}" ] && [ -d "$WINEPREFIX/drive_c" ] && tell "$GAME_NAME" "$*"; exit 1; }
+# GAME_UI=window: the launcher window started this and shows what happened
+# (the log, the crash window): no Wine message boxes.
+die() { say "$*"; [ "${GAME_UI:-}" != window ] && [ -n "${WINEPREFIX:-}" ] && [ -d "$WINEPREFIX/drive_c" ] && tell "$GAME_NAME" "$*"; exit 1; }
 
 : "${GAME_ID:?}" "${GAME_PKG:?}" "${WINE_RT:?}" "${GAME_DATA:?}" "${GAME_CONF:?}"
 mode="${1:-run}"; [ $# -gt 0 ] && shift
+pick=false; case "$mode" in pick-folder|pick-only) pick=true ;; esac
 
 # Defaults, the game's, the person's.
 GAME_NAME="$GAME_ID"; GAME_EXES=""; GAME_SEARCH=""; GAME_DIR=""; GAME_ARGS=""
@@ -68,8 +72,18 @@ export WINEDEBUG="${WINEDEBUG:-fixme-all}"
 # after a Wine update (games don't need them; a .NET game can say so in
 # DLL_OVERRIDES and install Mono itself). The graphics DLLs are added below.
 export WINEDLLOVERRIDES="mscoree=;mshtml="
-# Wine finds its server under /tmp with calls deskdroid-tmp.so doesn't map.
-export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$WINE_RT/tools/ddgame-tmp.so"
+# Wine finds its server under /tmp with calls deskdroid-tmp.so doesn't map,
+# and Android won't let it make its DLLs' code executable in place: both are
+# ddgame-tmp.so's (runtime/ddgame-tmp.c). The APK's own libddmask.so (an ARM
+# library, FEX drops it only when it's alone) would make x86 ld.so complain
+# at every Wine program: it's left out.
+pre=""
+IFS=: read -r -a _pre <<<"${LD_PRELOAD:-}"
+for p in "${_pre[@]}"; do
+  case "$p" in ''|*libddmask*|*/ddgame-tmp.so) ;; *) pre="${pre:+$pre:}$p" ;; esac
+done
+export LD_PRELOAD="${pre:+$pre:}$WINE_RT/tools/ddgame-tmp.so"
+unset pre _pre p
 mkdir -p "$GAME_DATA" "$GAME_DATA/cache"
 
 # The person's settings file: made once with every setting commented out.
@@ -194,12 +208,13 @@ Your phone's storage is drive D:, and the whole system is drive Z:. The game fil
 }
 
 find_game() {
-  if [ -n "$GAME_DIR" ] && [ "$mode" != pick-folder ] && exe_in "$GAME_DIR" >/dev/null; then return 0; fi
-  [ -n "$GAME_DIR" ] && [ "$mode" != pick-folder ] && say "the saved folder $GAME_DIR no longer has the game"
+  if [ -n "$GAME_DIR" ] && ! $pick && exe_in "$GAME_DIR" >/dev/null; then return 0; fi
+  [ -n "$GAME_DIR" ] && ! $pick && say "the saved folder $GAME_DIR no longer has the game"
   local found=""
-  if [ "$mode" != pick-folder ]; then
+  if ! $pick; then
     found=$(search_game) && say "found the game in $found"
   fi
+  [ -n "$found" ] || [ "${GAME_UI:-}" != window ] || die "$GAME_NAME's folder isn't where it was: choose it again in the launcher window"
   [ -n "$found" ] || found=$(pick_game) || die "$GAME_NAME's folder wasn't chosen. Open $GAME_NAME again to choose it."
   GAME_DIR="$found"
   save_setting GAME_DIR "$GAME_DIR"
@@ -208,6 +223,9 @@ find_game() {
 # --- graphics --------------------------------------------------------------
 
 R="${XDG_RUNTIME_DIR:-}"
+# What the desktop's GPU server draws with (Display Settings, Graphics; the
+# app writes gpu.env): zink is DeskDroid HD (dd-hd), venus dd-hd's Vulkan side.
+GPU_BACKEND=$(sed -n 's/^DESKDROID_GPU_BACKEND=//p' "$R/gpu.env" 2>/dev/null | head -n 1)
 venus_ok() { [ -n "$R" ] && [ -S "$R/venus.sock" ] && [ -f /usr/share/vulkan/icd.d/virtio_icd.json ]; }
 virgl_ok() { [ -n "$R" ] && [ -S "$R/virgl.sock" ]; }
 
@@ -251,11 +269,20 @@ choose_renderer() {
       # driver; frames are copied into the X window (no dma-buf to KWin's X).
       export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/virtio_icd.json VN_DEBUG=vtest \
         VTEST_SOCKET_NAME="$R/venus.sock" MESA_VK_WSI_DEBUG=sw
-      say "graphics: DXVK on Venus (the phone's Vulkan driver)" ;;
+      say "graphics: DXVK on DeskDroid HD Venus (the phone's Vulkan driver)" ;;
     wined3d)
       if virgl_ok; then
         export GALLIUM_DRIVER=virpipe LIBGL_ALWAYS_SOFTWARE=1 VTEST_SOCKET_NAME="$R/virgl.sock"
-        say "graphics: WineD3D (OpenGL) on virgl (the phone's GLES driver)"
+        if [ "$GPU_BACKEND" = zink ]; then
+          say "graphics: WineD3D (OpenGL) on DeskDroid HD (dd-hd: Zink on the phone's Vulkan driver)"
+        else
+          say "graphics: WineD3D (OpenGL) on virgl (the phone's GLES driver, backend ${GPU_BACKEND:-unknown})"
+          # Desktop OpenGL games want dd-hd; say so once.
+          if [ "${GAME_UI:-}" != window ] && [ ! -e "$GAME_DATA/dd-hd-hint" ] && [ -d "$WINEPREFIX/drive_c" ]; then
+            : >"$GAME_DATA/dd-hd-hint"
+            tell "$GAME_NAME" "$GAME_NAME runs best with DeskDroid HD (dd-hd). The desktop draws with Android's GLES driver now: choose DeskDroid HD in Display Settings (Graphics), then open $GAME_NAME again. It starts anyway this time." &
+          fi
+        fi
       else
         export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
         say "graphics: WineD3D on llvmpipe (no GPU server is running)"
@@ -328,6 +355,7 @@ if [ "$mode" = winecfg ]; then
 fi
 
 find_game
+[ "$mode" = pick-only ] && exit 0
 GAME_EXE=$(exe_in "$GAME_DIR")
 GAME_CWD=$(dirname "$GAME_EXE")
 

@@ -2,7 +2,7 @@
  "id": "game-sims3",
  "name": "The Sims 3",
  "summary": "Game launcher: plays your own copy of The Sims 3 (Windows) through Wine",
- "version": "1.0",
+ "version": "1.1",
  "generic_name": "Game launcher",
  "comment": "Plays your own copy of The Sims 3 with Wine, DXVK and FEX-Emu",
  "keywords": "sims;sims3;ts3;life;simulation;wine;windows;game;",
