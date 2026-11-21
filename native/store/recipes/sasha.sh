@@ -1,5 +1,8 @@
-# Sasha (https://github.com/ffseestevanli-oss/sasha): a music player with a
-# Rust core and a Qt 6 / QML window. Run by build-apps.sh (see ../README.md).
+# Sasha DD Edition: DeskDroid's build of Sasha
+# (https://github.com/ffseestevanli-oss/sasha), a music player with a Rust core
+# and a Qt 6 / QML window, plus features upstream lacks (MPRIS, the visualizer
+# pausing while hidden, the player panel matching DD Party Glass's see-through
+# title bar). Run by build-apps.sh (see ../README.md).
 #
 # On Linux, Cargo builds Sasha as a program whose main() (Rust) hands the QML
 # to the Qt host (cpp/host.cpp). Here the Rust side becomes a static library
@@ -182,13 +185,15 @@ project(sasha LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Qml Quick Multimedia DBus)
+# KWin's blur behind the player panel (DD Party Glass and frosted glass).
+find_package(KF6WindowSystem REQUIRED)
 add_library(sasha SHARED "$w/cpp/host.cpp" "$w/cpp/player.cpp" "$w/cpp/player.h" entry.cpp)
 set_target_properties(sasha PROPERTIES CXX_VISIBILITY_PRESET default SUFFIX ".so")
 # 16 KB pages (newer phones) need 16 KB-aligned segments, like the APK's libraries.
 target_link_options(sasha PRIVATE "-Wl,-z,max-page-size=16384")
 target_include_directories(sasha PRIVATE "$w/cpp")
-target_compile_definitions(sasha PRIVATE TN_VERSION="$version" TN_ASSET_DIR="/nonexistent")
-target_link_libraries(sasha PRIVATE "$w/libsasha_core.a" Qt6::Widgets Qt6::Quick Qt6::Qml Qt6::Multimedia Qt6::DBus log dl)
+target_compile_definitions(sasha PRIVATE TN_VERSION="$version" TN_ASSET_DIR="/nonexistent" TN_HAVE_KWINDOWSYSTEM)
+target_link_libraries(sasha PRIVATE "$w/libsasha_core.a" Qt6::Widgets Qt6::Quick Qt6::Qml Qt6::Multimedia Qt6::DBus KF6::WindowSystem log dl)
 install(TARGETS sasha LIBRARY DESTINATION lib)
 CMAKE
 
@@ -207,7 +212,7 @@ mkdir -p "$PREFIX/share/applications" "$PREFIX/share/icons/hicolor/scalable/apps
 cat > "$PREFIX/share/applications/sasha.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Sasha
+Name=Sasha DD Edition
 GenericName=Music Player
 Comment=Play your music library by album, artist or genre
 Exec=sasha %F
@@ -226,7 +231,7 @@ cat > "$PREFIX/share/metainfo/sasha.metainfo.xml" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>sasha</id>
-  <name>Sasha</name>
+  <name>Sasha DD Edition</name>
   <summary>Music Player</summary>
   <url type="homepage">https://github.com/ffseestevanli-oss/sasha</url>
   <releases>
