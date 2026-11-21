@@ -84,14 +84,15 @@ public:
             {QStringLiteral("touch_mode"), QStringLiteral("Switch between Touchpad and Direct touch")},
             {QStringLiteral("start_menu"), QStringLiteral("Open the start menu")},
             {QStringLiteral("overview"), QStringLiteral("Overview")},
-            {QStringLiteral("show_desktop"), QStringLiteral("Show the desktop")},
+            {QStringLiteral("show_desktop"), QStringLiteral("Show the desktop (windows slide off screen)")},
+            {QStringLiteral("minimize_all"), QStringLiteral("Minimize all windows")},
             {QStringLiteral("switch_window"), QStringLiteral("Switch to the previous window")},
             {QStringLiteral("back"), QStringLiteral("Back (Escape)")},
             {QStringLiteral("app_drawer"), QStringLiteral("Open the app drawer")},
             {QStringLiteral("move_window"), QStringLiteral("Move a window (then drag it)")},
             {QStringLiteral("resize_window"), QStringLiteral("Resize a window (then drag near a corner or edge)")},
             {QStringLiteral("maximize"), QStringLiteral("Maximize or restore the window")},
-            {QStringLiteral("minimize"), QStringLiteral("Minimize the window")},
+            {QStringLiteral("minimize"), QStringLiteral("Minimize the front window")},
             {QStringLiteral("snap_left"), QStringLiteral("Snap the window to the left half")},
             {QStringLiteral("snap_right"), QStringLiteral("Snap the window to the right half")},
             {QStringLiteral("snap_top"), QStringLiteral("Snap the window to the top half")},
@@ -161,7 +162,7 @@ public:
 
     void load() override
     {
-        const QJsonObject o = readFile();
+        const QJsonObject o = migrated(readFile());
         m_assigned.clear();
         for (const GestureInfo &g : std::as_const(m_gestures)) {
             const QString a = o.value(g.id).toString();
@@ -186,7 +187,8 @@ public:
     void save() override
     {
         // The other page's gestures stay as that page saved them.
-        QJsonObject o = readFile();
+        QJsonObject o = migrated(readFile());
+        o.insert(QStringLiteral("version"), 2);
         for (auto it = m_assigned.cbegin(); it != m_assigned.cend(); ++it) {
             o.insert(it.key(), it.value());
         }
@@ -206,6 +208,18 @@ public:
             }
         }
         changed();
+    }
+
+    // Before version 2 three fingers down defaulted to Show the desktop, and a
+    // save writes every gesture, so show_desktop there in an older file is the
+    // old default: it becomes Minimize the window (Gestures.kt does the same).
+    static QJsonObject migrated(QJsonObject o)
+    {
+        const QString down = QStringLiteral("three_finger_down");
+        if (o.value(QStringLiteral("version")).toInt(1) < 2 && o.value(down).toString() == QLatin1String("show_desktop")) {
+            o.insert(down, QStringLiteral("minimize"));
+        }
+        return o;
     }
 
     void defaults() override

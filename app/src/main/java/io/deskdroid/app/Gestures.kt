@@ -43,7 +43,8 @@ object Gestures {
     const val TOUCH_MODE = "touch_mode"     // Touchpad <-> Direct touch
     const val START_MENU = "start_menu"     // Plasma's start menu
     const val OVERVIEW = "overview"         // KWin's Overview
-    const val SHOW_DESKTOP = "show_desktop" // every window minimized, or back
+    const val SHOW_DESKTOP = "show_desktop" // every window out of the way (KWin's Show Desktop, sliding off screen), or back
+    const val MINIMIZE_ALL = "minimize_all" // every window minimized into its taskbar entry, or back
     const val SWITCH_WINDOW = "switch_window" // the window used before (Alt+Tab)
     const val BACK = "back"                 // the phone's Back: Escape, or out of edit mode
     const val APP_DRAWER = "app_drawer"     // the phone's app drawer (PhoneAppDrawer), while the APP_DRAWER switch is on
@@ -54,7 +55,7 @@ object Gestures {
     // The focused window (KWin's shortcuts): maximize or restore, minimize, snap to a half
     // (Quick Tile; again on the same side restores it), full screen or not, close.
     const val MAXIMIZE = "maximize"
-    const val MINIMIZE = "minimize"
+    const val MINIMIZE = "minimize" // the front window, into its taskbar entry
     const val SNAP_LEFT = "snap_left"
     const val SNAP_RIGHT = "snap_right"
     const val SNAP_TOP = "snap_top"
@@ -62,7 +63,7 @@ object Gestures {
     const val FULLSCREEN = "fullscreen"
     const val CLOSE_WINDOW = "close_window"
 
-    val ACTIONS = setOf(NONE, DD_MENU, KEYBOARD, TOUCH_MODE, START_MENU, OVERVIEW, SHOW_DESKTOP, SWITCH_WINDOW, BACK, APP_DRAWER,
+    val ACTIONS = setOf(NONE, DD_MENU, KEYBOARD, TOUCH_MODE, START_MENU, OVERVIEW, SHOW_DESKTOP, MINIMIZE_ALL, SWITCH_WINDOW, BACK, APP_DRAWER,
         MOVE_WINDOW, RESIZE_WINDOW, MAXIMIZE, MINIMIZE, SNAP_LEFT, SNAP_RIGHT, SNAP_TOP, SNAP_BOTTOM, FULLSCREEN, CLOSE_WINDOW)
 
     /** Before anything is set: the corner swipes DeskDroid always had, a three-finger tap switches the touch mode. */
@@ -76,7 +77,7 @@ object Gestures {
         THREE_FINGER_TAP to TOUCH_MODE,
         TWO_FINGER_TAP to NONE,
         THREE_FINGER_UP to MAXIMIZE,
-        THREE_FINGER_DOWN to SHOW_DESKTOP, // every window minimized (again: back)
+        THREE_FINGER_DOWN to MINIMIZE, // the front window into the taskbar (Minimize all windows is the other choice)
         THREE_FINGER_LEFT to NONE,
         THREE_FINGER_RIGHT to NONE,
         THREE_FINGER_HOLD to MOVE_WINDOW,
@@ -98,6 +99,11 @@ object Gestures {
     // right-click, two taps then a hold holds the right button. Two-finger scrolling and the
     // two-finger tap need both fingers down together. Off: Touchpad mode as before.
     const val ENHANCED_TOUCHPAD = "enhanced_touchpad"
+
+    // The file's version: before 2, three fingers down defaulted to Show the desktop, and the
+    // settings page saves every gesture, so a file without it holding show_desktop there means
+    // the old default: it reads as Minimize (the front window). The page writes 2 on save.
+    const val VERSION = "version"
 
     val SWITCH_DEFAULTS = mapOf(
         MODE_INDICATOR to true,
@@ -162,6 +168,7 @@ object Gestures {
                     val a = o.optString(g, "")
                     if (a in ACTIONS) m[g] = a
                 }
+                if (o.optInt(VERSION, 1) < 2 && m[THREE_FINGER_DOWN] == SHOW_DESKTOP) m[THREE_FINGER_DOWN] = MINIMIZE
                 for (k in SWITCH_DEFAULTS.keys) if (o.opt(k) is Boolean) sw[k] = o.getBoolean(k)
                 for ((k, d) in NUMBERS) (o.opt(k) as? Number)?.let { num[k] = it.toInt().coerceIn(d.second, d.third) }
             }
