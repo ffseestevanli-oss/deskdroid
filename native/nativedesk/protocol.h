@@ -51,6 +51,10 @@
  *                finger is gone) and FRAME after each set of changes, like
  *                wl_touch. The desktop hands them on as real touch events, so
  *                its apps scroll, flick and pinch with the fingers themselves
+ *     RELATIVE   desktops: the mouse moved by dx, dy screen pixels, with these
+ *                buttons held (the game controls' look area). Unlike POINTER
+ *                it reaches apps as relative motion too, so a game that locks
+ *                the pointer (first-person mouse look) turns its camera
  *     SCROLL     scroll by dx, dy pixels (two-finger drag), at the last POINTER
  *                position; with wheel set, dx, dy are mouse-wheel steps in
  *                120ths of a click instead (a wheel: apps scroll by lines)
@@ -110,6 +114,7 @@ enum ndesk_op {
     NDESK_TEXT,
     NDESK_CLIPBOARD,
     NDESK_TOUCH,
+    NDESK_RELATIVE,
 };
 
 enum ndesk_touch {
@@ -199,6 +204,7 @@ struct ndesk_msg {
         struct { int32_t keycode, unicode; uint32_t down; } key;
         struct { float dx, dy; uint32_t wheel; } scroll;
         struct { uint32_t kind; int32_t id; float x, y; } touch;
+        struct { float dx, dy; uint32_t buttons; } relative;
         struct { float scale; } scale;
         /* left, right: the cutout and rounded corners (panels dodge them sideways);
          * top, bottom, bar_left, bar_right: Android's bars, kept on screen over the

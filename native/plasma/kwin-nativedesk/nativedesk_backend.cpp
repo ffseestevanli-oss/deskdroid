@@ -361,10 +361,31 @@ void NativeDeskInputDevice::pointer(const QPointF &pos, uint32_t buttons)
     focusAppletPopupsWhenShown();
     const auto time = now();
     Q_EMIT pointerMotionAbsolute(pos, time, this);
-    static const struct { uint32_t bit, button; } map[] = {{1, BTN_LEFT}, {2, BTN_RIGHT}, {4, BTN_MIDDLE}};
     if (buttons & ~m_buttons) {
         closeAppletPopups(pos);
     }
+    pointerButtons(buttons, time);
+}
+
+void NativeDeskInputDevice::relative(const QPointF &delta, uint32_t buttons)
+{
+    // Relative motion: KWin moves the cursor by it, and a client with
+    // zwp_relative_pointer (Xwayland, for an X11 game in mouse-look mode)
+    // gets the delta even while it has locked the pointer in place.
+    // pointerMotionAbsolute carries no delta, so locked games never turned.
+    const auto time = now();
+    if (!delta.isNull()) {
+        Q_EMIT pointerMotion(delta, delta, time, this);
+    }
+    if (buttons & ~m_buttons) {
+        closeAppletPopups(input() ? input()->globalPointer() : QPointF());
+    }
+    pointerButtons(buttons, time);
+}
+
+void NativeDeskInputDevice::pointerButtons(uint32_t buttons, std::chrono::microseconds time)
+{
+    static const struct { uint32_t bit, button; } map[] = {{1, BTN_LEFT}, {2, BTN_RIGHT}, {4, BTN_MIDDLE}};
     for (const auto &b : map) {
         if ((buttons ^ m_buttons) & b.bit) {
             Q_EMIT pointerButtonChanged(b.button, (buttons & b.bit) ? PointerButtonState::Pressed : PointerButtonState::Released, time, this);
@@ -1270,6 +1291,10 @@ void NativeDeskBackend::readMessages()
             // The compositor speaks screen pixels, KWin logical ones, at
             // whatever scale KWin's output configuration settled on.
             m_pointer->pointer(QPointF(m.pointer.x, m.pointer.y) / outputScale(), m.pointer.buttons);
+            break;
+        case NDESK_RELATIVE:
+            m_pointerButtons = m.relative.buttons;
+            m_pointer->relative(QPointF(m.relative.dx, m.relative.dy) / outputScale(), m.relative.buttons);
             break;
         case NDESK_TOUCH:
             // A tap in a text field, as for a click: the phone's keyboard
