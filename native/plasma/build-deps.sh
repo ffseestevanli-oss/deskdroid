@@ -1057,10 +1057,12 @@ inputs_kcm_componentchooser() { cat "$HERE"/componentchooser/*; }
 build_kcm_aboutphone() {
   local s="$WORK/src/aboutphone"
   rm -rf "$s" && mkdir -p "$WORK/src" && cp -r "$HERE/aboutphone" "$s"
+  # The user manual it opens in a window (also the website's manual.html).
+  cp "$HERE/../../docs/manual/deskdroid-manual.md" "$s/"
   kde_cmake "$s"
   find "$PREFIX/plugins" -name '*kcm_aboutphone*' | grep -q .
 }
-inputs_kcm_aboutphone() { cat "$HERE"/aboutphone/* "$HERE"/aboutphone/ui/*; }
+inputs_kcm_aboutphone() { cat "$HERE"/aboutphone/* "$HERE"/aboutphone/ui/* "$HERE"/../../docs/manual/deskdroid-manual.md; }
 # Display & Monitor › Display Settings (displaysettings/): DeskDroid's own
 # page, in place of kscreen's Display Configuration: scaling, the graphics
 # backend and the Legacy Graphics Compatibility Fall back (deskdroidrc).
