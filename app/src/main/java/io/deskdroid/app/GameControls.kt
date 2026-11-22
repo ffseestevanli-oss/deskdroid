@@ -54,10 +54,12 @@ object GameControls {
      * A button at (x, y), fractions of the screen, its centre; size is its
      * radius in dp (a chip: half its height, and w its width in dp). HOLD
      * keeps the key down while the finger stays; TOGGLE presses it on one
-     * tap and lets go on the next (a menu that's open while held).
+     * tap and lets go on the next (a menu that's open while held). mods
+     * go down before the key and up after it (Ctrl+Z).
      */
     class Button(val id: String, val label: String, val sub: String, val key: Int, val x: Float, val y: Float,
-                 val size: Float, val accent: Int, val mode: Mode = Mode.HOLD, val shape: Shape = Shape.ROUND, val w: Float = 0f)
+                 val size: Float, val accent: Int, val mode: Mode = Mode.HOLD, val shape: Shape = Shape.ROUND, val w: Float = 0f,
+                 val mods: IntArray = IntArray(0))
 
     /**
      * The joystick: its keys for up, left, down and right (0: none), and
@@ -68,7 +70,7 @@ object GameControls {
                 val rim: Int = 0, val rimLabel: String = "", val labels: List<String> = listOf("W", "A", "S", "D"))
 
     class Preset(val id: String, val name: String, val stick: Stick, val buttons: List<Button>, val free: Free,
-                 val lookSpeed: Float = 1.6f, val hint: String = "")
+                 val lookSpeed: Float = 1.6f, val hint: String = "", val freeLabel: String = "DRAG TO LOOK · TAP TO CLICK")
 
     // Layouts are drawn on a 2400 × 1080 phone in landscape (the mockup), 2.6 px a dp.
     private fun fx(px: Int) = px / 2400f
@@ -77,8 +79,9 @@ object GameControls {
     private fun round(id: String, label: String, sub: String, key: Int, x: Int, y: Int, rad: Int, accent: Int, mode: Mode = Mode.HOLD) =
         Button(id, label, sub, key, fx(x), fy(y), r(rad), accent, mode)
     // A chip in the top bar: its left edge at x px, w px wide.
-    private fun chip(id: String, label: String, key: Int, x: Int, w: Int, accent: Int, mode: Mode = Mode.HOLD, y: Int = 59) =
-        Button(id, label, "", key, fx(x + w / 2), fy(y), r(35), accent, mode, Shape.CHIP, r(w))
+    private fun chip(id: String, label: String, key: Int, x: Int, w: Int, accent: Int, mode: Mode = Mode.HOLD, y: Int = 59,
+                     mods: IntArray = IntArray(0)) =
+        Button(id, label, "", key, fx(x + w / 2), fy(y), r(35), accent, mode, Shape.CHIP, r(w), mods)
     // Around the big button at (cx, cy): a ring of buttons, a at degrees (180 left, 270 up).
     private fun ring(cx: Int, cy: Int, dist: Int, a: Double) =
         Pair((cx + Math.cos(Math.toRadians(a)) * dist).toInt(), (cy + Math.sin(Math.toRadians(a)) * dist).toInt())
@@ -178,6 +181,36 @@ object GameControls {
                 ringBtn("action", "CTRL", "action", KeyEvent.KEYCODE_CTRL_LEFT, 195.0, P.ORANGE, rad = 80, dist = 270),
                 ringBtn("sneak", "SHIFT", "sneak", KeyEvent.KEYCODE_SHIFT_LEFT, 250.0, P.PURPLE, rad = 66, dist = 270),
             ), Free.POINT),
+
+        // Bonk!, the GMod prop modeler (its guide's key tables, cpp/guide.inc):
+        // hold G to grab, S to size, R to rotate, Shift to carry a copy, each
+        // while the mouse moves; Alt flips the axis lock, Ctrl keeps
+        // proportions. W/A/S/D fly the 3D view with Q/E down and up, Z is
+        // mouselook, 1-6 the tools. The free area is a touchpad: a drag moves
+        // the mouse (no button, so G, S and R follow it), a tap clicks; hold
+        // LMB with one thumb and drag with the other to drag-select or move.
+        Preset("bonk", "Bonk!", Stick(WASD.x, WASD.y, WASD.radius, WASD.up, WASD.left, WASD.down, WASD.right,
+            KeyEvent.KEYCODE_SHIFT_LEFT, "FAST"),
+            listOf(chip("esc", "ESC", KeyEvent.KEYCODE_ESCAPE, 24, 110, P.PINK)) + numberChips(6) + listOf(
+                chip("del", "DEL", KeyEvent.KEYCODE_FORWARD_DEL, 830, 100, P.RED),
+                chip("undo", "UNDO", KeyEvent.KEYCODE_Z, 942, 116, P.ORANGE, mods = intArrayOf(KeyEvent.KEYCODE_CTRL_LEFT)),
+                chip("redo", "REDO", KeyEvent.KEYCODE_Z, 1070, 116, P.ORANGE,
+                    mods = intArrayOf(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT)),
+                chip("look", "Z", KeyEvent.KEYCODE_Z, 1198, 74, P.CYAN),
+                chip("hide", "H", KeyEvent.KEYCODE_H, 1284, 74, P.PURPLE),
+                chip("join", "J", KeyEvent.KEYCODE_J, 1370, 74, P.GREEN),
+                chip("tex", "T", KeyEvent.KEYCODE_T, 1456, 74, P.YELLOW),
+                round("grab", "G", "grab", KeyEvent.KEYCODE_G, 2170, 830, 118, P.PINK),
+                ringBtn("size", "S", "size", KeyEvent.KEYCODE_S, 180.0, P.CYAN),
+                ringBtn("rotate", "R", "rotate", KeyEvent.KEYCODE_R, 210.0, P.ORANGE),
+                ringBtn("copy", "SHIFT", "copy", KeyEvent.KEYCODE_SHIFT_LEFT, 240.0, P.GREEN),
+                ringBtn("alt", "ALT", "axis / free", KeyEvent.KEYCODE_ALT_LEFT, 270.0, P.PURPLE),
+                ringBtn("ctrl", "CTRL", "keep ratio", KeyEvent.KEYCODE_CTRL_LEFT, 150.0, P.YELLOW, rad = 58),
+                round("down", "Q", "fly down", KeyEvent.KEYCODE_Q, 640, 940, 54, P.CYAN),
+                round("up", "E", "fly up", KeyEvent.KEYCODE_E, 680, 790, 54, P.CYAN),
+            ) + mouse("click", "look") + wheel(),
+            Free.LOOK, lookSpeed = 1.2f, freeLabel = "DRAG TO MOVE THE MOUSE · TAP TO CLICK",
+            hint = "Hold G, S or R and drag on the right to grab, size or rotate"),
     )
 
     private const val PREFS = "game_controls"
@@ -319,6 +352,12 @@ class GameOverlay(c: Context, private val actions: Actions) : View(c) {
         }
     }
 
+    /** A button's key, with its modifiers around it. */
+    private fun pressButton(b: GameControls.Button, down: Boolean) {
+        if (down) { b.mods.forEach { press(it, true) }; press(b.key, true) }
+        else { press(b.key, false); b.mods.reversed().forEach { press(it, false) } }
+    }
+
     // ---- layout
 
     private fun bx(b: GameControls.Button) = (moved[b.id]?.first ?: b.x) * width
@@ -402,8 +441,8 @@ class GameOverlay(c: Context, private val actions: Actions) : View(c) {
         if (b != null) {
             fingers[id] = Finger.OnButton(b)
             if (b.mode == GameControls.Mode.TOGGLE) {
-                if (b.id in toggled) { toggled -= b.id; press(b.key, false) } else { toggled += b.id; press(b.key, true) }
-            } else press(b.key, true)
+                if (b.id in toggled) { toggled -= b.id; pressButton(b, false) } else { toggled += b.id; pressButton(b, true) }
+            } else pressButton(b, true)
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             invalidate()
             return
@@ -455,7 +494,7 @@ class GameOverlay(c: Context, private val actions: Actions) : View(c) {
 
     private fun up(id: Int, x: Float, y: Float, t: Long) {
         when (val f = fingers.remove(id) ?: return) {
-            is Finger.OnButton -> { if (f.b.mode == GameControls.Mode.HOLD) press(f.b.key, false); invalidate() }
+            is Finger.OnButton -> { if (f.b.mode == GameControls.Mode.HOLD) pressButton(f.b, false); invalidate() }
             is Finger.OnStick -> {
                 if (t - stickDownAt < 200) lastStickTap = t
                 setStick(BooleanArray(4), false)
@@ -568,7 +607,7 @@ class GameOverlay(c: Context, private val actions: Actions) : View(c) {
     override fun onDraw(c: Canvas) {
         if (editing) c.drawColor(0x55000000)
         if (preset.free == GameControls.Free.LOOK && !editing) {
-            label(c, "DRAG TO LOOK · TAP TO CLICK", width * 0.66f, height * 0.36f, 11f, 0x40FFFFFF)
+            label(c, preset.freeLabel, width * 0.66f, height * 0.36f, 11f, 0x40FFFFFF)
         }
         drawStick(c)
         for (b in preset.buttons) drawButton(c, b)
