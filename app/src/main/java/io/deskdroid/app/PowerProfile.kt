@@ -372,6 +372,20 @@ object PowerProfile {
         private var lastScan = 0L
         private var lastBusy = 0L
         private var pausesSinceLog = 0
+        private var playing = HashSet<Int>()
+        // The cap's own cost, for the power log (takeStats).
+        @Volatile private var statTicks = 0
+        @Volatile private var statScans = 0
+        @Volatile private var statCpuNs = 0L
+        @Volatile private var statScanNs = 0L
+
+        /** "cap: N checks M ms CPU (scans K ms)" since the last call, or null when it didn't run. */
+        fun takeStats(): String? {
+            val t = statTicks; val cpu = statCpuNs; val scans = statScans; val scanNs = statScanNs
+            statTicks = 0; statCpuNs = 0; statScans = 0; statScanNs = 0
+            if (t == 0) return null
+            return "cap %d checks %d ms (%d scans %d ms, holding %d)".format(t, cpu / 1_000_000, scans, scanNs / 1_000_000, paused.size)
+        }
         private var logged = false
 
         /** Never paused: the desktop itself, its services, and what a person is driving by hand. */
@@ -406,7 +420,10 @@ object PowerProfile {
                     paused.isNotEmpty() || now - lastBusy < 3_000_000_000L -> if (sleeping) 250L else 100L
                     else -> 1000L
                 }
+                val cpu0 = android.os.Debug.threadCpuTimeNanos()
                 try { synchronized(paused) { step(now) } } catch (e: Exception) { AppLog.i("Power: CPU cap: $e") }
+                statTicks++
+                statCpuNs += android.os.Debug.threadCpuTimeNanos() - cpu0
                 handler.postDelayed(this, period)
             }
         }
@@ -414,8 +431,13 @@ object PowerProfile {
         private fun step(now: Long) {
             if (now - lastScan > 2_000_000_000L) {
                 lastScan = now
+                val cpu0 = android.os.Debug.threadCpuTimeNanos()
                 candidates = desktopProcesses(pkg).filter { (pid, cmd) -> EXEMPT.none { it in cmd } && capable(pid) }.map { it.first }
                 samples.keys.retainAll(candidates.toSet())
+                // Playing sound (or a child of what is): never paused, decided once a scan, not every check.
+                playing = candidates.filter { SoundStreams.isPlaying(it) }.toHashSet()
+                statScans++
+                statScanNs += android.os.Debug.threadCpuTimeNanos() - cpu0
                 if (!logged) { logged = true; AppLog.i("Power: CPU cap watching ${candidates.size} app process(es)") }
                 paused.filter { it !in candidates }.forEach { signal(it, OsConstants.SIGCONT); paused -= it }
             }
@@ -430,9 +452,11 @@ object PowerProfile {
                 if (secs <= 0) continue
                 val use = (ticks - k0) / ticksPerSecond / secs // cores
                 if (use > cap) {
-                    lastBusy = now
                     // A player keeps only tens of ms queued: any pause is a skip in the music.
-                    if (pid !in paused && SoundStreams.isPlaying(pid)) continue
+                    // Nor does it count as busy: the checks stay at one a second
+                    // (1132-1134 checked 4 times a second all through any music).
+                    if (pid !in paused && pid in playing) continue
+                    lastBusy = now
                     if (paused.add(pid)) { signal(pid, OsConstants.SIGSTOP); pausesSinceLog++ }
                 } else if (pid in paused) {
                     paused -= pid

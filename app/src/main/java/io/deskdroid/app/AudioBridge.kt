@@ -92,6 +92,7 @@ class AudioBridge(private val pipe: File) {
         // keeps Android's audio output powered even when starved, so the track
         // pauses after a quiet spell and starts again with the next sound.
         var playing = false
+        var lastSound = System.nanoTime()
         val poll = arrayOf(StructPollfd().apply { fd = input.fd; events = OsConstants.POLLIN.toShort() })
         try {
             val buf = ByteArray(if (saving) 64 * 1024 else FRAME_BYTES * 256)
@@ -106,6 +107,15 @@ class AudioBridge(private val pipe: File) {
                 val n = input.read(buf)
                 if (n < 0) return false // writer closed; reopen
                 if (n > 0) {
+                    // Silence counts as quiet too: an effect that stays connected
+                    // (ViPER FX) keeps the sound server writing zeros with nothing
+                    // playing, which held Android's audio output on for good.
+                    val now = System.nanoTime()
+                    if (!silent(buf, n)) lastSound = now
+                    if (now - lastSound > IDLE_MS * 1_000_000L) {
+                        if (playing) { track.pause(); track.flush(); playing = false }
+                        continue
+                    }
                     if (!playing) { track.play(); playing = true }
                     track.write(buf, 0, n - n % FRAME_BYTES)
                 }
@@ -115,6 +125,12 @@ class AudioBridge(private val pipe: File) {
             track.release()
         }
         return false
+    }
+
+    /** All zeros (16-bit silence). */
+    private fun silent(b: ByteArray, n: Int): Boolean {
+        for (i in 0 until n) if (b[i].toInt() != 0) return false
+        return true
     }
 
     /** The pipe's size is the sound server's latency: 64 KiB default is ~340 ms, 16 KiB ~85 ms. */

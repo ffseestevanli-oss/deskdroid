@@ -197,7 +197,8 @@ object PowerLog {
         fun top(m: Map<String, Double>, n: Int) = m.entries.filter { it.value >= 0.005 }.sortedByDescending { it.value }.take(n)
             .joinToString(", ") { "${it.key} %.2f".format(it.value) }.ifEmpty { "idle" }
         write("${state(c)} ${PowerProfile.effective} · ${b.short()} · " +
-            "desktop %.2f cores: %s · DeskDroid: %s".format(total, top(use, 6), top(mine, 3)))
+            "desktop %.2f cores: %s · DeskDroid: %s".format(total, top(use, 6), top(mine, 3)) +
+            (PowerProfile.Throttle.takeStats()?.let { " · $it" } ?: ""))
     }
 
     /** asleep, or awake and why (screen on, a display on), and whether the desktop is on a screen. */
