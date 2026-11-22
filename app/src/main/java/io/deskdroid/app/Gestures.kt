@@ -27,6 +27,11 @@ object Gestures {
     const val TOP = "top"                   // swipe down from the top edge
     const val THREE_FINGER_TAP = "three_finger_tap" // three fingers tapped once, together
     const val TWO_FINGER_TAP = "two_finger_tap" // two fingers tapped once, together (Do nothing: Touchpad's right click)
+    // Fingers pinched together (System Settings › Gestures › Taps & Pinches). Two fingers only on the
+    // bare desktop in Direct touch, so an app's own pinch to zoom stays the app's.
+    const val TWO_FINGER_PINCH = "two_finger_pinch"
+    const val THREE_FINGER_PINCH = "three_finger_pinch"
+    const val FOUR_FINGER_PINCH = "four_finger_pinch"
     // Three fingers together (System Settings › Gestures › Edge Swipes): swiped one way, or resting.
     const val THREE_FINGER_UP = "three_finger_up"
     const val THREE_FINGER_DOWN = "three_finger_down"
@@ -81,6 +86,9 @@ object Gestures {
         THREE_FINGER_LEFT to NONE,
         THREE_FINGER_RIGHT to NONE,
         THREE_FINGER_HOLD to MOVE_WINDOW,
+        TWO_FINGER_PINCH to NONE,
+        THREE_FINGER_PINCH to CLOSE_WINDOW, // the front window
+        FOUR_FINGER_PINCH to NONE,
     )
 
     // On/off switches (the file's true/false values), also in System Settings › Gestures.

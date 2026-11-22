@@ -48,6 +48,9 @@ private const val THREE_HOLD_MS = 450L // three fingers resting this long: the t
 private const val THUMBS_MS = 500L // two thumbs landing this close together in the bottom corners: maybe the game controls' swipe
 private const val THUMBS_DP = 40f // both moving up this far: the game controls come up
 private const val THREE_SWIPE_DP = 48f // three fingers moving this far together: a three-finger swipe
+private const val PINCH_RATIO = 0.55f // fingers closing to this share of their first spread: a pinch
+private const val PINCH_MIN_DP = 40f // and they started at least this far from their middle
+private const val FOUR_DOWN_MS = 500L // a four-finger pinch's fourth finger lands this soon after the first
 private const val TWO_DOWN_MS = 150L // a two-finger tap's (or scroll's) second finger lands this soon after the first
 private const val TWO_TAP_MS = 400L // and both are up again this soon
 private const val WINDOW_DRAG_MS = 6000L // a Move/Resize window gesture waits this long for its drag
@@ -3127,6 +3130,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private var grabLastX = 0f  // the fingers' middle at the last event, in the window
     private var grabLastY = 0f
     private val threeHold = Runnable { threeFingerHold() }
+    private var fourFingers = false // a fourth finger joined the three: maybe the four-finger pinch
+    // Two fingers already the desktop's: where they were as the second landed (by pointer id), for the two-finger pinch.
+    private val pinchAt = HashMap<Int, android.graphics.PointF>()
     // A finger that rests where a gesture could start, without moving: once
     // it's clearly not a gesture, the desktop gets it (a press and hold).
     private val releaseHeld = Runnable {
@@ -3164,9 +3170,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             return true
         }
         val end = act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL
+        if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2) seedPinch(e)
         when (hold) {
             0 -> {
                 if (drawerSwipeAnywhere(e)) return true
+                if (twoFingerPinch(e)) return true
                 if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 3 && !appDrawerOpen && startThreeFingers(e)) return true
                 if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2 && !appDrawerOpen && startTwoFingers(e)) return true
                 return super.dispatchTouchEvent(e)
@@ -3199,6 +3207,31 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             4 -> return drawerFollow(e)
             3 -> {
                 if (grabButton != 0) { grabMove(e); return true }
+                if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 4 && !fourFingers && !threeMoved &&
+                    e.eventTime - e.downTime < FOUR_DOWN_MS && Gestures.action(Gestures.FOUR_FINGER_PINCH) != Gestures.NONE) {
+                    // A fourth finger: maybe the four-finger pinch (no three-finger swipe, hold or tap now).
+                    fourFingers = true
+                    threeTap = false
+                    main.removeCallbacks(threeHold)
+                    threeAt.clear()
+                    for (i in 0 until e.pointerCount) threeAt[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
+                    return true
+                }
+                if (fourFingers) {
+                    if (act == MotionEvent.ACTION_MOVE && e.pointerCount == 4 && pinched(e, threeAt)) {
+                        gestureDone()
+                        runGesture(Gestures.action(Gestures.FOUR_FINGER_PINCH))
+                    } else if (end) hold = 0
+                    return true
+                }
+                if (act == MotionEvent.ACTION_MOVE && e.pointerCount == 3 && pinched(e, threeAt) &&
+                    Gestures.action(Gestures.THREE_FINGER_PINCH) != Gestures.NONE) {
+                    // A three-finger pinch: its action, and the rest of the touch is ignored.
+                    main.removeCallbacks(threeHold)
+                    gestureDone()
+                    runGesture(Gestures.action(Gestures.THREE_FINGER_PINCH))
+                    return true
+                }
                 if (e.pointerCount > 3 || e.eventTime - e.downTime > THREE_TAP_MS || fingersMoved(e)) threeTap = false
                 if (fingersMoved(e)) { threeMoved = true; main.removeCallbacks(threeHold) }
                 if (act == MotionEvent.ACTION_MOVE && e.pointerCount == 3) threeFingerSwipe(e)?.let { g ->
@@ -3251,7 +3284,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private fun startThreeFingers(e: MotionEvent): Boolean {
         if (!started || menu.visibility == android.view.View.VISIBLE ||
                 e.eventTime - e.downTime > THREE_DOWN_MS ||
-                Gestures.THREE_FINGER_GESTURES.all { Gestures.action(it) == Gestures.NONE }) return false
+                (Gestures.THREE_FINGER_GESTURES + Gestures.THREE_FINGER_PINCH + Gestures.FOUR_FINGER_PINCH)
+                    .all { Gestures.action(it) == Gestures.NONE }) return false
         val cancel = MotionEvent.obtain(e)
         cancel.action = MotionEvent.ACTION_CANCEL
         super.dispatchTouchEvent(cancel)
@@ -3259,6 +3293,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         hold = 3
         threeTap = true
         threeMoved = false
+        fourFingers = false
         grabButton = 0
         threeAt.clear()
         for (i in 0 until e.pointerCount) threeAt[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
@@ -3357,6 +3392,60 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         for (i in 0 until e.pointerCount) threeAt[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
         main.postDelayed(releaseHeld, TWO_TAP_MS - (e.eventTime - e.downTime))
         return true
+    }
+
+    /**
+     * The fingers in [at] (all of them still down, and no others) closed in
+     * on their middle to PINCH_RATIO of their first spread, without the
+     * middle wandering off as in a swipe: a pinch.
+     */
+    private fun pinched(e: MotionEvent, at: Map<Int, android.graphics.PointF>): Boolean {
+        if (at.size < 2 || e.pointerCount != at.size) return false
+        var sx = 0f; var sy = 0f; var nx = 0f; var ny = 0f
+        for (i in 0 until e.pointerCount) {
+            val p = at[e.getPointerId(i)] ?: return false
+            sx += p.x; sy += p.y; nx += e.getX(i); ny += e.getY(i)
+        }
+        val n = e.pointerCount
+        sx /= n; sy /= n; nx /= n; ny /= n
+        var was = 0f; var now = 0f
+        for (i in 0 until n) {
+            val p = at.getValue(e.getPointerId(i))
+            was += kotlin.math.hypot(p.x - sx, p.y - sy)
+            now += kotlin.math.hypot(e.getX(i) - nx, e.getY(i) - ny)
+        }
+        was /= n; now /= n
+        return was > dp(PINCH_MIN_DP) && now < was * PINCH_RATIO && kotlin.math.hypot(nx - sx, ny - sy) < was * 0.6f
+    }
+
+    /**
+     * Two fingers on the bare desktop in Direct touch, when the two-finger
+     * pinch has an action: they're the desktop's as usual until they pinch,
+     * then the desktop's touch is cancelled and the action runs. On a window
+     * or a panel (or in Touchpad mode) a pinch stays the app's, to zoom.
+     */
+    private fun twoFingerPinch(e: MotionEvent): Boolean {
+        val act = e.actionMasked
+        if (pinchAt.isEmpty()) return false
+        if (e.pointerCount > 2 || act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) { pinchAt.clear(); return false }
+        if (act != MotionEvent.ACTION_MOVE || NativeDesk.touched != 0 || !pinched(e, pinchAt)) return false
+        pinchAt.clear()
+        val cancel = MotionEvent.obtain(e)
+        cancel.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+        gestureDone()
+        runGesture(Gestures.action(Gestures.TWO_FINGER_PINCH))
+        return true
+    }
+
+    /** A second finger landed (whatever holds the touch): where the two are, if a two-finger pinch could follow. */
+    private fun seedPinch(e: MotionEvent) {
+        pinchAt.clear()
+        if (started && menu.visibility != android.view.View.VISIBLE && !appDrawerOpen &&
+            Gestures.action(Gestures.TWO_FINGER_PINCH) != Gestures.NONE && Prefs.touchMode(this) == "direct" &&
+            NativeDesk.touched != 1) // the bare desktop (or not heard yet: checked again as they pinch)
+            for (i in 0 until 2) pinchAt[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
     }
 
     /** One of the two or three fingers moved further than a tap does. */

@@ -98,7 +98,7 @@ public:
             {QStringLiteral("snap_top"), QStringLiteral("Snap the window to the top half")},
             {QStringLiteral("snap_bottom"), QStringLiteral("Snap the window to the bottom half")},
             {QStringLiteral("fullscreen"), QStringLiteral("Make the window full screen, or not")},
-            {QStringLiteral("close_window"), QStringLiteral("Close the window")},
+            {QStringLiteral("close_window"), QStringLiteral("Close the front window")},
         };
         for (const auto &a : actions) {
             m_actionList << QVariantMap{{QStringLiteral("id"), a.first}, {QStringLiteral("label"), a.second}};

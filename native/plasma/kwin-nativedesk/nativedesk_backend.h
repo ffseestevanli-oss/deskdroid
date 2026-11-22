@@ -304,6 +304,7 @@ private:
     QList<QPointer<Window>> m_minimizedAll; // what minimizeAll() minimized, bottom to top
     QPointer<Window> m_minimizedAllActive; // the window in use then
     void minimizeFront();
+    void closeFront();
     void minimizeAll();
 };
 

@@ -89,7 +89,7 @@ System Settings is Plasma's own settings app, with DeskDroid's own pages added:
 
 - **System › About This Phone**: your phone's Android version, memory, kernel and DeskDroid build, plus this manual.
 - **Display & Monitor › Display Settings**: scaling and graphics.
-- **Gestures › Edge Swipes** and **Taps**: what each gesture does.
+- **Gestures › Edge Swipes** and **Taps & Pinches**: what each gesture does.
 - **Input & Output › Mouse & Touchpad › Touchpad**: Enhanced Touchpad Mode.
 - Appearance, Wallpaper, Cursors, System Sounds, Splash Screen, Shortcuts and Accessibility work as on any Plasma desktop.
 
@@ -125,9 +125,10 @@ These are the defaults. Each one can be changed or turned off in **System Settin
 | Three fingers swiped up | Maximizes the window you're using |
 | Three fingers swiped down | Minimizes the front window into its taskbar button |
 | Hold three fingers on a window | Grabs the window: move your fingers to drag it, and push it to an edge to snap it |
+| Three fingers pinched together | Closes the front window, as its close button would (from build 1136) |
 | Two thumbs swiped up from both bottom corners at once | Shows the game controls (from build 1135) |
 
-Other gestures you can set up: swipes in from the left, right and top edges, from the bottom-right corner, three fingers left or right, and a two-finger tap. Each one can open the DD Menu, the keyboard, the start menu, the Overview or the app drawer, switch touch mode, show the desktop, minimize all windows, switch to the last window, go back, move or resize a window, maximize, minimize, snap, go full screen or close a window.
+Other gestures you can set up: swipes in from the left, right and top edges, from the bottom-right corner, three fingers left or right, a two-finger tap, and two- or four-finger pinches. A two-finger pinch only counts on the bare desktop in Direct touch, so pinching to zoom in an app still works. Each one can open the DD Menu, the keyboard, the start menu, the Overview or the app drawer, switch touch mode, show the desktop, minimize all windows, switch to the last window, go back, move or resize a window, maximize, minimize, snap, go full screen or close a window.
 
 > **Tip:** Three fingers down used to minimize every window. Since build 1134 it minimizes only the front window, which squashes into its taskbar button. If you prefer the old way, pick **Minimize all windows** for that gesture. It minimizes everything, and the same swipe brings it all back.
 
