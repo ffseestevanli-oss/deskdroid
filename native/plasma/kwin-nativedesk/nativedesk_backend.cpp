@@ -1417,6 +1417,8 @@ void NativeDeskBackend::readMessages()
                 sleepWindows(m.action.action == NDESK_ACTION_SLEEP);
             } else if (m.action.action == NDESK_ACTION_WINDOW_MINIMIZE) {
                 minimizeFront();
+            } else if (m.action.action == NDESK_ACTION_WINDOW_CLOSE) {
+                closeFront();
             } else if (m.action.action == NDESK_ACTION_MINIMIZE_ALL) {
                 minimizeAll();
             } else if (m.action.action >= NDESK_ACTION_WINDOW_MAXIMIZE && m.action.action <= NDESK_ACTION_WINDOW_CLOSE) {
@@ -1489,25 +1491,46 @@ static bool minimizableOnScreen(Window *w)
         && w->isOnCurrentActivity() && !w->isLockScreen() && !w->isInputMethod();
 }
 
-// The front window: the one in use, else the topmost one (the desktop or a panel had focus).
+// The front window that fits: the one in use, else the topmost one (the desktop or a panel had focus).
+static Window *frontWindow(bool (*fits)(Window *))
+{
+    Window *front = workspace()->activeWindow();
+    if (fits(front)) {
+        return front;
+    }
+    const auto &stack = workspace()->stackingOrder();
+    for (auto it = stack.crbegin(); it != stack.crend(); ++it) {
+        if (fits(*it)) {
+            return *it;
+        }
+    }
+    return nullptr;
+}
+
 void NativeDeskBackend::minimizeFront()
 {
     if (!workspace()) {
         return;
     }
-    Window *front = workspace()->activeWindow();
-    if (!minimizableOnScreen(front)) {
-        front = nullptr;
-        const auto &stack = workspace()->stackingOrder();
-        for (auto it = stack.crbegin(); it != stack.crend(); ++it) {
-            if (minimizableOnScreen(*it)) {
-                front = *it;
-                break;
-            }
-        }
-    }
-    if (front) {
+    if (Window *front = frontWindow(minimizableOnScreen)) {
         front->setMinimized(true);
+    }
+}
+
+// A gesture (three fingers pinched, by default): the front window closes, as
+// its close button would (an app may still ask to save first).
+void NativeDeskBackend::closeFront()
+{
+    if (!workspace()) {
+        return;
+    }
+    Window *front = frontWindow([](Window *w) {
+        return w && !w->isDeleted() && w->isClient() && (w->isNormalWindow() || w->isDialog()) && w->isCloseable()
+            && !w->isMinimized() && !w->isHiddenByShowDesktop() && !w->isHidden() && w->isOnCurrentDesktop()
+            && w->isOnCurrentActivity() && !w->isLockScreen() && !w->isInputMethod();
+    });
+    if (front) {
+        front->closeWindow();
     }
 }
 

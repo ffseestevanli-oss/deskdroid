@@ -154,7 +154,7 @@ enum ndesk_action {
     NDESK_ACTION_WINDOW_TILE_TOP = 12,
     NDESK_ACTION_WINDOW_TILE_BOTTOM = 13,
     NDESK_ACTION_WINDOW_FULLSCREEN = 14,
-    NDESK_ACTION_WINDOW_CLOSE = 15,
+    NDESK_ACTION_WINDOW_CLOSE = 15,      /* the front window, as minimize picks it */
     /* The phone asleep (SleepMode) and awake again: KWin tells every window it
      * is suspended, as it does for a minimized one, without moving it. */
     NDESK_ACTION_SLEEP = 16,
