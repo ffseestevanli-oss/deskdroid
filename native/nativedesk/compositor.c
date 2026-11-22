@@ -75,7 +75,7 @@ struct client {
 };
 
 struct input {
-    enum { IN_POINTER, IN_KEY, IN_SCROLL, IN_TEXT, IN_TOUCH } type;
+    enum { IN_POINTER, IN_KEY, IN_SCROLL, IN_TEXT, IN_TOUCH, IN_RELATIVE } type;
     float x, y;     /* pointer position, or scroll amount */
     int buttons;    /* or, scrolling: 1 for wheel steps */
     int keycode, unicode, down; /* IN_TOUCH: keycode the NDESK_TOUCH_* kind, unicode the finger */
@@ -608,6 +608,23 @@ static void handle_touch(const struct input *in)
 
 static void handle_input(const struct input *in)
 {
+    if (in->type == IN_RELATIVE) {
+        /* The game controls' mouse: a desktop takes it as relative motion. The
+         * position follows, so a SCROLL afterwards happens where the cursor is. */
+        if (C.screen_w) {
+            const float x = C.px + in->x, y = C.py + in->y, w = (float)C.screen_w - 1, h = (float)C.screen_h - 1;
+            C.px = x < 0 ? 0 : x > w ? w : x;
+            C.py = y < 0 ? 0 : y > h ? h : y;
+        }
+        C.buttons = in->buttons;
+        for (int i = 0; i < MAX_CLIENTS; i++) {
+            struct client *cl = C.clients[i];
+            if (!cl || !cl->desktop) continue;
+            struct ndesk_msg m = { .op = NDESK_RELATIVE, .relative = { in->x, in->y, (uint32_t)in->buttons } };
+            send_msg(cl, &m);
+        }
+        return;
+    }
     if (in->type == IN_TOUCH) {
         handle_touch(in);
         return;
@@ -1116,7 +1133,12 @@ static void queue(struct input in)
         usleep(2000);
         pthread_mutex_lock(&C.lock);
     }
-    if (C.n_input < INPUT_QUEUE) C.input[C.n_input++] = in;
+    /* Mouse look: moves with the same buttons add up while the loop is busy. */
+    if (in.type == IN_RELATIVE && C.n_input > 0 && C.input[C.n_input - 1].type == IN_RELATIVE &&
+            C.input[C.n_input - 1].buttons == in.buttons) {
+        C.input[C.n_input - 1].x += in.x;
+        C.input[C.n_input - 1].y += in.y;
+    } else if (C.n_input < INPUT_QUEUE) C.input[C.n_input++] = in;
     else if (in.type == IN_POINTER) C.input[INPUT_QUEUE - 1] = in; /* keep the latest position */
     pthread_mutex_unlock(&C.lock);
     wake();
@@ -1127,6 +1149,14 @@ Java_io_deskdroid_app_NativeDesk_nativePointerRaw(JNIEnv *env, jclass cls, jfloa
 {
     (void)env; (void)cls;
     queue((struct input){ .type = IN_POINTER, .x = x, .y = y, .buttons = buttons });
+}
+
+/* The game controls' look area: the mouse moved by dx, dy screen pixels, with these buttons held. */
+JNIEXPORT void JNICALL
+Java_io_deskdroid_app_NativeDesk_nativeRelative(JNIEnv *env, jclass cls, jfloat dx, jfloat dy, jint buttons)
+{
+    (void)env; (void)cls;
+    queue((struct input){ .type = IN_RELATIVE, .x = dx, .y = dy, .buttons = buttons });
 }
 
 JNIEXPORT void JNICALL

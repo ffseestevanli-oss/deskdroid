@@ -45,6 +45,8 @@ private const val SWIPE_MS = 500L // a swipe in from an edge or corner is clear 
 private const val THREE_DOWN_MS = 250L // a three-finger tap's third finger lands this soon after the first
 private const val THREE_TAP_MS = 500L // and all three are up again this soon
 private const val THREE_HOLD_MS = 450L // three fingers resting this long: the three-finger hold (grab a window)
+private const val THUMBS_MS = 500L // two thumbs landing this close together in the bottom corners: maybe the game controls' swipe
+private const val THUMBS_DP = 40f // both moving up this far: the game controls come up
 private const val THREE_SWIPE_DP = 48f // three fingers moving this far together: a three-finger swipe
 private const val TWO_DOWN_MS = 150L // a two-finger tap's (or scroll's) second finger lands this soon after the first
 private const val TWO_TAP_MS = 400L // and both are up again this soon
@@ -81,6 +83,13 @@ object NativeDesk {
     @JvmStatic external fun nativeStart(surface: Surface): Boolean
     @JvmStatic external fun nativeStop()
     @JvmStatic external fun nativePointerRaw(x: Float, y: Float, buttons: Int)
+    /**
+     * The game controls' mouse (GameOverlay): moved by dx, dy screen pixels
+     * with these buttons held (bit 1 left, 2 right, 4 middle). KWin gets it
+     * as relative motion, which games that lock the pointer (first-person
+     * mouse look) see; nativePointer's absolute positions never turned them.
+     */
+    @JvmStatic external fun nativeRelative(dx: Float, dy: Float, buttons: Int)
     @JvmStatic external fun nativeKey(keycode: Int, unicode: Int, down: Boolean)
     /** Text from the phone's keyboard for the focused field (protocol.h's TEXT), in UTF-8. */
     @JvmStatic external fun nativeText(kind: Int, utf8: ByteArray, cursor: Int)
@@ -913,6 +922,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
             addView(stats, FrameLayout.LayoutParams(-2, -2))
             buildBarGlass().forEach { addView(it) }
+            addView(gameOverlay, FrameLayout.LayoutParams(-1, -1))
             addView(buildAppDrawer(), FrameLayout.LayoutParams(-1, -1))
             addView(buildMenu(), FrameLayout.LayoutParams(-1, -1))
         })
@@ -2479,7 +2489,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // Keys held when the keyboard moves elsewhere would otherwise stay down in the desktop.
-        if (!hasFocus) NativeDesk.releaseKeys()
+        if (!hasFocus) { NativeDesk.releaseKeys(); gameOverlay.releaseAll() }
         // Android shows its clipboard to focused windows only: a copy made in another app meanwhile.
         if (hasFocus && NativeDesk.running) SharedClipboard.focused()
         // The monitor's window took the focus: the mouse is the desktop's
@@ -2860,6 +2870,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val actions = listOfNotNull(
             ui.tile("Apps", P.PURPLE) { showAppDrawer(page = 0) }.takeIf { Gestures.switch(Gestures.APP_DRAWER_ON) },
             ui.tile("Keyboard", P.CYAN) { showMenu(false); toggleKeyboard() },
+            ui.tile("Game controls", P.PINK) { showMenu(false); if (started) gameOverlay.show() },
             // Agora, the desktop's own Software app (the phone-side store had fallen behind it).
             ui.tile("Agora (Software)", P.GREEN) { showMenu(false); NativeDesk.openAgora(this@NativeDeskActivity) },
         )
@@ -3016,6 +3027,89 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     // Two fingers landing together, when the two-finger tap has an action: held
     // back until they lift (the tap: the desktop gets a cancel) or move or stay
     // (not a tap: the desktop gets the touch as it happened, a scroll or pinch).
+    // ---- Game controls (GameControls.kt): an on-screen gamepad over the
+    // desktop. Two thumbs swiped up together from the bottom corners bring it
+    // up (as if pushing two thumbsticks), three fingers swiped down put it
+    // away (GameOverlay sees those itself, so that gesture's own action, such
+    // as minimizing the window, doesn't happen meanwhile).
+    private val gameOverlay by lazy {
+        GameOverlay(this, object : GameOverlay.Actions {
+            override fun keyboard() = toggleKeyboard()
+            override fun hidden() {}
+            override fun deskOrigin(): Pair<Float, Float> {
+                val at = IntArray(2); surfaceView.getLocationInWindow(at)
+                return Pair(at[0].toFloat(), at[1].toFloat())
+            }
+        })
+    }
+    // 0 nothing, 1 a thumb landed in a bottom corner, 2 and the other in the
+    // other corner (the touch is ours), 3 done: the rest of the touch ignored.
+    private var thumbs = 0
+    private var thumbsAt = 0L
+    private val thumbStart = HashMap<Int, android.graphics.PointF>()
+
+    /** Which bottom corner (-1 left, 1 right) pointer i landed in, else 0. */
+    private fun thumbCorner(e: MotionEvent, i: Int): Int {
+        val v = window.decorView
+        if (e.getY(i) < v.height * 0.72f) return 0
+        return if (e.getX(i) < v.width * 0.3f) -1 else if (e.getX(i) > v.width * 0.7f) 1 else 0
+    }
+
+    /** The two-thumb swipe up: true while it has the touch. */
+    private fun twoThumbs(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                thumbs = 0
+                thumbStart.clear()
+                if (!started || gameOverlay.active || menu.visibility == android.view.View.VISIBLE || appDrawerOpen ||
+                    thumbCorner(e, 0) == 0) return false
+                thumbs = 1
+                thumbsAt = e.eventTime
+                thumbStart[e.getPointerId(0)] = android.graphics.PointF(e.getX(0), e.getY(0))
+                return false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (thumbs == 1) {
+                val i = e.actionIndex
+                val first = thumbStart.values.first()
+                val firstCorner = if (first.x < window.decorView.width / 2) -1 else 1
+                if (e.pointerCount != 2 || e.eventTime - thumbsAt > THUMBS_MS || thumbCorner(e, i) != -firstCorner) { thumbs = 0; return false }
+                thumbs = 2
+                thumbStart[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
+                // The touch is the gesture's now: whatever started with the first thumb stops.
+                main.removeCallbacks(releaseHeld)
+                main.removeCallbacks(threeHold)
+                held.forEach { it.recycle() }; held.clear()
+                hideCornerBars()
+                val cancel = MotionEvent.obtain(e)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+                hold = -1
+                return true
+            }
+        }
+        if (thumbs < 2) {
+            if (e.pointerCount > 2) thumbs = 0
+            return false
+        }
+        val end = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+        if (thumbs == 2 && e.actionMasked == MotionEvent.ACTION_MOVE && e.pointerCount == 2) {
+            var up = 0
+            for (i in 0 until 2) {
+                val p = thumbStart[e.getPointerId(i)] ?: continue
+                val dy = p.y - e.getY(i)
+                if (dy > dp(THUMBS_DP) && dy > abs(e.getX(i) - p.x)) up++
+            }
+            if (up == 2) {
+                thumbs = 3
+                gameOverlay.show()
+                surfaceView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            }
+        }
+        if (end) { thumbs = 0; hold = 0 }
+        return true
+    }
+
     private var hold = 0 // 0 passing through, 1 maybe an edge swipe, 2 maybe a two-finger tap, 3 three fingers down, 4 the app drawer following the finger, -1 gesture done (rest of the touch ignored)
     private var holdZone = ""
     private var downX = 0f
@@ -3044,6 +3138,12 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) return super.dispatchTouchEvent(e)
+        if (twoThumbs(e)) return true
+        // The game controls take every touch while they're up (the DD menu and the app drawer aside).
+        if (gameOverlay.active) {
+            if (menu.visibility != android.view.View.VISIBLE && !appDrawerOpen) return gameOverlay.handle(e)
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) gameOverlay.releaseAll()
+        }
         val act = e.actionMasked
         if (act == MotionEvent.ACTION_DOWN) {
             NativeDesk.touched = -1 // KWin says what this finger lands on (onTouched)
@@ -3421,7 +3521,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (started) { MonitorOverlay.replaced(); tookSurface(); NativeDesk.nativeResized(); main.post(tick) }
         }
     }
-    override fun onPause() { super.onPause(); inFront = false; main.removeCallbacks(refreshBarGlass) }
+    override fun onPause() { super.onPause(); inFront = false; main.removeCallbacks(refreshBarGlass); gameOverlay.releaseAll() }
 
     /** The phone's window while the desktop is on a monitor that's still plugged in. */
     private fun monitorHasDesktop() =

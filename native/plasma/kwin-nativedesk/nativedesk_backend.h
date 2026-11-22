@@ -84,6 +84,8 @@ public:
     bool isLidSwitch() const override;
 
     void pointer(const QPointF &pos, uint32_t buttons);
+    // The game controls' mouse: moved by delta (logical pixels), with these buttons.
+    void relative(const QPointF &delta, uint32_t buttons);
     void scroll(qreal dx, qreal dy, bool wheel);
     // One finger's change (NDESK_TOUCH_*), in logical pixels.
     void touch(uint32_t kind, int32_t id, const QPointF &pos);
@@ -91,6 +93,7 @@ public:
 
 private:
     void evdevKey(uint32_t key, bool down);
+    void pointerButtons(uint32_t buttons, std::chrono::microseconds time);
 
     const bool m_keyboard;
     const bool m_touch;
