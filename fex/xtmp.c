@@ -224,6 +224,8 @@ static void tcp_record(int s, const struct sockaddr *to) {
     int fd = real_open_(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (fd >= 0) {
         int n = snprintf(line, sizeof line, "%d %lu %u %u %d\n", (int)getpid(), (unsigned long)st.st_ino, lport, rport, v6 ? 6 : 4);
+        static int said;
+        if (said < 4) { said++; tlog("tcp: noted this program's connection from port %u to %u on this device (inode %lu)", lport, rport, (unsigned long)st.st_ino); }
         if (write(fd, line, n) < 0) {}
         close(fd);
     }
@@ -438,7 +440,8 @@ static const struct sockaddr *map_addr(const struct sockaddr *a, socklen_t *len,
 }
 
 static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, int r);
-EXPORT int bind(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, bind, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("bind", a, l, r); return r; }
+static int diag_peer(int fd);
+EXPORT int bind(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, bind, int, const struct sockaddr *, socklen_t); if (a && a->sa_family == AF_NETLINK && diag_peer(s) >= 0) return 0; a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("bind", a, l, r); return r; }
 /* accept is one of the calls Android blocks (accept4 isn't): asked for as
  * accept4, with the first few noted for Steam's programs. */
 EXPORT int accept(int s, struct sockaddr *a, socklen_t *l) {
@@ -455,10 +458,247 @@ static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, i
     if (u->sun_path[0]) tlog("%s %.*s: %s", what, n, u->sun_path, ERRSTR(r != 0 && errno != EINPROGRESS));
     else tlog("%s @%.*s: %s", what, n - 1, u->sun_path + 1, ERRSTR(r != 0 && errno != EINPROGRESS));
 }
+/*
+ * sock_diag. Build 1138's log shows Steam's client never opening
+ * /proc/net/tcp before it turns its interface's connection away: the other
+ * way a Linux program finds out whose a TCP connection is, is to ask the
+ * kernel over a netlink socket (NETLINK_SOCK_DIAG, inet_diag), and Android
+ * lets no app make one. So for Steam's programs that socket is one end of a
+ * socket pair here, and what is sent to it is answered from the table these
+ * programs keep (tcp-own, above): one connection by its ports, or all of them.
+ */
+#include <linux/inet_diag.h>
+#include <linux/netlink.h>
+#include <linux/sock_diag.h>
+struct tcp_rec { int pid, fam; unsigned long ino; unsigned lport, rport; };
+static int tcp_load(struct tcp_rec *o, int max) {
+    const char *t = tmp_dir();
+    char p[PATH_MAX];
+    int n = 0;
+    if (!t) return 0;
+    snprintf(p, sizeof p, "%s/tcp-own", t);
+    static DIR *(*rod)(const char *);
+    if (!rod) rod = (DIR *(*)(const char *))dlsym(RTLD_NEXT, "opendir");
+    DIR *d = rod ? rod(p) : NULL;
+    struct dirent *de;
+    while (d && n < max && (de = readdir(d))) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char f[PATH_MAX], rec[96];
+        snprintf(f, sizeof f, "%s/%s", p, de->d_name);
+        int fd = real_open_(f, O_RDONLY | O_CLOEXEC, 0);
+        if (fd < 0) continue;
+        ssize_t k = read(fd, rec, sizeof rec - 1);
+        close(fd);
+        rec[k > 0 ? k : 0] = 0;
+        if (sscanf(rec, "%d %lu %u %u %d", &o[n].pid, &o[n].ino, &o[n].lport, &o[n].rport, &o[n].fam) != 5) continue;
+        if (kill(o[n].pid, 0) != 0 && errno == ESRCH) { unlink(f); continue; }
+        n++;
+    }
+    if (d) closedir(d);
+    return n;
+}
+static struct { int fd, peer; } diag[8];
+static int diag_n;
+static pthread_mutex_t diag_lock = PTHREAD_MUTEX_INITIALIZER;
+static int diag_peer(int fd) {
+    if (!diag_n || fd < 0) return -1;
+    int r = -1;
+    pthread_mutex_lock(&diag_lock);
+    for (int i = 0; i < 8; i++) if (diag[i].peer >= 0 && diag[i].fd == fd && diag[i].peer != 0) r = diag[i].peer;
+    pthread_mutex_unlock(&diag_lock);
+    return r;
+}
+static int diag_put(struct nlmsghdr *h, const struct nlmsghdr *q, const struct tcp_rec *r, const struct inet_diag_req_v2 *req, int multi) {
+    struct inet_diag_msg *m = NLMSG_DATA(h);
+    memset(h, 0, NLMSG_SPACE(sizeof *m));
+    h->nlmsg_len = NLMSG_LENGTH(sizeof *m);
+    h->nlmsg_type = SOCK_DIAG_BY_FAMILY;
+    h->nlmsg_flags = multi ? NLM_F_MULTI : 0;
+    h->nlmsg_seq = q->nlmsg_seq;
+    h->nlmsg_pid = q->nlmsg_pid;
+    m->idiag_family = req->sdiag_family == AF_INET6 ? AF_INET6 : AF_INET;
+    m->idiag_state = 1;   /* established */
+    m->id.idiag_sport = htons(r->lport);
+    m->id.idiag_dport = htons(r->rport);
+    if (m->idiag_family == AF_INET6) {
+        m->id.idiag_src[2] = m->id.idiag_dst[2] = htonl(0xffff);
+        m->id.idiag_src[3] = m->id.idiag_dst[3] = htonl(0x7f000001);
+    } else m->id.idiag_src[0] = m->id.idiag_dst[0] = htonl(0x7f000001);
+    m->id.idiag_cookie[0] = (unsigned)r->ino;
+    m->idiag_uid = getuid();
+    m->idiag_inode = (unsigned)r->ino;
+    return NLMSG_SPACE(sizeof *m);
+}
+static void diag_answer(int peer, const void *buf, size_t len) {
+    static ssize_t (*rsend)(int, const void *, size_t, int);
+    if (!rsend) rsend = (ssize_t (*)(int, const void *, size_t, int))dlsym(RTLD_NEXT, "send");
+    const struct nlmsghdr *q = buf;
+    static int said;
+    if (!rsend || len < sizeof *q) return;
+    char out[8192];
+    int n = 0;
+    struct tcp_rec rec[48];
+    if (q->nlmsg_type != SOCK_DIAG_BY_FAMILY || q->nlmsg_len < NLMSG_LENGTH(sizeof(struct inet_diag_req_v2)) || q->nlmsg_len > len) {
+        struct nlmsghdr *h = (struct nlmsghdr *)out;
+        struct nlmsgerr *e = NLMSG_DATA(h);
+        memset(out, 0, NLMSG_SPACE(sizeof *e));
+        h->nlmsg_len = NLMSG_LENGTH(sizeof *e);
+        h->nlmsg_type = NLMSG_ERROR;
+        h->nlmsg_seq = q->nlmsg_seq;
+        e->error = -EOPNOTSUPP;
+        e->msg = *q;
+        if (said < 16) { said++; tlog("sock_diag: a request of type %d, %u bytes: not one this answers", q->nlmsg_type, (unsigned)len); }
+        rsend(peer, out, h->nlmsg_len, MSG_DONTWAIT | MSG_NOSIGNAL);
+        return;
+    }
+    const struct inet_diag_req_v2 *req = NLMSG_DATA(q);
+    unsigned sport = ntohs(req->id.idiag_sport), dport = ntohs(req->id.idiag_dport);
+    int have = tcp_load(rec, 48), dump = (q->nlmsg_flags & NLM_F_DUMP) != 0, sent = 0;
+    for (int i = 0; i < have && n < (int)sizeof out - 256; i++) {
+        if (!dump) {
+            int same = rec[i].lport == sport && (!dport || rec[i].rport == dport);
+            int other = rec[i].lport == dport && rec[i].rport == sport;   /* asked from the accepting end */
+            if (!same && !other) continue;
+        }
+        n += diag_put((struct nlmsghdr *)(out + n), q, &rec[i], req, dump);
+        sent++;
+        if (said < 16) tlog("sock_diag: answered with port %u to %u, inode %lu, of process %d", rec[i].lport, rec[i].rport, rec[i].ino, rec[i].pid);
+        if (!dump) break;
+    }
+    if (dump) {
+        struct nlmsghdr *h = (struct nlmsghdr *)(out + n);
+        memset(h, 0, NLMSG_SPACE(sizeof(int)));
+        h->nlmsg_len = NLMSG_LENGTH(sizeof(int));
+        h->nlmsg_type = NLMSG_DONE;
+        h->nlmsg_flags = NLM_F_MULTI;
+        h->nlmsg_seq = q->nlmsg_seq;
+        h->nlmsg_pid = q->nlmsg_pid;
+        n += NLMSG_SPACE(sizeof(int));
+    } else if (!sent) {
+        struct nlmsghdr *h = (struct nlmsghdr *)out;
+        struct nlmsgerr *e = NLMSG_DATA(h);
+        memset(out, 0, NLMSG_SPACE(sizeof *e));
+        h->nlmsg_len = NLMSG_LENGTH(sizeof *e);
+        h->nlmsg_type = NLMSG_ERROR;
+        h->nlmsg_seq = q->nlmsg_seq;
+        h->nlmsg_pid = q->nlmsg_pid;
+        e->error = -ENOENT;
+        e->msg = *q;
+        n = h->nlmsg_len;
+    }
+    if (said < 16) {
+        said++;
+        tlog("sock_diag: asked%s for family %d, protocol %d, states %#x, extensions %#x, port %u to %u, addresses %08x to %08x, flags %#x: %d of %d noted connection(s)",
+             dump ? " for all" : "", req->sdiag_family, req->sdiag_protocol, req->idiag_states, req->idiag_ext, sport, dport,
+             (unsigned)ntohl(req->id.idiag_src[0]), (unsigned)ntohl(req->id.idiag_dst[0]), q->nlmsg_flags, sent, have);
+    }
+    rsend(peer, out, n, MSG_DONTWAIT | MSG_NOSIGNAL);
+}
+EXPORT ssize_t send(int s, const void *b, size_t n, int f) {
+    int p = diag_peer(s);
+    if (p >= 0) { diag_answer(p, b, n); return (ssize_t)n; }
+    REAL(ssize_t, send, int, const void *, size_t, int);
+    return real(s, b, n, f);
+}
+EXPORT ssize_t sendto(int s, const void *b, size_t n, int f, const struct sockaddr *a, socklen_t l) {
+    int p = diag_peer(s);
+    if (p >= 0) { diag_answer(p, b, n); return (ssize_t)n; }
+    REAL(ssize_t, sendto, int, const void *, size_t, int, const struct sockaddr *, socklen_t);
+    return real(s, b, n, f, a, l);
+}
+EXPORT ssize_t sendmsg(int s, const struct msghdr *m, int f) {
+    int p = diag_peer(s);
+    if (p >= 0 && m) {
+        char buf[4096];
+        size_t n = 0;
+        for (size_t i = 0; i < m->msg_iovlen && n < sizeof buf; i++) {
+            size_t k = m->msg_iov[i].iov_len < sizeof buf - n ? m->msg_iov[i].iov_len : sizeof buf - n;
+            memcpy(buf + n, m->msg_iov[i].iov_base, k);
+            n += k;
+        }
+        diag_answer(p, buf, n);
+        return (ssize_t)n;
+    }
+    REAL(ssize_t, sendmsg, int, const struct msghdr *, int);
+    return real(s, m, f);
+}
+EXPORT ssize_t recvmsg(int s, struct msghdr *m, int f) {
+    REAL(ssize_t, recvmsg, int, struct msghdr *, int);
+    void *name = m ? m->msg_name : NULL;
+    socklen_t cap = m ? m->msg_namelen : 0;
+    ssize_t r = real(s, m, f);
+    if (r >= 0 && name && cap >= sizeof(struct sockaddr_nl) && diag_peer(s) >= 0) {
+        struct sockaddr_nl nl;
+        memset(&nl, 0, sizeof nl);
+        nl.nl_family = AF_NETLINK;
+        memcpy(name, &nl, sizeof nl);
+        m->msg_namelen = sizeof nl;
+    }
+    return r;
+}
+EXPORT ssize_t recvfrom(int s, void *b, size_t n, int f, struct sockaddr *a, socklen_t *l) {
+    REAL(ssize_t, recvfrom, int, void *, size_t, int, struct sockaddr *, socklen_t *);
+    socklen_t cap = a && l ? *l : 0;
+    ssize_t r = real(s, b, n, f, a, l);
+    if (r >= 0 && cap >= sizeof(struct sockaddr_nl) && diag_peer(s) >= 0) {
+        struct sockaddr_nl nl;
+        memset(&nl, 0, sizeof nl);
+        nl.nl_family = AF_NETLINK;
+        memcpy(a, &nl, sizeof nl);
+        *l = sizeof nl;
+    }
+    return r;
+}
+EXPORT int getsockname(int s, struct sockaddr *a, socklen_t *l) {
+    if (a && l && *l >= sizeof(struct sockaddr_nl) && diag_peer(s) >= 0) {
+        struct sockaddr_nl nl;
+        memset(&nl, 0, sizeof nl);
+        nl.nl_family = AF_NETLINK;
+        nl.nl_pid = (unsigned)getpid();
+        memcpy(a, &nl, sizeof nl);
+        *l = sizeof nl;
+        return 0;
+    }
+    REAL(int, getsockname, int, struct sockaddr *, socklen_t *);
+    return real(s, a, l);
+}
+EXPORT int setsockopt(int s, int lv, int o, const void *v, socklen_t l) {
+    REAL(int, setsockopt, int, int, int, const void *, socklen_t);
+    int r = real(s, lv, o, v, l);
+    if (r != 0 && diag_peer(s) >= 0) return 0;   /* netlink's own options */
+    return r;
+}
+EXPORT int close(int fd) {
+    REAL(int, close, int);
+    if (diag_n) {
+        int peer = -1;
+        pthread_mutex_lock(&diag_lock);
+        for (int i = 0; i < 8; i++) if (diag[i].peer > 0 && diag[i].fd == fd) { peer = diag[i].peer; diag[i].peer = 0; diag[i].fd = -1; diag_n--; }
+        pthread_mutex_unlock(&diag_lock);
+        if (peer >= 0) real(peer);
+    }
+    return real(fd);
+}
 EXPORT int socket(int d, int t, int pr) {
     REAL(int, socket, int, int, int);
+    if (d == AF_NETLINK && pr == NETLINK_SOCK_DIAG && trace_on) {
+        static int (*rpair)(int, int, int, int[2]);
+        if (!rpair) rpair = (int (*)(int, int, int, int[2]))dlsym(RTLD_NEXT, "socketpair");
+        int sv[2], slot = -1;
+        if (rpair && rpair(AF_UNIX, SOCK_DGRAM | (t & (SOCK_CLOEXEC | SOCK_NONBLOCK)), 0, sv) == 0) {
+            pthread_mutex_lock(&diag_lock);
+            for (int i = 0; i < 8 && slot < 0; i++) if (diag[i].peer <= 0) slot = i;
+            if (slot >= 0) { diag[slot].fd = sv[0]; diag[slot].peer = sv[1]; diag_n++; }
+            pthread_mutex_unlock(&diag_lock);
+            static int said;
+            if (said < 6) { said++; tlog("socket: netlink sock_diag: Android has none for apps; answered here (%d)", slot); }
+            if (slot >= 0) return sv[0];
+            close(sv[0]);
+            close(sv[1]);
+        }
+    }
     int r = real(d, t, pr);
-    if (d == AF_NETLINK) { static int said; if (said < 4) { said++; tlog("socket: netlink, protocol %d: %s", pr, r < 0 ? strerror(errno) : "ok"); } }
+    if (d == AF_NETLINK) { static unsigned said; if (pr >= 0 && pr < 32 && !(said & (1u << pr))) { said |= 1u << pr; tlog("socket: netlink, protocol %d: %s", pr, r < 0 ? strerror(errno) : "ok"); } }
     return r;
 }
 EXPORT int connect(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, connect, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("connect", a, l, r); if (a && (a->sa_family == AF_INET || a->sa_family == AF_INET6) && (r == 0 || errno == EINPROGRESS)) tcp_record(s, a); return r; }
