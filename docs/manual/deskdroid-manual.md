@@ -288,7 +288,7 @@ x86-64 programs run on your ARM phone. ddmask hands x86-64 Linux programs to Box
 
 ### Etherium
 
-Etherium is DeskDroid's own build of Firefox. It has no Mozilla account or Sync and less data collection, and its sound plays through the desktop's sound server so your effects hear it. It supports WebGPU and shows what's playing to Bluetooth devices. Install it from Agora's DeskDroid Repo.
+Etherium is DeskDroid's own build of Firefox. It has no Mozilla account or Sync and less data collection, and its sound plays through the desktop's sound server so your effects hear it. It supports WebGPU and shows what's playing to Bluetooth devices. Install it from Agora's DeskDroid Repo. In Direct touch, swipe a page sideways with one finger for Back (right) and Forward (left), and pull a page that's at its top down to refresh; both can be turned off in **System Settings › Gestures › Edge Swipes**.
 
 ### Sasha
 
