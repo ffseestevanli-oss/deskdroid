@@ -325,6 +325,9 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
           rm -rf "$WORK/ff" && mkdir -p "$WORK/ff" && tar xf "$DESKDROID_FIREFOX" -C "$WORK/ff"
           cp -a "$WORK/ff/$(ls "$WORK/ff" | head -1)/." "$P/"
           rm -rf "$WORK/ff"
+          # H.264, HEVC, AAC and MP3 (Facebook, Reddit...): the FFmpeg Firefox
+          # opens by name (native/plasma: firefox_ffmpeg), next to the browser.
+          install -m 644 "$DESKDROID_QT_ANDROID/ffmpeg-firefox/libavcodec.so.61" "$P/libavcodec.so.61"
           # uBlock Origin's policy names the folder the browser lives in.
           [ -e "$P/distribution/policies.json" ] && sed -i \
             "s|/data/data/io.deskdroid.app/files/kwin/firefox/|/data/data/io.deskdroid.app/files/store/apps/firefox/program/|g" \

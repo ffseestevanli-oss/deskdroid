@@ -431,6 +431,30 @@ build_ffmpeg() {
   test -e "$PREFIX/ffmpeg/lib/libavcodec.a"
   test -e "$PREFIX/ffmpeg/lib/libswscale.a"
 }
+# Etherium's (native/firefox) H.264, HEVC, AAC and MP3: Firefox decodes those
+# with the system's FFmpeg, which it opens by name (libavcodec.so.61, from
+# dom/media/platforms/ffmpeg) and finds libavutil's functions through, so
+# FFmpeg 7.1's libavcodec with libavutil in it, its API exported. Its own
+# FFmpeg (ffvpx) has only VP8, VP9, AV1, Opus, Vorbis, FLAC and MP3, so without
+# it Facebook's and Reddit's videos (H.264/AAC) don't play. Not the desktop's
+# FFmpeg above: that one's symbols are hidden, for Qt's plugin.
+build_firefox_ffmpeg() {
+  local s; s="$(unpack https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n7.1.1.tar.gz ffmpeg-7.1.1.tar.gz)"
+  (cd "$s" && ./configure --target-os=android --arch=aarch64 --cpu=armv8-a --enable-cross-compile \
+    --cc="$CC" --nm="$BIN/llvm-nm" --ar="$BIN/llvm-ar" --ranlib="$BIN/llvm-ranlib" --strip="$BIN/llvm-strip" \
+    --enable-static --disable-shared --enable-pic --disable-programs --disable-doc \
+    --disable-avdevice --disable-avformat --disable-avfilter --disable-swresample --disable-swscale --disable-postproc \
+    --disable-network --disable-autodetect --enable-pthreads --disable-everything \
+    --enable-decoder=h264,hevc,aac,aac_fixed,aac_latm,mp3,mp3float --enable-parser=h264,hevc,aac,aac_latm,mpegaudio \
+    && make -j"$JOBS")
+  printf 'LIBAVCODEC_61 {\n  global: av_*; avcodec_*; avutil_*;\n  local: *;\n};\n' > "$WORK/firefox-ffmpeg.ver"
+  rm -rf "$PREFIX/ffmpeg-firefox" && mkdir -p "$PREFIX/ffmpeg-firefox"
+  "$CC" -shared -fPIC -Wl,-soname,libavcodec.so.61 \
+    -Wl,--whole-archive "$s/libavcodec/libavcodec.a" "$s/libavutil/libavutil.a" -Wl,--no-whole-archive \
+    -Wl,--version-script="$WORK/firefox-ffmpeg.ver" -Wl,-Bsymbolic -Wl,--gc-sections \
+    -Wl,-z,max-page-size=16384 -Wl,-z,noexecstack -lm -o "$PREFIX/ffmpeg-firefox/libavcodec.so.61"
+  "$BIN/llvm-nm" -D --defined-only "$PREFIX/ffmpeg-firefox/libavcodec.so.61" | grep -q " av_log_set_level@"
+}
 # Qt Multimedia with FFmpeg's backend only, FFmpeg linked in. Android's
 # backend (MediaPlayer, Android's media service) isn't built, and its plugin
 # from older builds goes. Qt's audio output (OpenSL ES) still asks Android's
@@ -1811,7 +1835,7 @@ inputs_plasmashell() { cat "$HERE"/plasmashell/* "$HERE"/apps/as-library.py "$HE
 ALL=(expat libffi wayland wayland_protocols xkbcommon dbus epoxy lcms2 libdrm libxcvt hwdata
      libdisplay_info freetype fontconfig udev mtdev libevdev libinput xkeyboard_config xorgproto xcb_proto libxau libxcb gbm
      xcb_util xcb_util_renderutil xcb_util_image xcb_util_cursor xcb_util_keysyms xcb_util_wm xtrans libx11 libxfixes xkbcommon_x11
-     qtbase qtdeclarative qtsvg qtshadertools qt5compat qtsensors ffmpeg libintl libsndfile libpulse libogg libvorbis libcanberra ocean_sound_theme qtmultimedia qtspeech qtwayland qttools deskdroid_ahb
+     qtbase qtdeclarative qtsvg qtshadertools qt5compat qtsensors ffmpeg firefox_ffmpeg libintl libsndfile libpulse libogg libvorbis libcanberra ocean_sound_theme qtmultimedia qtspeech qtwayland qttools deskdroid_ahb
      ecm plasma_wayland_protocols kconfig_host karchive kconfig kcoreaddons ki18n kwidgetsaddons kguiaddons kwindowsystem
      kdbusaddons kcolorscheme kidletime kauth kcrash kglobalaccel kpackage kservice kirigami ksvg
      kdecoration kwayland kiconthemes breeze
