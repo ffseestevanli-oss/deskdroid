@@ -1,0 +1,50 @@
+#!/bin/sh
+# deskdroid-lsof: DeskDroid's stand-in for lsof in the x86 system, for the one
+# question Steam's client asks it.
+#
+# The client takes its interface's connection (a websocket to 127.0.0.1) only
+# from its own web helper, and finds out whose it is with
+#   lsof -P -F upnR -i TCP@127.0.0.1:<port>
+# (console_log.txt: "GetIPCConnectionDetails: /bin/lsof ..."). lsof reads the
+# kernel's table of connections, which Android shows no app, so it found
+# nothing ("command failed: 1"), every connection was turned away
+# ("WebUITransport: Connection rejected") and Steam stopped at "Unexpected
+# Transport Error (0x3008)".
+#
+# The x86 programs note their own TCP connections on this device as they make
+# and take them (deskdroid-tmp.so, fex/xtmp.c: $DESKDROID_TMP/tcp-own/, one
+# file each: pid, inode, local port, remote port, family, descriptor, user,
+# end). This answers from those, in lsof's -F layout: for each process p<pid>,
+# R<parent>, u<user>, then n<name> for each connection (as lsof 4.99 prints
+# for these fields: no f line).
+# deskdroid-steam puts it at /usr/bin/lsof; the system's own is lsof.real,
+# and gets any other question.
+spec="" prev=""
+for a in "$@"; do
+  case "$prev" in -i) spec="$a" ;; esac
+  case "$a" in -i?*) spec="${a#-i}" ;; esac
+  prev="$a"
+done
+case "$spec" in
+  [Tt][Cc][Pp]@*:[0-9]*) port="${spec##*:}" ;;
+  *) [ -x "$0.real" ] && exec "$0.real" "$@"; echo "lsof: only -i TCP@host:port is answered here" >&2; exit 1 ;;
+esac
+tmp="${DESKDROID_TMP:-$HOME/.cache/deskdroid-x86-tmp}"
+found=0 last=""
+for f in "$tmp"/tcp-own/*; do
+  [ -f "$f" ] || continue
+  read -r pid ino lport rport fam fd uid end <"$f" 2>/dev/null || continue
+  [ "$lport" = "$port" ] || [ "$rport" = "$port" ] || continue
+  # Gone since (the program, or just this connection): not one to answer with.
+  if [ ! -L "/proc/$pid/fd/$fd" ]; then rm -f "$f"; continue; fi
+  if [ "$pid" != "$last" ]; then
+    parent=0
+    if read -r st <"/proc/$pid/stat" 2>/dev/null; then set -- ${st##*) }; parent=$2; fi
+    printf 'p%s\nR%s\nu%s\n' "$pid" "$parent" "$uid"
+    last="$pid"
+  fi
+  printf 'nlocalhost:%s->localhost:%s\n' "$lport" "$rport"
+  found=$((found + 1))
+done
+printf 'lsof stand-in: %s: %s connection(s)\n' "$spec" "$found" >>"$tmp/deskdroid-tmp-steam.log" 2>/dev/null
+[ "$found" -gt 0 ]

@@ -296,6 +296,17 @@ if [ -d "$X86/rootfs/etc" ] && [ -d "$X86/bin/lib" ]; then
   tl="$HOME/.cache/deskdroid-x86-tmp/deskdroid-tmp-steam.log"
   if [ -f "$tl" ] && [ "$(wc -l <"$tl")" -gt 600 ]; then tail -n 300 "$tl" >"$tl.new" && mv "$tl.new" "$tl"; fi
 fi
+# lsof in the x86 system is DeskDroid's stand-in (bin/lsof: Steam's client asks
+# it whose a connection is, and the real one can't know on Android); the
+# system's own, if it has one, stays beside it as lsof.real.
+if [ -d "$X86/rootfs/usr/bin" ] && [ -f "$X86/bin/lsof" ]; then
+  l="$X86/rootfs/usr/bin/lsof"
+  if ! cmp -s "$X86/bin/lsof" "$l" 2>/dev/null; then
+    if [ -e "$l" ] && ! grep -q deskdroid-lsof "$l" 2>/dev/null; then mv -f "$l" "$l.real"; fi
+    rm -f "$l"
+    cp "$X86/bin/lsof" "$l" && chmod 755 "$l"
+  fi
+fi
 start=$(wc -l <"$LOG")
 x86 run "$@" >>"$LOG" 2>&1
 status=$?
