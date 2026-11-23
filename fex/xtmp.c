@@ -194,7 +194,7 @@ static int real_open_(const char *p, int f, mode_t m) {
     if (!ropen) ropen = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
     return ropen ? ropen(p, f, m) : -1;
 }
-static void tcp_record(int s, const struct sockaddr *to) {
+static void tcp_record(int s, const struct sockaddr *to, int taken) {
     const char *t = tmp_dir();
     int e = errno, v6 = to->sa_family == AF_INET6;
     unsigned rport;
@@ -220,12 +220,13 @@ static void tcp_record(int s, const struct sockaddr *to) {
     char p[PATH_MAX], line[96];
     snprintf(p, sizeof p, "%s/tcp-own", t);
     mkdir(p, 0700);
-    snprintf(p, sizeof p, "%s/tcp-own/%u", t, lport);
+    snprintf(p, sizeof p, "%s/tcp-own/%u-%u", t, lport, rport);
     int fd = real_open_(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (fd >= 0) {
-        int n = snprintf(line, sizeof line, "%d %lu %u %u %d\n", (int)getpid(), (unsigned long)st.st_ino, lport, rport, v6 ? 6 : 4);
+        /* pid, inode, ports, family; then for the lsof stand-in: the descriptor, the user, which end. */
+        int n = snprintf(line, sizeof line, "%d %lu %u %u %d %d %u %s\n", (int)getpid(), (unsigned long)st.st_ino, lport, rport, v6 ? 6 : 4, s, (unsigned)getuid(), taken ? "taken" : "made");
         static int said;
-        if (said < 4) { said++; tlog("tcp: noted this program's connection from port %u to %u on this device (inode %lu)", lport, rport, (unsigned long)st.st_ino); }
+        if (said < 6) { said++; tlog("tcp: noted a connection this program %s, port %u to %u on this device (inode %lu)", taken ? "took" : "made", lport, rport, (unsigned long)st.st_ino); }
         if (write(fd, line, n) < 0) {}
         close(fd);
     }
@@ -442,6 +443,18 @@ static const struct sockaddr *map_addr(const struct sockaddr *a, socklen_t *len,
 static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, int r);
 static int diag_peer(int fd);
 EXPORT int bind(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, bind, int, const struct sockaddr *, socklen_t); if (a && a->sa_family == AF_NETLINK && diag_peer(s) >= 0) return 0; a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("bind", a, l, r); return r; }
+/* A TCP connection taken from this device: noted as the ones made are, for
+ * the lsof stand-in (Steam's client asks lsof for both ends). */
+static void tcp_taken(int s) {
+    struct sockaddr_storage peer;
+    socklen_t pl = sizeof peer;
+    int e = errno;
+    static int (*rpeer)(int, struct sockaddr *, socklen_t *);
+    if (!rpeer) rpeer = (int (*)(int, struct sockaddr *, socklen_t *))dlsym(RTLD_NEXT, "getpeername");
+    if (rpeer && rpeer(s, (struct sockaddr *)&peer, &pl) == 0 && (peer.ss_family == AF_INET || peer.ss_family == AF_INET6))
+        tcp_record(s, (struct sockaddr *)&peer, 1);
+    errno = e;
+}
 /* accept is one of the calls Android blocks (accept4 isn't): asked for as
  * accept4, with the first few noted for Steam's programs. */
 EXPORT int accept(int s, struct sockaddr *a, socklen_t *l) {
@@ -449,6 +462,13 @@ EXPORT int accept(int s, struct sockaddr *a, socklen_t *l) {
     static int noted;
     int r = real(s, a, l, 0);
     if (noted < 6 && (r >= 0 || errno != EAGAIN)) { noted++; tlog("accept on %d: %s", s, r < 0 ? strerror(errno) : "ok"); }
+    if (r >= 0) tcp_taken(r);
+    return r;
+}
+EXPORT int accept4(int s, struct sockaddr *a, socklen_t *l, int f) {
+    REAL(int, accept4, int, struct sockaddr *, socklen_t *, int);
+    int r = real(s, a, l, f);
+    if (r >= 0) tcp_taken(r);
     return r;
 }
 static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, int r) {
@@ -701,7 +721,7 @@ EXPORT int socket(int d, int t, int pr) {
     if (d == AF_NETLINK) { static unsigned said; if (pr >= 0 && pr < 32 && !(said & (1u << pr))) { said |= 1u << pr; tlog("socket: netlink, protocol %d: %s", pr, r < 0 ? strerror(errno) : "ok"); } }
     return r;
 }
-EXPORT int connect(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, connect, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("connect", a, l, r); if (a && (a->sa_family == AF_INET || a->sa_family == AF_INET6) && (r == 0 || errno == EINPROGRESS)) tcp_record(s, a); return r; }
+EXPORT int connect(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, connect, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("connect", a, l, r); if (a && (a->sa_family == AF_INET || a->sa_family == AF_INET6) && (r == 0 || errno == EINPROGRESS)) tcp_record(s, a, 0); return r; }
 
 /* POSIX shared memory and named semaphores: files in $DESKDROID_TMP/shm, as
  * the C library keeps them in /dev/shm ("sem." before a semaphore's name). */
