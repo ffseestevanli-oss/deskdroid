@@ -51,6 +51,12 @@ import kotlin.math.abs
  *   (PhoneTouchpadActivity's APPS button): there it stays open behind the app,
  *   and TOUCHPAD goes back.
  *
+ * Desktop Programs (the Edge Swipes page's desktop_programs switch): after the
+ * phone's own apps, the desktop's programs as Plasma's menu lists them, each
+ * under a small header for its category (Development, Games...), from
+ * DesktopPrograms. Tapping one starts it on the desktop. Listed only while the
+ * desktop is running, and then "Android Apps" heads the phone's apps.
+ *
  * Private Space (Android 15+, listed only while DeskDroid is the home app):
  * locked, it's one header with an Unlock button, which asks Android for the
  * phone's lock screen; unlocked, its apps follow the header, which has Lock
@@ -67,7 +73,9 @@ class PhoneAppDrawer(
     private val desktop: android.view.SurfaceView? = null,
     private val onClose: () -> Unit,
 ) {
-    private class Entry(val label: String, val icon: Drawable?, val info: LauncherActivityInfo, val user: UserHandle)
+    /** An app of the phone ([info] and [user]), or a desktop program ([program]). */
+    private class Entry(val label: String, val icon: Drawable?, val info: LauncherActivityInfo?, val user: UserHandle?,
+                        val program: DesktopPrograms.Program? = null)
 
     /** A profile other than the phone's own: Work, or the Private Space. */
     private class Profile(val user: UserHandle, val private: Boolean, val locked: Boolean, val apps: List<Entry>)
@@ -77,6 +85,8 @@ class PhoneAppDrawer(
         class Apps(val entries: List<Entry>) : Line()
         class Header(val profile: Profile) : Line()
         class Note(val text: String) : Line()
+        /** A heading: a section's ("ANDROID APPS", [big]) or a desktop category's (small). */
+        class Title(val text: String, val big: Boolean) : Line()
     }
 
     private val ui = Ui(activity)
@@ -85,6 +95,7 @@ class PhoneAppDrawer(
     private val main = Handler(Looper.getMainLooper())
     private var personal = listOf<Entry>()
     private var profiles = listOf<Profile>()
+    private var programs = listOf<Entry>()
     private var lines = listOf<Line>()
     private var columns = 4
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
@@ -95,8 +106,8 @@ class PhoneAppDrawer(
         override fun getCount() = lines.size
         override fun getItem(i: Int) = lines[i]
         override fun getItemId(i: Int) = i.toLong()
-        override fun getViewTypeCount() = 3
-        override fun getItemViewType(i: Int) = when (lines[i]) { is Line.Apps -> 0; is Line.Header -> 1; is Line.Note -> 2 }
+        override fun getViewTypeCount() = 4
+        override fun getItemViewType(i: Int) = when (lines[i]) { is Line.Apps -> 0; is Line.Header -> 1; is Line.Note -> 2; is Line.Title -> 3 }
         override fun isEnabled(i: Int) = false // the cells and buttons take their own taps
         override fun getView(i: Int, convert: View?, parent: ViewGroup?): View = when (val l = lines[i]) {
             is Line.Apps -> appRow(convert as? LinearLayout, l.entries)
@@ -105,8 +116,23 @@ class PhoneAppDrawer(
                 gravity = Gravity.CENTER
                 setPadding(dp(16), dp(24), dp(16), dp(24))
             }).apply { text = l.text }
+            is Line.Title -> title(convert as? TextView, l)
         }
     }
+
+    /** A heading in the pager's style, "—  ANDROID APPS  —"; a category's is smaller and dimmer. */
+    private fun title(convert: TextView?, t: Line.Title): View =
+        (convert ?: ui.text("", 11f, Party.MUTED).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+        }).apply {
+            text = "—  ${t.text}  —"
+            textSize = if (t.big) 12f else 10f
+            letterSpacing = if (t.big) 0.14f else 0.1f
+            typeface = Party.chakra(activity, if (t.big) 700 else 400)
+            setTextColor(if (t.big) Party.TEXT_SOFT else Party.DIM)
+            setPadding(dp(16), if (t.big) dp(20) else dp(12), dp(16), if (t.big) dp(6) else dp(2))
+        }
 
     /** A row of up to [columns] app cells. */
     private fun appRow(convert: LinearLayout?, entries: List<Entry>): View {
@@ -122,7 +148,7 @@ class PhoneAppDrawer(
             (cell.getChildAt(0) as ImageView).setImageDrawable(e.icon)
             (cell.getChildAt(1) as TextView).text = e.label
             cell.setOnClickListener { open(e) }
-            cell.setOnLongClickListener { appInfo(e); true }
+            if (e.program == null) cell.setOnLongClickListener { appInfo(e); true } else cell.setOnLongClickListener(null)
         }
         return row
     }
@@ -648,6 +674,8 @@ class PhoneAppDrawer(
 
     private fun load() {
         val withPrivate = Gestures.switch(Gestures.PRIVATE_SPACE)
+        val withDesktop = Gestures.switch(Gestures.DESKTOP_PROGRAMS)
+        val iconPx = dp(52)
         Thread {
             val me = android.os.Process.myUserHandle()
             var mine = listOf<Entry>()
@@ -666,6 +694,12 @@ class PhoneAppDrawer(
             // Work before the Private Space, which is last, as in Launcher3.
             others.sortBy { it.private }
             main.post { personal = mine; profiles = others; build() }
+            // The desktop's programs after: reading their icons takes longer.
+            val desk = if (!withDesktop) emptyList() else
+                runCatching { DesktopPrograms.load(activity.resources, iconPx) }
+                    .onFailure { AppLog.i("Desktop programs: couldn't list them: $it") }.getOrDefault(emptyList())
+                    .map { Entry(it.name, it.icon ?: activity.getDrawable(android.R.drawable.sym_def_app_icon), null, null, it) }
+            main.post { programs = desk; build() }
         }.start()
     }
 
@@ -675,15 +709,26 @@ class PhoneAppDrawer(
         fun rows(entries: List<Entry>) = entries.chunked(columns).forEach { out += Line.Apps(it) }
         if (q.isNotEmpty()) {
             // Search: every app that's open to see (a locked profile's are hidden), A to Z.
-            val found = (personal + profiles.filter { !it.locked }.flatMap { it.apps })
-                .filter { q in it.label.lowercase() }.sortedBy { it.label.lowercase() }
+            val found = (personal + profiles.filter { !it.locked }.flatMap { it.apps } + programs)
+                .filter { q in it.label.lowercase() || (it.program?.words?.lowercase()?.contains(q) ?: false) }
+                .sortedBy { it.label.lowercase() }
             rows(found)
             if (found.isEmpty()) out += Line.Note("No apps match \"${search.text.trim()}\"")
         } else {
+            if (programs.isNotEmpty()) out += Line.Title("ANDROID APPS", true)
             rows(personal)
             for (p in profiles) {
                 out += Line.Header(p)
                 rows(p.apps)
+            }
+            if (programs.isNotEmpty()) {
+                out += Line.Title("DESKTOP PROGRAMS", true)
+                // Categories A to Z, Other last.
+                for ((cat, apps) in programs.groupBy { it.program!!.category }.toSortedMap(
+                        compareBy<String>({ it == DesktopPrograms.OTHER }, { it }))) {
+                    out += Line.Title(cat.uppercase(), false)
+                    rows(apps)
+                }
             }
         }
         lines = out
@@ -715,17 +760,30 @@ class PhoneAppDrawer(
     }
 
     private fun appInfo(e: Entry) {
-        runCatching { launcher.startAppDetailsActivity(e.info.componentName, e.user, null, launchOptions()) }
-            .onFailure { AppLog.i("Phone apps: couldn't show ${e.info.componentName.packageName}'s info: $it") }
+        val info = e.info ?: return
+        val user = e.user ?: return
+        runCatching { launcher.startAppDetailsActivity(info.componentName, user, null, launchOptions()) }
+            .onFailure { AppLog.i("Phone apps: couldn't show ${info.componentName.packageName}'s info: $it") }
     }
 
     private fun open(e: Entry) {
+        e.program?.let { p ->
+            // A desktop program starts on the desktop: off the main thread, as it's a new process.
+            Thread { if (!DesktopPrograms.launch(p)) main.post {
+                android.widget.Toast.makeText(activity, "${p.name} couldn't start", android.widget.Toast.LENGTH_SHORT).show()
+            } }.start()
+            // On the phone's desktop the drawer goes, so its window shows.
+            if (onDesktop) main.postDelayed({ if (isOpen) close() }, 300)
+            return
+        }
+        val info = e.info ?: return
+        val user = e.user ?: return
         // On the screen the drawer is on: the phone's, never the monitor.
         try {
-            launcher.startMainActivity(e.info.componentName, e.user, null, launchOptions())
-            AppLog.i("Phone apps: opened ${e.info.componentName.packageName}")
+            launcher.startMainActivity(info.componentName, user, null, launchOptions())
+            AppLog.i("Phone apps: opened ${info.componentName.packageName}")
         } catch (ex: Exception) {
-            AppLog.i("Phone apps: couldn't open ${e.info.componentName.packageName}: $ex")
+            AppLog.i("Phone apps: couldn't open ${info.componentName.packageName}: $ex")
             return
         }
         // On the desktop, coming back from the app lands on Plasma, not here.

@@ -62,6 +62,8 @@ dependencies {
     // has appcompat as an implementation dependency, so name it here too.
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("org.apache.commons:commons-compress:1.27.1")
+    // The desktop's icons (mostly SVG) in the app drawer's Desktop Programs (DesktopPrograms.kt).
+    implementation("com.caverock:androidsvg-aar:1.4")
     // Native desktop test, stage 2: the Java side of Qt for Android, which
     // QtHost.kt's Qt demo needs (Qt Quick's library registers natives on
     // QtQuickView when it loads). Only in builds made with Qt (native/nativedesk/build.sh).
