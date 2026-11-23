@@ -42,6 +42,14 @@ clean_env() {
   # files go to a folder in the app's files instead.
   export TMPDIR="$HOME/.cache/deskdroid-x86-tmp"
   mkdir -p "$TMPDIR"
+  # By a short name (~/.xt, a link to it). A socket's path may be 107
+  # characters long, and Chromium puts one at
+  # $TMPDIR/.org.chromium.Chromium.XXXXXX/SingletonSocket: under the full
+  # name that is 106 or more, and Steam's web helper stops at Chromium's
+  # CHECK that it fits (SIGTRAP in ProcessSingleton::Create, a second in).
+  if ln -sfn .cache/deskdroid-x86-tmp "$HOME/.xt" 2>/dev/null && [ -d "$HOME/.xt/" ]; then
+    TMPDIR="$HOME/.xt"
+  fi
   # Programs that use /tmp by name (Steam's crash handler stops Steam when it
   # can't make /tmp/dumps) get this folder instead: deskdroid-tmp.so (the
   # source is fex/xtmp.c) maps /tmp to $DESKDROID_TMP in the C library's
