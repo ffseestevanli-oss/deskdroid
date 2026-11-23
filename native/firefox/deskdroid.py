@@ -136,4 +136,18 @@ edit("widget/gtk/nsWindow.cpp",
      'extern "C" void gdk_wayland_window_set_application_id(GdkWindow*, const char*);  // DeskDroid\n'
      "void nsWindow::RefreshWindowClass(void) {\n")
 
+# Touch gestures in Etherium (etherium/touch): swipe sideways for Back and
+# Forward, pull down at the top of a page to refresh. A window actor: its
+# two modules among the browser's actors (moz.build keeps them in order),
+# registered with the others.
+sys.path.insert(0, str(here / "etherium" / "touch"))
+import actor as etherium_touch
+for f in etherium_touch.FILES:
+    shutil.copy(etherium_touch.HERE / f, src / "browser/actors" / f)
+edit("browser/actors/moz.build",
+     '    "EncryptedMediaParent.sys.mjs",\n',
+     '    "EncryptedMediaParent.sys.mjs",\n' + "".join(f'    "{f}",\n' for f in etherium_touch.FILES))
+reg = src / "browser/components/DesktopActorRegistry.sys.mjs"
+reg.write_text(etherium_touch.patch_registry(reg.read_text()))
+
 print("deskdroid changes: applied")

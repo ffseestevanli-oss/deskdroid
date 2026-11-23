@@ -103,6 +103,11 @@ object Gestures {
     const val DRAWER_ANYWHERE = "drawer_anywhere"
     // The desktop's programs as the app drawer's last section, under their categories (DesktopPrograms).
     const val DESKTOP_PROGRAMS = "desktop_programs"
+    // Etherium's own touch gestures, read by the browser itself (native/firefox/etherium/touch), listed
+    // here for the defaults: one finger swiped sideways across a page for Back and Forward, and pulled
+    // down at a page's top to refresh.
+    const val ETHERIUM_SWIPE_NAV = "etherium_swipe_nav"
+    const val ETHERIUM_PULL_REFRESH = "etherium_pull_refresh"
 
     // Enhanced Touchpad Mode (System Settings › Mouse & Touchpad › Touchpad): while one finger
     // rests, another finger's tap clicks and its hold holds the left button; three of its taps
@@ -122,6 +127,8 @@ object Gestures {
         DRAWER_ANYWHERE to true,
         PRIVATE_SPACE to true,
         DESKTOP_PROGRAMS to true,
+        ETHERIUM_SWIPE_NAV to true,
+        ETHERIUM_PULL_REFRESH to true,
     )
 
     // Numbers (the file's numbers), also in System Settings › Gestures (gesturemodule.h's NumberInfo).

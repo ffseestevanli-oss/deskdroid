@@ -62,6 +62,13 @@ public:
                             {QStringLiteral("desktop_programs"), QStringLiteral("Desktop programs in the app drawer"),
                              QStringLiteral("After the phone's apps, the app drawer lists the desktop's programs, as the start menu does, under their categories (Development, Games...). Tap one to start it on the desktop. Search finds them too. Needs the app drawer on."),
                              true},
+                            // Etherium reads these itself (native/firefox/etherium/touch).
+                            {QStringLiteral("etherium_swipe_nav"), QStringLiteral("Etherium: swipe sideways for Back and Forward"),
+                             QStringLiteral("In Direct touch, swipe one finger right across a page for Back, left for Forward, as in a phone's browser. An arrow slides in and lights up once letting go will do it. Something on the page that scrolls or swipes sideways itself (a strip of pictures, a map) keeps the swipe."),
+                             true},
+                            {QStringLiteral("etherium_pull_refresh"), QStringLiteral("Etherium: pull down to refresh"),
+                             QStringLiteral("In Direct touch, pull a page that is already at its top down with one finger to load it again."),
+                             true},
                         },
                         // Numbers (Gestures.kt's numbers).
                         {
