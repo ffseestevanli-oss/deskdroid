@@ -26,6 +26,7 @@
 #include <QPointF>
 #include <QPointer>
 #include <QSize>
+#include <QTimer>
 
 #include <memory>
 
@@ -262,6 +263,12 @@ private:
     // The phone's keyboard is up (portrait): the active window fits above it.
     void updateKeyboardDodge();
     void restoreDodged();
+    // A busy app (Etherium on a heavy page) can miss a resize or answer it
+    // with its old size, which KWin then takes as the window's size: these
+    // check the window got where it was sent, and send it again until it does.
+    void watchDodge(Window *w);
+    void checkDodge();
+    void checkRestore();
     void freeBuffers();
     // The phone's Back: Plasma's edit mode closes if it's on, else Escape.
     void back();
@@ -287,6 +294,19 @@ private:
     QRectF m_dodgeBefore; // where it was
     QRectF m_dodgeRestore; // its own restore geometry, when it was maximized
     int m_dodgeMaximize = 0; // its MaximizeMode then
+    bool m_dodgeByHand = false; // moved or resized by hand while fitted: left alone
+    int m_dodgeTries = 0; // checks since the last resize was sent
+    int m_dodgeResends = 0; // resizes sent again for this keyboard
+    int m_dodgeGood = 0; // checks in a row that found it in place
+    QTimer *m_dodgeTimer = nullptr;
+    QMetaObject::Connection m_dodgeWatch[3]; // the fitted window's signals
+    QPointer<Window> m_restoring; // the window going back where it was
+    QRectF m_restoreGeometry; // where it goes
+    bool m_restoreMaximized = false; // back to maximized (MaximizeFull)
+    int m_restoreTries = 0;
+    int m_restoreGood = 0;
+    QMetaObject::Connection m_restoreWatch;
+    QTimer *m_restoreTimer = nullptr;
     bool m_textInputActive = false;
     int m_textInputPurpose = 0;
     int m_textInputHints = 0;

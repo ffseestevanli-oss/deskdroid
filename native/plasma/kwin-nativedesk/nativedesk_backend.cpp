@@ -1162,6 +1162,40 @@ static bool dodgeable(Window *w)
         && w->isResizable() && !isPlasmoidPopup(w);
 }
 
+// Tiled, maximized, fullscreen, minimized or being dragged: the user (or KWin)
+// put it somewhere else on purpose.
+static bool placedByHand(Window *w)
+{
+    return w->isInteractiveMove() || w->isInteractiveResize() || w->isFullScreen() || w->isMinimized()
+        || w->quickTileMode() != QuickTileMode(QuickTileFlag::None);
+}
+
+// Within a couple of pixels of where it was sent (rounding to whole client
+// pixels, and the scale, can leave it off by one).
+static bool nearRect(const QRectF &a, const QRectF &b)
+{
+    const qreal t = 2;
+    return std::abs(a.left() - b.left()) <= t && std::abs(a.top() - b.top()) <= t
+        && std::abs(a.right() - b.right()) <= t && std::abs(a.bottom() - b.bottom()) <= t;
+}
+
+// Above the keyboard: in place at the top, nothing below the keyboard's edge,
+// and most of the room used (an X11 app that sizes in whole text cells can
+// stop a little short).
+static bool fitsAbove(const QRectF &frame, const QRectF &area)
+{
+    const qreal t = 2;
+    return std::abs(frame.top() - area.top()) <= t && std::abs(frame.left() - area.left()) <= t
+        && frame.bottom() <= area.bottom() + t && frame.right() <= area.right() + t
+        && frame.height() >= area.height() * 0.9 && frame.width() >= area.width() * 0.9;
+}
+
+// How long each check waits, from the last resize sent: quick at first, for an
+// app that answers at once, then further apart for one busy laying out a page.
+static const int kDodgeDelays[] = {80, 150, 250, 400, 600, 900, 1300, 1800, 2500, 3500, 5000};
+static const int kDodgeChecks = int(sizeof(kDodgeDelays) / sizeof(kDodgeDelays[0]));
+static const int kMaxResends = 15;
+
 // While the phone's keyboard is up in portrait, the active window is
 // maximized into the space above it, so what's typed stays in sight; when
 // the keyboard goes (or another window becomes active) it goes back where it
@@ -1203,34 +1237,195 @@ void NativeDeskBackend::updateKeyboardDodge()
     if (m_dodged != target) {
         m_dodged = target;
         m_dodgeBefore = target->moveResizeGeometry();
+        if (m_restoring == target) {
+            // Up again before it got all the way back: where it was going is
+            // where it was, not the size it was stuck at.
+            if (!m_restoreMaximized && target->maximizeMode() == MaximizeRestore) {
+                m_dodgeBefore = m_restoreGeometry;
+            }
+            m_restoring = nullptr;
+        }
         m_dodgeMaximize = int(target->maximizeMode());
         m_dodgeRestore = target->geometryRestore();
+        m_dodgeByHand = false;
+        m_dodgeResends = 0;
         if (target->maximizeMode() != MaximizeRestore) {
             target->maximize(MaximizeRestore);
         }
+        watchDodge(target);
         qInfo("nativedesk: keyboard up, fitting %s above it", qPrintable(target->resourceClass()));
+    } else if (m_dodgeByHand) {
+        return; // moved or resized by hand meanwhile: it stays as the user left it
     }
     m_dodgeGeometry = area;
     target->moveResize(area);
+    m_dodgeTries = 0;
+    m_dodgeGood = 0;
+    m_dodgeTimer->start(kDodgeDelays[0]);
+}
+
+// Follows the fitted window: a drag or a resize by hand leaves it be, and a
+// size change it makes on its own (snapping back to its old size once a page
+// has loaded) is looked at again.
+void NativeDeskBackend::watchDodge(Window *w)
+{
+    if (!m_dodgeTimer) {
+        m_dodgeTimer = new QTimer(this);
+        m_dodgeTimer->setSingleShot(true);
+        connect(m_dodgeTimer, &QTimer::timeout, this, &NativeDeskBackend::checkDodge);
+    }
+    for (auto &c : m_dodgeWatch) {
+        disconnect(c);
+    }
+    m_dodgeWatch[0] = connect(w, &Window::interactiveMoveResizeStarted, this, [this] {
+        m_dodgeByHand = true;
+        m_dodgeTimer->stop();
+    });
+    m_dodgeWatch[1] = connect(w, &Window::frameGeometryChanged, this, [this] {
+        if (m_dodged && !m_dodgeByHand && m_keyboardPx > 0 && !m_dodgeTimer->isActive()) {
+            m_dodgeTries = 0;
+            m_dodgeGood = 0;
+            m_dodgeTimer->start(kDodgeDelays[1]);
+        }
+    });
+    m_dodgeWatch[2] = connect(w, &Window::maximizedChanged, this, [this] {
+        if (m_dodged && m_dodged->maximizeMode() != MaximizeRestore) {
+            m_dodgeByHand = true; // maximized by hand over the keyboard
+            m_dodgeTimer->stop();
+        }
+    });
+}
+
+void NativeDeskBackend::checkDodge()
+{
+    Window *w = m_dodged;
+    if (!w || w->isDeleted() || m_keyboardPx <= 0 || m_dodgeByHand) {
+        return;
+    }
+    if (placedByHand(w) || w->maximizeMode() != MaximizeRestore) {
+        m_dodgeByHand = true;
+        return;
+    }
+    const QRectF frame = w->frameGeometry();
+    if (fitsAbove(frame, m_dodgeGeometry)) {
+        // Looked at twice: an app can take the size, then put its old one back.
+        if (++m_dodgeGood >= 2) {
+            if (m_dodgeResends > 0) {
+                qInfo("nativedesk: %s fits above the keyboard after %d resend(s)", qPrintable(w->resourceClass()),
+                      m_dodgeResends);
+            }
+            return;
+        }
+    } else {
+        m_dodgeGood = 0;
+        // KWin still waiting on its answer (moveResizeGeometry is still ours):
+        // a busy app gets a few checks' time before being asked again. If it
+        // answered with another size, KWin took that as the window's: ask again now.
+        const bool answered = !nearRect(w->moveResizeGeometry(), m_dodgeGeometry);
+        if (answered || m_dodgeTries >= 3) {
+            if (m_dodgeResends >= kMaxResends) {
+                qWarning("nativedesk: %s stays %.0fx%.0f, not %.0fx%.0f above the keyboard; giving up",
+                         qPrintable(w->resourceClass()), frame.width(), frame.height(), m_dodgeGeometry.width(),
+                         m_dodgeGeometry.height());
+                return;
+            }
+            ++m_dodgeResends;
+            qInfo("nativedesk: %s is %.0fx%.0f, not %.0fx%.0f above the keyboard (%s); resize %d sent again",
+                  qPrintable(w->resourceClass()), frame.width(), frame.height(), m_dodgeGeometry.width(),
+                  m_dodgeGeometry.height(), answered ? "answered with another size" : "no answer yet", m_dodgeResends);
+            w->moveResize(m_dodgeGeometry);
+        }
+    }
+    m_dodgeTimer->start(kDodgeDelays[std::min(++m_dodgeTries, kDodgeChecks - 1)]);
 }
 
 void NativeDeskBackend::restoreDodged()
 {
     Window *w = m_dodged;
     m_dodged = nullptr;
+    for (auto &c : m_dodgeWatch) {
+        disconnect(c);
+    }
+    if (m_dodgeTimer) {
+        m_dodgeTimer->stop();
+    }
     if (!w || w->isDeleted()) {
         return;
     }
-    // Moved, resized or maximized by hand meanwhile: it stays as the user left it.
-    if (w->moveResizeGeometry() != m_dodgeGeometry || w->maximizeMode() != MaximizeRestore) {
+    // Moved, resized, tiled or maximized by hand meanwhile: it stays as the
+    // user left it. (Not judged by its size: an app that never reached the
+    // fitted size still goes back.)
+    if (m_dodgeByHand || placedByHand(w) || w->maximizeMode() != MaximizeRestore) {
         return;
     }
+    m_restoreMaximized = false;
     if (m_dodgeMaximize != MaximizeRestore) {
         w->maximize(MaximizeMode(m_dodgeMaximize), m_dodgeRestore);
+        m_restoreMaximized = m_dodgeMaximize == MaximizeFull;
+        m_restoreGeometry = workspace()->clientArea(MaximizeArea, w);
     } else {
         w->moveResize(m_dodgeBefore);
+        m_restoreGeometry = m_dodgeBefore;
     }
     qInfo("nativedesk: keyboard gone, %s back", qPrintable(w->resourceClass()));
+    // Checked the same way: a busy app can miss growing back too. (Half
+    // maximized windows are left to KWin.)
+    if (m_dodgeMaximize != MaximizeRestore && !m_restoreMaximized) {
+        return;
+    }
+    if (!m_restoreTimer) {
+        m_restoreTimer = new QTimer(this);
+        m_restoreTimer->setSingleShot(true);
+        connect(m_restoreTimer, &QTimer::timeout, this, &NativeDeskBackend::checkRestore);
+    }
+    disconnect(m_restoreWatch);
+    m_restoring = w;
+    m_restoreTries = 0;
+    m_restoreGood = 0;
+    m_restoreWatch = connect(w, &Window::interactiveMoveResizeStarted, this, [this, w] {
+        if (m_restoring == w) {
+            m_restoring = nullptr; // dragged or resized by hand
+        }
+    });
+    m_restoreTimer->start(kDodgeDelays[0]);
+}
+
+void NativeDeskBackend::checkRestore()
+{
+    Window *w = m_restoring;
+    if (!w || w->isDeleted() || w == m_dodged) {
+        return;
+    }
+    const MaximizeMode want = m_restoreMaximized ? MaximizeFull : MaximizeRestore;
+    if (placedByHand(w) || w->maximizeMode() != want) {
+        m_restoring = nullptr;
+        return;
+    }
+    if (m_restoreMaximized) {
+        m_restoreGeometry = workspace()->clientArea(MaximizeArea, w);
+    }
+    const QRectF frame = w->frameGeometry();
+    if (nearRect(frame, m_restoreGeometry)) {
+        if (++m_restoreGood >= 2) {
+            m_restoring = nullptr;
+            return;
+        }
+    } else {
+        m_restoreGood = 0;
+        const bool answered = !nearRect(w->moveResizeGeometry(), m_restoreGeometry);
+        if (answered || m_restoreTries >= 3) {
+            if (m_restoreTries >= kMaxResends) {
+                qWarning("nativedesk: %s stays %.0fx%.0f, not back to %.0fx%.0f; giving up", qPrintable(w->resourceClass()),
+                         frame.width(), frame.height(), m_restoreGeometry.width(), m_restoreGeometry.height());
+                m_restoring = nullptr;
+                return;
+            }
+            qInfo("nativedesk: %s is %.0fx%.0f, not back to %.0fx%.0f; resize sent again", qPrintable(w->resourceClass()),
+                  frame.width(), frame.height(), m_restoreGeometry.width(), m_restoreGeometry.height());
+            w->moveResize(m_restoreGeometry);
+        }
+    }
+    m_restoreTimer->start(kDodgeDelays[std::min(++m_restoreTries, kDodgeChecks - 1)]);
 }
 
 QMargins deskdroidSafeMargins(const Output *output)
