@@ -59,6 +59,9 @@ public:
                             {QStringLiteral("private_space"), QStringLiteral("Private Space in the app drawer"),
                              QStringLiteral("Android's Private Space becomes a locked section at the bottom of the app drawer, and its apps leave the start menu and search. Unlocking asks for the phone's lock screen. Needs the app drawer on (off, its apps are in Android Apps › Private Space while unlocked)."),
                              true},
+                            {QStringLiteral("desktop_programs"), QStringLiteral("Desktop programs in the app drawer"),
+                             QStringLiteral("After the phone's apps, the app drawer lists the desktop's programs, as the start menu does, under their categories (Development, Games...). Tap one to start it on the desktop. Search finds them too. Needs the app drawer on."),
+                             true},
                         },
                         // Numbers (Gestures.kt's numbers).
                         {

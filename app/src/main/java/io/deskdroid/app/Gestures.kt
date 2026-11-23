@@ -101,6 +101,8 @@ object Gestures {
     const val PRIVATE_SPACE = "private_space"
     // A quick swipe up from anywhere on the desktop opens the app drawer, as on a launcher's home screen (Direct touch only).
     const val DRAWER_ANYWHERE = "drawer_anywhere"
+    // The desktop's programs as the app drawer's last section, under their categories (DesktopPrograms).
+    const val DESKTOP_PROGRAMS = "desktop_programs"
 
     // Enhanced Touchpad Mode (System Settings › Mouse & Touchpad › Touchpad): while one finger
     // rests, another finger's tap clicks and its hold holds the left button; three of its taps
@@ -119,6 +121,7 @@ object Gestures {
         APP_DRAWER_ON to true,
         DRAWER_ANYWHERE to true,
         PRIVATE_SPACE to true,
+        DESKTOP_PROGRAMS to true,
     )
 
     // Numbers (the file's numbers), also in System Settings › Gestures (gesturemodule.h's NumberInfo).
