@@ -453,7 +453,7 @@ build_firefox_ffmpeg() {
     -Wl,--whole-archive "$s/libavcodec/libavcodec.a" "$s/libavutil/libavutil.a" -Wl,--no-whole-archive \
     -Wl,--version-script="$WORK/firefox-ffmpeg.ver" -Wl,-Bsymbolic -Wl,--gc-sections \
     -Wl,-z,max-page-size=16384 -Wl,-z,noexecstack -lm -o "$PREFIX/ffmpeg-firefox/libavcodec.so.61"
-  "$BIN/llvm-nm" -D --defined-only "$PREFIX/ffmpeg-firefox/libavcodec.so.61" | grep -q " av_log_set_level@"
+  "$BIN/llvm-nm" -D --defined-only "$PREFIX/ffmpeg-firefox/libavcodec.so.61" | grep " av_log_set_level@" >/dev/null
 }
 # Qt Multimedia with FFmpeg's backend only, FFmpeg linked in. Android's
 # backend (MediaPlayer, Android's media service) isn't built, and its plugin
