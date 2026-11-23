@@ -104,7 +104,7 @@ object PowerLog {
                         .joinToString(", ") { "${it.key} %.2f".format(it.value / (mins * 60).coerceAtLeast(1.0)) }
                     val drain = if (sleepChargeSecs > 0) " · average drain %.0f mW".format(sleepCharge / sleepChargeSecs) else ""
                     val pct = if (sleepBattery >= 0 && b.level >= 0) " · battery $sleepBattery% → ${b.level}%" else ""
-                    write("---- awake after %.0f min$pct$drain · average cores: %s".format(mins, top.ifEmpty { "nothing measured" }))
+                    write("---- awake after %.0f min".format(mins) + pct + drain + " · average cores: " + top.ifEmpty { "nothing measured" })
                     sleepAt = 0
                 }
             } catch (e: Exception) { AppLog.i("Power log: $e") }

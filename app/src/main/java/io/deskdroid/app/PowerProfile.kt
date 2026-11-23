@@ -432,7 +432,20 @@ object PowerProfile {
             if (now - lastScan > 2_000_000_000L) {
                 lastScan = now
                 val cpu0 = android.os.Debug.threadCpuTimeNanos()
-                candidates = desktopProcesses(pkg).filter { (pid, cmd) -> EXEMPT.none { it in cmd } && capable(pid) }.map { it.first }
+                val procs = desktopProcesses(pkg)
+                // Process groups the desktop itself is in. A paused app in one of them
+                // can take the whole desktop down: Linux hangs up (SIGHUP) every process
+                // in a group that loses its last link to the rest of the session while
+                // one of its members is stopped. That killed KWin, the sound server and
+                // D-Bus on 1139 while the phone slept (log 2026-11-23 13:53).
+                val shared = HashSet<Int>()
+                pgid(android.os.Process.myPid())?.let { shared += it }
+                for ((pid, cmd) in procs) if (EXEMPT.any { it in cmd }) pgid(pid)?.let { shared += it }
+                candidates = procs.filter { (pid, cmd) ->
+                    if (EXEMPT.any { it in cmd } || !capable(pid)) return@filter false
+                    val g = pgid(pid) ?: return@filter false
+                    if (g in shared) { if (sharedLogged.add(cmd)) AppLog.i("Power: CPU cap leaves alone ${cmd.substringBefore('\u0000').substringAfterLast('/')}: it shares the desktop's process group"); false } else true
+                }.map { it.first }
                 samples.keys.retainAll(candidates.toSet())
                 // Playing sound (or a child of what is): never paused, decided once a scan, not every check.
                 playing = candidates.filter { SoundStreams.isPlaying(it) }.toHashSet()
@@ -464,7 +477,8 @@ object PowerProfile {
                 }
             }
             if (pausesSinceLog >= 200) {
-                AppLog.i("Power: CPU cap holding back ${paused.size} app(s) (${(cap * 100).toInt()}% of a core each)")
+                AppLog.i("Power: CPU cap holding back ${paused.size} app(s) (${(cap * 100).toInt()}% of a core each): " +
+                    paused.joinToString(", ") { "$it ${name(it)}" })
                 pausesSinceLog = 0
             }
         }
@@ -482,6 +496,16 @@ object PowerProfile {
                 ?.substringAfter(':')?.trim()?.toIntOrNull() ?: 0
             ttyNr == 0 && tracer == 0 && f[0] != "Z"
         } catch (e: Exception) { false }
+
+        private val sharedLogged = HashSet<String>()
+
+        /** The process group a process is in (the 5th field of /proc/PID/stat). */
+        private fun pgid(pid: Int): Int? = try {
+            val stat = File("/proc/$pid/stat").readText()
+            stat.substring(stat.lastIndexOf(')') + 2).split(' ')[2].toInt()
+        } catch (e: Exception) { null }
+
+        private fun name(pid: Int): String = try { File("/proc/$pid/comm").readText().trim() } catch (e: Exception) { "?" }
 
         private fun cpuTicks(pid: Int): Long? = try {
             val stat = File("/proc/$pid/stat").readText()
