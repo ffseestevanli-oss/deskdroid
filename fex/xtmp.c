@@ -94,9 +94,32 @@ static long trace_start;
  * and written out only if the program ends on a signal (below). */
 static struct { char what[10]; char path[140]; int err; } ring[64];
 static unsigned ring_n;
+/* What Steam's programs look at in /proc, other than their own: once per
+ * kind (numbers aside), with how it went. Steam's client decides from there
+ * whether a connection is its own web helper's. */
+static void tlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void proc_note(const char *what, const char *p, int err) {
+    static char seen[40][64];
+    static unsigned n;
+    char k[64];
+    size_t j = 0;
+    for (const char *c = p; *c && j < sizeof k - 1; c++) {
+        if (*c >= '0' && *c <= '9') { if (!j || k[j - 1] != '#') k[j++] = '#'; }
+        else k[j++] = *c;
+    }
+    k[j] = 0;
+    unsigned have = n < 40 ? n : 40;
+    for (unsigned i = 0; i < have; i++) if (!strcmp(seen[i], k)) return;
+    if (n >= 40) return;
+    unsigned at = __sync_fetch_and_add(&n, 1);
+    if (at >= 40) return;
+    strcpy(seen[at], k);
+    tlog("%s %s: %s (the first like it)", what, p, err > 0 ? strerror(err) : err ? "failed" : "ok");
+}
 static void ring_note(const char *what, const char *p, int failed) {
     if (!trace_on) return;
     int e = errno;
+    if (p && !strncmp(p, "/proc/", 6) && strncmp(p, "/proc/self/", 11)) { proc_note(what, p, failed ? (e ? e : -1) : 0); errno = e; }
     unsigned i = __sync_fetch_and_add(&ring_n, 1) % 64;
     snprintf(ring[i].what, sizeof ring[i].what, "%s", what);
     snprintf(ring[i].path, sizeof ring[i].path, "%s", p ? p : "(null)");
@@ -149,13 +172,137 @@ static const char *map(const char *path, char *buf) {
 #define P1(ret, name, params, args, ...) \
     EXPORT ret name params { char b[PATH_MAX]; REAL(ret, name, __VA_ARGS__); return real args; }
 
+/*
+ * /proc/net/tcp. Steam's client takes its interface's connection (a
+ * websocket to 127.0.0.1) only from its own web helper, and looks the
+ * connection up to see whose it is; on Windows that is the table of TCP
+ * connections with their owners, here it is /proc/net/tcp (the socket's
+ * inode) and /proc/<pid>/fd. Android lets no app read /proc/net/tcp, so
+ * every connection was turned away: "WebUITransport: Connection rejected",
+ * then "Unexpected Transport Error (0x3008)".
+ *
+ * So the programs under this library keep the table themselves: each one
+ * notes its TCP connections to this device ($DESKDROID_TMP/tcp-own/<port>:
+ * pid, inode, ports), and a Steam program that may not read /proc/net/tcp
+ * gets those, in the kernel's layout.
+ */
+#include <arpa/inet.h>
+#include <signal.h>
+#include <netinet/in.h>
+static int real_open_(const char *p, int f, mode_t m) {
+    static int (*ropen)(const char *, int, ...);
+    if (!ropen) ropen = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
+    return ropen ? ropen(p, f, m) : -1;
+}
+static void tcp_record(int s, const struct sockaddr *to) {
+    const char *t = tmp_dir();
+    int e = errno, v6 = to->sa_family == AF_INET6;
+    unsigned rport;
+    if (!t) return;
+    if (!v6) {
+        const struct sockaddr_in *a = (const struct sockaddr_in *)to;
+        if ((ntohl(a->sin_addr.s_addr) >> 24) != 127) return;
+        rport = ntohs(a->sin_port);
+    } else {
+        const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)to;
+        static const unsigned char mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
+        if (!IN6_IS_ADDR_LOOPBACK(&a->sin6_addr) && !(memcmp(&a->sin6_addr, mapped, 12) == 0 && a->sin6_addr.s6_addr[12] == 127)) return;
+        rport = ntohs(a->sin6_port);
+    }
+    struct sockaddr_storage me;
+    socklen_t ml = sizeof me;
+    struct stat st;
+    int type = 0;
+    socklen_t tl = sizeof type;
+    if (getsockopt(s, SOL_SOCKET, SO_TYPE, &type, &tl) != 0 || type != SOCK_STREAM
+        || getsockname(s, (struct sockaddr *)&me, &ml) != 0 || fstat(s, &st) != 0) { errno = e; return; }
+    unsigned lport = ntohs(me.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&me)->sin6_port : ((struct sockaddr_in *)&me)->sin_port);
+    char p[PATH_MAX], line[96];
+    snprintf(p, sizeof p, "%s/tcp-own", t);
+    mkdir(p, 0700);
+    snprintf(p, sizeof p, "%s/tcp-own/%u", t, lport);
+    int fd = real_open_(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        int n = snprintf(line, sizeof line, "%d %lu %u %u %d\n", (int)getpid(), (unsigned long)st.st_ino, lport, rport, v6 ? 6 : 4);
+        if (write(fd, line, n) < 0) {}
+        close(fd);
+    }
+    errno = e;
+}
+static int is_proc_tcp(const char *p) {
+    if (!p || strncmp(p, "/proc/", 6) != 0) return 0;
+    const char *q = strstr(p + 5, "/net/tcp");
+    if (!q || (q[8] && strcmp(q + 8, "6") != 0)) return 0;
+    if (q != p + 5 && strncmp(p + 6, "self/", 5) != 0 && strncmp(p + 6, "thread-self/", 12) != 0) {
+        for (const char *c = p + 6; c < q; c++) if (*c < '0' || *c > '9') return 0;
+    }
+    return q[8] ? 6 : 4;
+}
+/* The table as a file: an unnamed one in $DESKDROID_TMP. -1 if it can't be made. */
+static int tcp_table(int v) {
+    const char *t = tmp_dir();
+    char p[PATH_MAX], line[256];
+    if (!t) return -1;
+    snprintf(p, sizeof p, "%s/tcp-tableXXXXXX", t);
+    static int (*mk)(char *);
+    if (!mk) mk = (int (*)(char *))dlsym(RTLD_NEXT, "mkstemp");
+    int out = mk ? mk(p) : -1;
+    if (out < 0) return -1;
+    unlink(p);
+    int n = v == 4
+        ? snprintf(line, sizeof line, "%-149s\n", "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode")
+        : snprintf(line, sizeof line, "%s\n", "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode");
+    if (write(out, line, n) < 0) {}
+    snprintf(p, sizeof p, "%s/tcp-own", t);
+    static DIR *(*rod)(const char *);
+    if (!rod) rod = (DIR *(*)(const char *))dlsym(RTLD_NEXT, "opendir");
+    DIR *d = rod ? rod(p) : NULL;
+    struct dirent *de;
+    int row = 0;
+    while (d && (de = readdir(d))) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char f[PATH_MAX], rec[96];
+        snprintf(f, sizeof f, "%s/%s", p, de->d_name);
+        int fd = real_open_(f, O_RDONLY | O_CLOEXEC, 0);
+        if (fd < 0) continue;
+        ssize_t k = read(fd, rec, sizeof rec - 1);
+        close(fd);
+        int pid = 0, fam = 0;
+        unsigned long ino = 0;
+        unsigned lport = 0, rport = 0;
+        rec[k > 0 ? k : 0] = 0;
+        if (sscanf(rec, "%d %lu %u %u %d", &pid, &ino, &lport, &rport, &fam) != 5) continue;
+        if (kill(pid, 0) != 0 && errno == ESRCH) { unlink(f); continue; }   /* its program has gone */
+        if (fam != v) continue;
+        char row_[200];
+        if (v == 4)
+            snprintf(row_, sizeof row_, "%4d: 0100007F:%04X 0100007F:%04X 01 00000000:00000000 00:00000000 00000000 %5u        0 %lu 1 0000000000000000 20 4 30 10 -1",
+                     row++, lport, rport, (unsigned)getuid(), ino);
+        else
+            snprintf(row_, sizeof row_, "%4d: 0000000000000000FFFF00000100007F:%04X 0000000000000000FFFF00000100007F:%04X 01 00000000:00000000 00:00000000 00000000 %5u        0 %lu 1 0000000000000000 20 4 30 10 -1",
+                     row++, lport, rport, (unsigned)getuid(), ino);
+        n = v == 4 ? snprintf(line, sizeof line, "%-149s\n", row_) : snprintf(line, sizeof line, "%s\n", row_);
+        if (write(out, line, n) < 0) {}
+    }
+    if (d) closedir(d);
+    lseek(out, 0, SEEK_SET);
+    static int said;
+    if (!said) { said = 1; tlog("/proc/net/tcp%s: Android refuses it; given the %d connection(s) these programs noted", v == 6 ? "6" : "", row); }
+    return out;
+}
+/* For open and fopen: the real one failed on /proc/net/tcp in one of Steam's programs. */
+static int tcp_instead(const char *p) {
+    int v = trace_on ? is_proc_tcp(p) : 0;
+    return v ? tcp_table(v) : -1;
+}
+
 #define MODE(flags) mode_t mode = 0; \
     if ((flags) & (O_CREAT | O_TMPFILE)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
 
-EXPORT int open(const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, open, const char *, int, mode_t); __typeof__(real(map(p, b), f, mode)) r = real(map(p, b), f, mode); ring_note("open", p, r < 0); return r; }
-EXPORT int open64(const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, open64, const char *, int, mode_t); __typeof__(real(map(p, b), f, mode)) r = real(map(p, b), f, mode); ring_note("open64", p, r < 0); return r; }
-EXPORT int openat(int d, const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, openat, int, const char *, int, mode_t); __typeof__(real(d, map(p, b), f, mode)) r = real(d, map(p, b), f, mode); ring_note("openat", p, r < 0); return r; }
-EXPORT int openat64(int d, const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, openat64, int, const char *, int, mode_t); __typeof__(real(d, map(p, b), f, mode)) r = real(d, map(p, b), f, mode); ring_note("openat64", p, r < 0); return r; }
+EXPORT int open(const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, open, const char *, int, mode_t); __typeof__(real(map(p, b), f, mode)) r = real(map(p, b), f, mode); ring_note("open", p, r < 0); if (r < 0) { int e = errno, t = tcp_instead(p); if (t >= 0) return t; errno = e; } return r; }
+EXPORT int open64(const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, open64, const char *, int, mode_t); __typeof__(real(map(p, b), f, mode)) r = real(map(p, b), f, mode); ring_note("open64", p, r < 0); if (r < 0) { int e = errno, t = tcp_instead(p); if (t >= 0) return t; errno = e; } return r; }
+EXPORT int openat(int d, const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, openat, int, const char *, int, mode_t); __typeof__(real(d, map(p, b), f, mode)) r = real(d, map(p, b), f, mode); ring_note("openat", p, r < 0); if (r < 0) { int e = errno, t = tcp_instead(p); if (t >= 0) return t; errno = e; } return r; }
+EXPORT int openat64(int d, const char *p, int f, ...) { MODE(f); char b[PATH_MAX]; REAL(int, openat64, int, const char *, int, mode_t); __typeof__(real(d, map(p, b), f, mode)) r = real(d, map(p, b), f, mode); ring_note("openat64", p, r < 0); if (r < 0) { int e = errno, t = tcp_instead(p); if (t >= 0) return t; errno = e; } return r; }
 P1(int, __open_2, (const char *p, int f), (map(p, b), f), const char *, int)
 P1(int, __open64_2, (const char *p, int f), (map(p, b), f), const char *, int)
 EXPORT int __openat_2(int d, const char *p, int f) { char b[PATH_MAX]; REAL(int, __openat_2, int, const char *, int); return real(d, map(p, b), f); }
@@ -163,11 +310,11 @@ EXPORT int __openat64_2(int d, const char *p, int f) { char b[PATH_MAX]; REAL(in
 P1(int, creat, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
 P1(int, creat64, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
 
-EXPORT FILE *fopen(const char *p, const char *m) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *); if (!real) real = dlsym(RTLD_NEXT, "fopen"); __typeof__(real(map(p, b), m)) r = real(map(p, b), m); ring_note("fopen", p, !r); return r; }
-EXPORT FILE *fopen64(const char *p, const char *m) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *); if (!real) real = dlsym(RTLD_NEXT, "fopen64"); __typeof__(real(map(p, b), m)) r = real(map(p, b), m); ring_note("fopen64", p, !r); return r; }
+EXPORT FILE *fopen(const char *p, const char *m) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *); if (!real) real = dlsym(RTLD_NEXT, "fopen"); __typeof__(real(map(p, b), m)) r = real(map(p, b), m); ring_note("fopen", p, !r); if (!r) { int e = errno, t = tcp_instead(p); if (t >= 0) return fdopen(t, "r"); errno = e; } return r; }
+EXPORT FILE *fopen64(const char *p, const char *m) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *); if (!real) real = dlsym(RTLD_NEXT, "fopen64"); __typeof__(real(map(p, b), m)) r = real(map(p, b), m); ring_note("fopen64", p, !r); if (!r) { int e = errno, t = tcp_instead(p); if (t >= 0) return fdopen(t, "r"); errno = e; } return r; }
 EXPORT FILE *freopen(const char *p, const char *m, FILE *s) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *, FILE *); if (!real) real = dlsym(RTLD_NEXT, "freopen"); return real(map(p, b), m, s); }
 EXPORT FILE *freopen64(const char *p, const char *m, FILE *s) { char b[PATH_MAX]; static FILE *(*real)(const char *, const char *, FILE *); if (!real) real = dlsym(RTLD_NEXT, "freopen64"); return real(map(p, b), m, s); }
-EXPORT DIR *opendir(const char *p) { char b[PATH_MAX]; static DIR *(*real)(const char *); if (!real) real = dlsym(RTLD_NEXT, "opendir"); return real(map(p, b)); }
+EXPORT DIR *opendir(const char *p) { char b[PATH_MAX]; static DIR *(*real)(const char *); if (!real) real = dlsym(RTLD_NEXT, "opendir"); DIR *r = real(map(p, b)); ring_note("opendir", p, !r); return r; }
 
 /* stat and friends: the plain names (glibc 2.33 and later) and the older
  * __xstat ones that programs built against older glibc call. */
@@ -250,12 +397,14 @@ EXPORT ssize_t readlink(const char *p, char *o, size_t n) {
     char b[PATH_MAX];
     REAL(ssize_t, readlink, const char *, char *, size_t);
     ssize_t r = real(map(p, b), o, n);
+    ring_note("readlink", p, r < 0);
     return is_own_exe(p) ? own_exe(r, o, n) : r;
 }
 EXPORT ssize_t readlinkat(int d, const char *p, char *o, size_t n) {
     char b[PATH_MAX];
     REAL(ssize_t, readlinkat, int, const char *, char *, size_t);
     ssize_t r = real(d, map(p, b), o, n);
+    ring_note("readlink", p, r < 0);
     return is_own_exe(p) ? own_exe(r, o, n) : r;
 }
 EXPORT char *realpath(const char *p, char *o) { char b[PATH_MAX]; static char *(*real)(const char *, char *); if (!real) real = dlsym(RTLD_NEXT, "realpath"); return real(map(p, b), o); }
@@ -306,7 +455,13 @@ static void tlog_addr(const char *what, const struct sockaddr *a, socklen_t l, i
     if (u->sun_path[0]) tlog("%s %.*s: %s", what, n, u->sun_path, ERRSTR(r != 0 && errno != EINPROGRESS));
     else tlog("%s @%.*s: %s", what, n - 1, u->sun_path + 1, ERRSTR(r != 0 && errno != EINPROGRESS));
 }
-EXPORT int connect(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, connect, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("connect", a, l, r); return r; }
+EXPORT int socket(int d, int t, int pr) {
+    REAL(int, socket, int, int, int);
+    int r = real(d, t, pr);
+    if (d == AF_NETLINK) { static int said; if (said < 4) { said++; tlog("socket: netlink, protocol %d: %s", pr, r < 0 ? strerror(errno) : "ok"); } }
+    return r;
+}
+EXPORT int connect(int s, const struct sockaddr *a, socklen_t l) { struct sockaddr_un o; REAL(int, connect, int, const struct sockaddr *, socklen_t); a = map_addr(a, &l, &o); int r = real(s, a, l); tlog_addr("connect", a, l, r); if (a && (a->sa_family == AF_INET || a->sa_family == AF_INET6) && (r == 0 || errno == EINPROGRESS)) tcp_record(s, a); return r; }
 
 /* POSIX shared memory and named semaphores: files in $DESKDROID_TMP/shm, as
  * the C library keeps them in /dev/shm ("sem." before a semaphore's name). */
