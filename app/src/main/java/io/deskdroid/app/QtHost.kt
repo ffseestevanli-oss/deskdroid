@@ -56,10 +56,27 @@ object QtHost {
             // on the Looper of the thread that constructs it.
             onMainLooper { giveQtContext() }
         }
+        val t0 = System.nanoTime()
         // Core first: only the library passed to System.load gets JNI_OnLoad.
         load(File(libs, "libc++_shared.so"))
         load(File(libs, "libQt6Core_arm64-v8a.so"))
-        loadInAnyOrder(File(libs).listFiles { f -> f.name.startsWith("libQt6") }.orEmpty().sortedBy { it.name })
+        // Apps and KIO workers load only the Qt libraries they use (lean): the
+        // linker finds each one in the APK's folder by itself (no "later" in
+        // 1139's logs, with libraries loaded before what they need), so loading
+        // all 62 (68 MB, Designer and QmlCompiler included) up front cost every
+        // launch and every file operation. Those with a JNI_OnLoad are handed
+        // to System.load once they are in (javaSides). KWin and plasmashell
+        // keep loading them all. A file named qthost-load-all in the home
+        // folder brings the old way back for apps too.
+        val lean = app && !File(System.getenv("HOME") ?: "/nonexistent", "qthost-load-all").exists()
+        val qt = File(libs).listFiles { f -> f.name.startsWith("libQt6") }.orEmpty().sortedBy { it.name }
+        if (lean) {
+            // Qt Multimedia's Java side calls its natives back (output devices):
+            // registered before anything uses it, as before.
+            File(libs, "libQt6Multimedia_arm64-v8a.so").takeIf { it.exists() }?.let {
+                try { load(it, quiet = true) } catch (e: UnsatisfiedLinkError) { println("QtHost: ${it.name}: ${e.message?.take(200)}") }
+            }
+        } else loadInAnyOrder(qt)
         // An app from DeskDroid's app store comes as a full path (qtapp.sh), its
         // own libraries next to it; the rest come from the APK.
         loadWithDependencies(File(args[1]).takeIf { it.isAbsolute } ?: File(libs, args[1]), libs)
@@ -70,7 +87,9 @@ object QtHost {
         if (app) File(libs, "libplugins_multimedia_ffmpegmediaplugin_arm64-v8a.so").takeIf { it.exists() }?.let {
             try { loadWithDependencies(it, libs) } catch (e: UnsatisfiedLinkError) { println("QtHost: ${it.name}: ${e.message?.take(200)}") }
         }
-        println("QtHost: libraries loaded, starting ${args[1]}")
+        if (lean) javaSides(qt)
+        println("QtHost: libraries loaded in ${(System.nanoTime() - t0) / 1_000_000} ms" +
+            (if (lean) " (lean)" else "") + ", starting ${args[1]}")
         System.out.flush()
         System.exit(run(args.copyOfRange(2, args.size)))
     }
@@ -94,10 +113,31 @@ object QtHost {
     }
 
     /** Loads one library, saying so first: a crash while loading prints nothing else. */
-    private fun load(lib: File) {
-        println("QtHost: loading ${lib.name}")
-        System.out.flush()
+    private fun load(lib: File, quiet: Boolean = false) {
+        if (!quiet) {
+            println("QtHost: loading ${lib.name}")
+            System.out.flush()
+        }
         System.load(lib.path)
+    }
+
+    /**
+     * The Qt libraries the linker brought in on its own (as what the program
+     * needs) go through System.load too, so the ones with a Java side
+     * (JNI_OnLoad: Qt Quick's) register their natives as when every library
+     * was loaded up front. For a library already in, the linker only hands
+     * back the copy it has.
+     */
+    private fun javaSides(qt: List<File>) {
+        val mapped = try {
+            File("/proc/self/maps").readLines().mapNotNullTo(HashSet()) { l ->
+                l.substringAfterLast('/', "").takeIf { it.startsWith("libQt6") }
+            }
+        } catch (e: Exception) { return }
+        for (lib in qt) if (lib.name in mapped) {
+            try { load(lib, quiet = true) } catch (e: UnsatisfiedLinkError) { println("QtHost: ${lib.name}: ${e.message?.take(160)}") }
+        }
+        println("QtHost: ${mapped.size} of ${qt.size} Qt libraries in use")
     }
 
     /**

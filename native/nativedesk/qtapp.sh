@@ -11,4 +11,7 @@ if [ "$app" = libdd_qtapp.so ]; then app="$1"; shift; fi
 # An app installed from DeskDroid's app store (StoreActivity.kt) has its own folder.
 lib="libdd_$app.so"
 [ -e "$HOME/store/apps/$app/lib/$lib" ] && lib="$HOME/store/apps/$app/lib/$lib"
+# Launch boost (PowerProfile.LaunchBoost): every core while the app starts.
+read -r cores 2>/dev/null < "${XDG_RUNTIME_DIR:-/nonexistent}/launch-cores" &&
+  [ -n "$cores" ] && /system/bin/taskset -p "$cores" $$ >/dev/null 2>&1
 exec /system/bin/app_process -Xnoimage-dex2oat / io.deskdroid.app.QtHost "$libs" "$lib" "$@"

@@ -24,6 +24,9 @@
 #
 # Tests on a desktop machine set DESKDROID_FILES, DESKDROID_LIBS and
 # DESKDROID_GLIBC_RUN as for flatpak.sh.
+# Launch boost (PowerProfile.LaunchBoost): every core while the app starts.
+read -r cores 2>/dev/null < "${XDG_RUNTIME_DIR:-/nonexistent}/launch-cores" &&
+  [ -n "$cores" ] && /system/bin/taskset -p "$cores" $$ >/dev/null 2>&1
 # The ddmask module (native/ddmask/module.sh), when it's installed: its copy
 # of this script runs instead, and its builds of ddmask's libraries are used
 # (ddlib). DDMASK_MODULE is where it would be (NativeDesk.kt); api-1 says it
@@ -298,10 +301,19 @@ fi
 ud="${XDG_CONFIG_HOME:-${HOME:-$F}/.config}/user-dirs.dirs"
 if [ -f "$ud" ]; then
   dirs="$(sed -n 's/^XDG_[A-Z]*_DIR="\(\/[^"]*\)"$/\1/p' "$ud" 2>/dev/null)"
-  bad="$(printf '%s\n' "$dirs" | DDFLATPAK_MOUNTS="$mounts" $G "$RT/bin/sh" -c \
+  # Asked here first, with Android's shell (no program to start): only the
+  # folders it can't open are asked again as the app sees them, through the
+  # runtime's shell, which costs a whole Linux program start at each launch.
+  # DESKDROID_USER_DIRS_CHECK=full asks about every folder that way, as before.
+  if [ "${DESKDROID_USER_DIRS_CHECK:-}" != full ]; then
+    dirs="$(printf '%s\n' "$dirs" | while IFS= read -r d; do
+      [ -n "$d" ] || continue; (cd "$d" && [ -r . ]) >/dev/null 2>&1 || printf '%s\n' "$d"; done)"
+  fi
+  bad=""
+  [ -n "$dirs" ] && bad="$(printf '%s\n' "$dirs" | DDFLATPAK_MOUNTS="$mounts" $G "$RT/bin/sh" -c \
     'while IFS= read -r d; do [ -n "$d" ] || continue; (cd "$d" && [ -r . ]) >/dev/null 2>&1 || echo "$d"; done' 2>/dev/null)"
   # (Only the folders asked about: nothing else the loader might print.)
-  bad="$(printf '%s\n' "$bad" | grep -Fx -- "$dirs" 2>/dev/null)"
+  [ -n "$bad" ] && bad="$(printf '%s\n' "$bad" | grep -Fx -- "$dirs" 2>/dev/null)"
   if [ -n "$bad" ]; then
     mine="$F/flatpak-tmp/user-dirs.$SID.dirs"
     cp "$ud" "$mine.$$"
