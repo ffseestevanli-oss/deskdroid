@@ -26,6 +26,10 @@ include(KDECompilerSettings NO_POLICY_SCOPE)
 include(GenerateExportHeader)
 include(ECMQtDeclareLoggingCategory)
 
+# The empty X11 target comes first: once the prefix has a libX11 (KWin's X11
+# support), a KF6 dependency's FindX11 would make a real one, which these
+# KCMs must not link, and a second add_library of it is an error.
+add_library(X11::X11 INTERFACE IMPORTED)
 find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Core DBus Gui Qml Quick Svg Widgets Xml)
 find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS
     Archive ColorScheme Config CoreAddons DBusAddons GuiAddons I18n IconThemes JobWidgets
@@ -49,7 +53,6 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR} ${WORKSPACE_SRC}/kcms/krdb)
 add_definitions(-DQT_NO_URL_CAST_FROM_STRING)
 remove_definitions(-DQT_NO_CAST_FROM_ASCII -DQT_NO_CAST_TO_ASCII -DQT_NO_CAST_FROM_BYTEARRAY)
 
-add_library(X11::X11 INTERFACE IMPORTED)
 set(KDED_DBUS_INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/org.kde.kded6.xml) # no kded here
 
 add_subdirectory(${WORKSPACE_SRC}/kcms/krdb krdb)

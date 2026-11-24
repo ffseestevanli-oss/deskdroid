@@ -20,6 +20,10 @@ include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
 include(ECMQtDeclareLoggingCategory)
 
+# The empty X11 target comes first: once the prefix has a libX11 (KWin's X11
+# support), a KF6 dependency's FindX11 would make a real one, which these
+# KCMs must not link, and a second add_library of it is an error.
+add_library(X11::X11 INTERFACE IMPORTED)
 find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Core DBus Gui Qml Quick Widgets)
 find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config CoreAddons GlobalAccel GuiAddons I18n KCMUtils KIO
     NewStuff NotifyConfig Package Service WindowSystem)
@@ -36,5 +40,4 @@ add_subdirectory(${DESKTOP_SRC}/kcms/keys keys)
 # Accessibility: KWin's Sticky, Bounce and Mouse Keys plugins, its shake-cursor
 # and colour-blindness effects read what it saves. It links X11 for nothing
 # it does on Wayland: an empty target here.
-add_library(X11::X11 INTERFACE IMPORTED)
 add_subdirectory(${DESKTOP_SRC}/kcms/access access)
