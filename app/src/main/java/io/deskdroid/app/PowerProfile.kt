@@ -135,6 +135,7 @@ object PowerProfile {
         worker.post {
             Animations.apply(a, off = name == "powersave")
             Affinity.apply(pkg, l.cores)
+            LaunchBoost.set(a, if (!asleep && l.cap <= 0 && l.cores != Cores.all) Cores.all else 0L)
             Throttle.setCap(l.cap, asleep)
             if (l.cap > 0) Throttle.start(pkg)
         }
@@ -169,7 +170,7 @@ object PowerProfile {
         override fun run() {
             val a = app ?: return
             val l = limits(effective, asleep)
-            Affinity.apply(a.packageName, l.cores, quiet = true)
+            Affinity.apply(a.packageName, l.cores, quiet = true, spareYoung = LaunchBoost.on)
             SleepMode.soundCycles(a) // the desktop went off screen or came back
             worker.postDelayed(this, if (asleep) REAPPLY_MS * 3 else REAPPLY_MS)
         }
@@ -327,11 +328,14 @@ object PowerProfile {
 
     /** Which cores the desktop's threads may run on. */
     private object Affinity {
-        fun apply(pkg: String, cores: Long, quiet: Boolean = false) {
+        fun apply(pkg: String, cores: Long, quiet: Boolean = false, spareYoung: Boolean = false) {
             if (cores == 0L) return
             var changed = 0
             var refused = 0
+            val now = if (spareYoung) LaunchBoost.uptimeTicks() else 0L
             for ((pid, _) in desktopProcesses(pkg)) {
+                // Just launched: keeps every core for its first seconds (LaunchBoost).
+                if (now > 0 && LaunchBoost.young(pid, now)) continue
                 val tasks = File("/proc/$pid/task").list() ?: continue
                 for (t in tasks) {
                     val tid = t.toIntOrNull() ?: continue
@@ -350,6 +354,50 @@ object PowerProfile {
         // The last mask applied was smaller than every core: "all" has to be set again everywhere.
         private var narrowed = false
         private fun all() = Cores.all
+    }
+
+    /**
+     * Launch boost: a program the desktop starts gets every core, the fastest
+     * kind too, for its first LAUNCH_S seconds, where Balanced keeps the desktop
+     * off it (on a Pixel 10 Pro, the one X4 core: 1139's log, "cores 0-6").
+     * Starting a program is mostly one thread loading and linking libraries,
+     * which is just what the fastest core is for. The launchers (qtapp.sh for
+     * KDE apps, adpk-run.sh for Flatpak/Agora apps) read the mask from
+     * $XDG_RUNTIME_DIR/launch-cores and widen their own process with taskset
+     * before the app starts; the 20 s re-apply leaves young processes alone,
+     * then narrows them like the rest. Only awake, and only with no CPU cap
+     * (Power Save, sleep: no boost). A file named launch-boost-off in
+     * DeskDroid's files folder turns it off.
+     */
+    internal object LaunchBoost {
+        private const val LAUNCH_S = 20
+        @Volatile var on = false
+            private set
+        private val ticksPerSecond by lazy {
+            try { Os.sysconf(OsConstants._SC_CLK_TCK) } catch (e: Exception) { 100L }
+        }
+
+        fun set(c: Context, cores: Long) {
+            val f = File(c.cacheDir, "runtime/launch-cores")
+            val want = cores != 0L && !File(c.filesDir, "launch-boost-off").exists()
+            try {
+                if (want) f.writeText(java.lang.Long.toHexString(cores) + "\n") else f.delete()
+                if (want != on) AppLog.i("Power: launch boost " + (if (want) "on (new programs start on cores ${Cores.list(cores)})" else "off"))
+                on = want
+            } catch (e: Exception) { AppLog.i("Power: launch boost: $e"); on = false }
+        }
+
+        /** Seconds since boot in clock ticks, as /proc/PID/stat counts a start. */
+        fun uptimeTicks(): Long = try {
+            (File("/proc/uptime").readText().substringBefore(' ').toDouble() * ticksPerSecond).toLong()
+        } catch (e: Exception) { 0L }
+
+        /** Started less than LAUNCH_S seconds ago. */
+        fun young(pid: Int, nowTicks: Long): Boolean = try {
+            val stat = File("/proc/$pid/stat").readText()
+            val start = stat.substring(stat.lastIndexOf(')') + 2).split(' ')[19].toLong()
+            nowTicks - start in 0 until LAUNCH_S * ticksPerSecond
+        } catch (e: Exception) { false }
     }
 
     /**
