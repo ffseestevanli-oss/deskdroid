@@ -34,11 +34,15 @@ import java.security.MessageDigest
  * Installation Assistant (native/plasma/steamassistant) runs it for people.
  *
  * Where they come from:
+ *  - FEX itself comes in the APK (assets/x86/fex, a few MB), so nobody has to
+ *    find it anywhere;
  *  - a FEX .zip on the phone (fex/zip.sh: the release's files in one zip),
  *    named in ~/.config/deskdroid-fex-zip (the assistant's "Install from a
- *    .zip"), so FEX installs locally while it has no download host;
- *  - otherwise the folder named in ~/.config/deskdroid-fex-url (one URL, the
- *    assistant's "Download from" setting), or the fex-latest release.
+ *    .zip"), goes first while it can be read: another FEX build, or the x86
+ *    system without a download. A zip that has gone missing is skipped;
+ *  - the x86 system (too big for the APK) comes from the folder named in
+ *    ~/.config/deskdroid-fex-url (one URL, the assistant's "Download from"
+ *    setting), or the fex-latest release.
  */
 object X86 {
     private const val DEFAULT_RELEASE = "https://github.com/ffseestevanli-oss/deskdroid/releases/download/fex-latest/"
@@ -213,10 +217,37 @@ object X86 {
         } catch (e: Exception) { null }
         if (path.isNullOrEmpty()) return null
         val f = File(path)
-        if (!f.canRead()) throw Exception("can't read the FEX .zip $path (moved, or no access to that folder?)")
-        return try { LocalZip(f) } catch (e: Exception) { throw Exception("${f.name} isn't a FEX .zip (${e.message})") }
-            .also { if (!it.has(FEX)) { it.close(); throw Exception("${f.name} has no $FEX in it") } }
-            .also { say("Installing from ${f.path}") }
+        // A zip that was chosen once and has since been moved or deleted must
+        // not stop the install: the APK's own FEX and the download cover it.
+        if (!f.canRead()) { say("The FEX .zip $path isn't there any more: going on without it"); return null }
+        val zip = try { LocalZip(f) } catch (e: Exception) { say("${f.name} isn't a FEX .zip (${e.message}): going on without it"); return null }
+        if (!zip.has(FEX) && !zip.has(ROOTFS)) { zip.close(); say("${f.name} has neither FEX-Emu nor the x86 system in it: going on without it"); return null }
+        say("Installing from ${f.path}")
+        return zip
+    }
+
+    /** The FEX build in the APK (assets/x86/fex), checked against its .sha256. Null when this APK has none. */
+    private fun bundledFex(c: Context, dir: File): File? {
+        val out = File(dir, FEX)
+        val md = MessageDigest.getInstance("SHA-256")
+        try {
+            c.assets.open("x86/fex/$FEX").use { input ->
+                FileOutputStream(out).use { o ->
+                    val b = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(b)
+                        if (n < 0) break
+                        o.write(b, 0, n); md.update(b, 0, n)
+                    }
+                }
+            }
+        } catch (e: java.io.IOException) { out.delete(); return null }
+        val expected = try {
+            c.assets.open("x86/fex/$FEX.sha256").use { it.readBytes() }.toString(Charsets.UTF_8).trim().substringBefore(' ').lowercase()
+        } catch (e: java.io.IOException) { "" }
+        val actual = md.digest().joinToString("") { "%02x".format(it) }
+        if (expected.isNotEmpty() && actual != expected) { out.delete(); return null }
+        return out
     }
 
     private fun install(c: Context, say: (String) -> Unit) {
@@ -227,9 +258,13 @@ object X86 {
     }
 
     private fun installFrom(c: Context, zip: LocalZip?, release: Source, cache: File, say: (String) -> Unit) {
-        val fex = if (zip != null) {
+        val bundled = if (zip?.has(FEX) == true) null else bundledFex(c, cache)
+        val fex = if (zip != null && zip.has(FEX)) {
             say("Unzipping FEX-Emu")
             zip.extract(FEX, cache, say)
+        } else if (bundled != null) {
+            say("Installing the FEX-Emu that comes with DeskDroid")
+            bundled
         } else {
             say("Downloading FEX-Emu from $release")
             download(c, release, FEX, cache, say)
@@ -249,6 +284,10 @@ object X86 {
         val current = File(rootfs(c), "etc/deskdroid-x86-version").takeIf { it.exists() }?.readText()?.trim()
         if (current != null && current == version) {
             say("The x86 system ($current) is up to date")
+        } else if (current != null && version.isEmpty()) {
+            // Couldn't ask what the newest one is (offline, or nothing published
+            // there): the one that's installed stays, it is never removed for that.
+            say("Keeping the x86 system that's installed ($current)")
         } else {
             // A new x86 system replaces the old one: make room first.
             removeTree(rootfs(c))
@@ -285,7 +324,7 @@ object X86 {
             conn.instanceFollowRedirects = false
             val code = conn.responseCode
             if (code in 300..399) { u = URL(u, conn.getHeaderField("Location")); conn.disconnect(); return@repeat }
-            if (code != 200) throw Exception("HTTP $code for ${u.path.substringAfterLast('/')} from ${u.host} (is FEX published there? Install from a FEX .zip, or set another download folder in the Steam Installation Assistant)")
+            if (code != 200) throw Exception("HTTP $code for ${u.path.substringAfterLast('/')} from ${u.host} (is the x86 system published there? Set another download folder in the Steam Installation Assistant)")
             return conn
         }
         throw Exception("too many redirects")

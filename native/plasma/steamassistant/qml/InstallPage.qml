@@ -187,8 +187,8 @@ PartyPage {
                     Layout.fillWidth: true
                 }
                 Text {
-                    visible: /HTTP 404|HTTP 403|isn't published|FEX \.zip/.test(page.error)
-                    text: "DeskDroid's FEX-Emu build has no download home yet. Install from the FEX .zip (deskdroid-fex-….zip) if you have it on your phone, or point \"Download from\" at a folder that has it."
+                    visible: /HTTP 404|HTTP 403|isn't published/.test(page.error)
+                    text: "FEX-Emu itself comes with DeskDroid; it's the x86 system (about 1.2 GB) that couldn't be downloaded. Try again in a while, or point \"Download from\" at another folder that has it."
                     font.family: Party.body; font.pixelSize: 14
                     color: Party.muted
                     wrapMode: Text.WordWrap
