@@ -245,8 +245,9 @@ class PhoneAppDrawer(
         divider = null
         dividerHeight = 0
         selector = android.graphics.drawable.ColorDrawable(0)
-        isVerticalScrollBarEnabled = true
-        isFastScrollEnabled = true
+        // No scroll bar, nor the fast-scroll thumb: the list scrolls under the finger alone.
+        isVerticalScrollBarEnabled = false
+        isFastScrollEnabled = false
         clipToPadding = false
         adapter = this@PhoneAppDrawer.adapter
         // The keyboard goes when the list scrolls, like Launcher3's.

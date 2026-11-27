@@ -2862,7 +2862,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             }
         }
         panel.addView(android.widget.ScrollView(this).apply {
-            isVerticalScrollBarEnabled = true
+            isVerticalScrollBarEnabled = false // no scroll bar, as on the app drawer's page
             isVerticalFadingEdgeEnabled = true
             setFadingEdgeLength(dp(24))
             overScrollMode = android.view.View.OVER_SCROLL_NEVER // at the top, a pull down closes the sheet instead
