@@ -190,11 +190,20 @@ build_lcms2() {
   meson_cross "$s" -Dutils=false
 }
 
-build_libdrm() {
-  local s; s="$(unpack https://dri.freedesktop.org/libdrm/libdrm-2.4.125.tar.xz libdrm-2.4.125.tar.xz)"
+build_libdrm() { # 2.4.127+: KWin 6.8
+  local s; s="$(unpack https://dri.freedesktop.org/libdrm/libdrm-2.4.131.tar.xz libdrm-2.4.131.tar.xz)"
   meson_cross "$s" -Dintel=disabled -Dradeon=disabled -Damdgpu=disabled -Dnouveau=disabled -Dvmwgfx=disabled \
     -Domap=disabled -Dexynos=disabled -Dfreedreno=disabled -Dtegra=disabled -Dvc4=disabled -Detnaviv=disabled \
     -Dcairo-tests=disabled -Dman-pages=disabled -Dvalgrind=disabled -Dtests=false -Dudev=false
+}
+
+# Vulkan's C++ headers (vulkan_raii.hpp), which KWin 6.8 builds against; the
+# NDK's headers are older and C only. The loader is Android's libvulkan.so.
+build_vulkan_headers() {
+  local s; s="$(unpack https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.369.tar.gz vulkan-headers-1.4.369.tar.gz)"
+  cmake -S "$s" -B "$s/_build" -DCMAKE_INSTALL_PREFIX="$PREFIX" -DVULKAN_HEADERS_ENABLE_MODULE=OFF -DVULKAN_HEADERS_ENABLE_TESTS=OFF
+  cmake --install "$s/_build"
+  test -e "$PREFIX/include/vulkan/vulkan_raii.hpp"
 }
 
 build_libxcvt() {
@@ -584,7 +593,7 @@ build_qttools() {
 # ---- KDE Frameworks and Plasma libraries (stage 3c) ------------------------
 
 KF_VERSION=6.32.0
-PLASMA_VERSION=6.6.7
+PLASMA_VERSION=6.8.3
 kf_src() { # <name>: a framework's source
   unpack "https://download.kde.org/stable/frameworks/${KF_VERSION%.*}/$1-$KF_VERSION.tar.xz" "$1-$KF_VERSION.tar.xz"
 }
@@ -815,6 +824,8 @@ build_kwin() {
   python3 "$HERE/kwin-nativedesk/startup-feedback.py" "$s"
   # Xwayland: sockets in $XDG_RUNTIME_DIR, the X server from $KWIN_XWAYLAND.
   python3 "$HERE/kwin-nativedesk/xwayland-android.py" "$s"
+  # Plasma 6.8: a render device for Android's EGL, which has no DRM node.
+  python3 "$HERE/kwin-nativedesk/render-device-android.py" "$s"
   # Android is Linux underneath: /proc/self/exe, the same scheduler and so on.
   grep -rl --include=CMakeLists.txt 'CMAKE_SYSTEM_NAME MATCHES "Linux"' "$s" | xargs sed -i 's/CMAKE_SYSTEM_NAME MATCHES "Linux"/CMAKE_SYSTEM_NAME MATCHES "Linux|Android"/'
   # The "kill this frozen window" helper is X11 only, and the wrapper that
@@ -1889,7 +1900,7 @@ inputs_plasma_desktop_folder() { cat "$HERE"/desktopcontainment/*; echo folder-p
 inputs_plasma_desktop_packages() { cat "$HERE"/patches/desktoppackage/*; }
 inputs_plasmashell() { cat "$HERE"/plasmashell/* "$HERE"/apps/as-library.py "$HERE"/kwin-nativedesk/qthost_entry.cpp "$HERE"/x11-stubs/*; }
 
-ALL=(expat libffi wayland wayland_protocols xkbcommon dbus epoxy lcms2 libdrm libxcvt hwdata
+ALL=(expat libffi wayland wayland_protocols xkbcommon dbus epoxy lcms2 libdrm vulkan_headers libxcvt hwdata
      libdisplay_info freetype fontconfig udev mtdev libevdev libinput xkeyboard_config xorgproto xcb_proto libxau libxcb gbm
      xcb_util xcb_util_renderutil xcb_util_image xcb_util_cursor xcb_util_keysyms xcb_util_wm xtrans libx11 libxfixes xkbcommon_x11
      qtbase qtdeclarative qtsvg qtshadertools qt5compat qtsensors ffmpeg firefox_ffmpeg libintl libsndfile libpulse libogg libvorbis libcanberra qtmultimedia qtspeech qtwayland qttools deskdroid_ahb

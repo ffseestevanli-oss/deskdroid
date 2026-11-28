@@ -1309,9 +1309,10 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     if (bus != null) put("DBUS_SESSION_BUS_ADDRESS", bus)
                     put("FONTCONFIG_FILE", fonts.path)
                     put("QT_QPA_FONTDIR", "/system/fonts")
-                    // KWin composites on the phone's GPU (OpenGL ES), falling back to the CPU (QPainter) by itself.
-                    // A file named kwin-cpu in the app's files folder forces the CPU, to compare.
-                    if (File(filesDir, "kwin-cpu").exists()) put("KWIN_COMPOSE", "Q")
+                    // KWin composites on the phone's GPU (OpenGL ES through Android's EGL). Plasma 6.8
+                    // has no CPU fallback. Its Vulkan support wants a DRM render node, which apps can't
+                    // open: off (render-device-android.py).
+                    put("KWIN_DISABLE_VULKAN", "1")
                     // KWin's own Qt Quick windows (OSDs, effects) would draw with GL through
                     // a DRM device, which there isn't here: Qt's software renderer for those.
                     put("QT_QUICK_BACKEND", "software")

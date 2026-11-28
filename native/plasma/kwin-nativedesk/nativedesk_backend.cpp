@@ -8,7 +8,10 @@
 #include "core/outputconfiguration.h"
 #include "compositor.h"
 #include "scene/workspacescene.h"
+#include "core/gpumanager.h"
+#include "core/renderdevice.h"
 #include "core/renderloop.h"
+#include "core/shmgraphicsbufferallocator.h"
 #include "input.h"
 #include "inputmethod.h"
 #include "main.h"
@@ -43,6 +46,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/sysmacros.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -72,11 +76,10 @@ static std::chrono::microseconds now()
 
 NativeDeskOutput::NativeDeskOutput(NativeDeskBackend *backend, const QSize &pixelSize, qreal scale)
     : BackendOutput()
-    , m_renderLoop(std::make_unique<RenderLoop>(this))
 {
     // The compositor shows one frame per display refresh; the Pixel runs at 120 Hz.
     const uint32_t refresh = 120000;
-    auto mode = std::make_shared<OutputMode>(pixelSize, refresh, OutputMode::Flag::Preferred);
+    auto mode = std::make_shared<OutputMode>(OutputModeline(pixelSize, refresh, OutputModeline::Flag::Preferred));
     m_renderLoop->setRefreshRate(refresh);
     setInformation(Information{
         .name = QStringLiteral("NativeDesk-1"),
@@ -99,21 +102,16 @@ NativeDeskOutput::NativeDeskOutput(NativeDeskBackend *backend, const QSize &pixe
 
 NativeDeskOutput::~NativeDeskOutput() = default;
 
-RenderLoop *NativeDeskOutput::renderLoop() const
+std::expected<void, OutputError> NativeDeskOutput::testPresentation(const std::shared_ptr<OutputFrame> &frame)
 {
-    return m_renderLoop.get();
+    return {};
 }
 
-bool NativeDeskOutput::testPresentation(const std::shared_ptr<OutputFrame> &frame)
-{
-    return true;
-}
-
-// The layer's doEndFrame already handed the frame to the compositor.
-bool NativeDeskOutput::present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame)
+// The layer's endFrame already handed the frame to the compositor.
+std::expected<void, OutputError> NativeDeskOutput::present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame)
 {
     m_frame = frame;
-    return true;
+    return {};
 }
 
 // The compositor's FRAME event: it took the last commit and wants the next one.
@@ -134,7 +132,7 @@ void NativeDeskOutput::setPixelSize(const QSize &pixelSize)
         return;
     }
     const uint32_t refresh = 120000;
-    auto mode = std::make_shared<OutputMode>(pixelSize, refresh, OutputMode::Flag::Preferred);
+    auto mode = std::make_shared<OutputMode>(OutputModeline(pixelSize, refresh, OutputModeline::Flag::Preferred));
     setInformation(Information{
         .name = QStringLiteral("NativeDesk-1"),
         .manufacturer = QStringLiteral("DeskDroid"),
@@ -628,68 +626,6 @@ void NativeDeskInputBackend::initialize()
     Q_EMIT deviceAdded(m_backend->touchDevice());
 }
 
-// ---- rendering (QPainter) ------------------------------------------------------
-
-NativeDeskQPainterLayer::NativeDeskQPainterLayer(NativeDeskOutput *output, NativeDeskBackend *backend)
-    : OutputLayer(output, OutputLayerType::Primary)
-    , m_backend(backend)
-{
-}
-
-std::optional<OutputLayerBeginFrameInfo> NativeDeskQPainterLayer::doBeginFrame()
-{
-    // The whole frame is painted every time, as KWin's virtual backend does:
-    // repainting only what changed left trails behind the cursor at
-    // fractional scales (the damage, in logical pixels, didn't cover what
-    // had been drawn in screen pixels). The region is the screen's pixel
-    // size, which covers the screen in either kind of pixel.
-    const QSize size = m_output->modeSize();
-    if (m_image.size() != size) {
-        m_image = QImage(size, QImage::Format_RGBA8888_Premultiplied);
-        m_image.fill(Qt::black);
-    }
-    m_renderTime = std::make_unique<CpuRenderTimeQuery>();
-    return OutputLayerBeginFrameInfo{
-        .renderTarget = RenderTarget(&m_image),
-        .repaint = Region::infinite(),
-    };
-}
-
-bool NativeDeskQPainterLayer::doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
-{
-    m_renderTime->end();
-    frame->addRenderTimeQuery(std::move(m_renderTime));
-    m_backend->submit(m_image);
-    return true;
-}
-
-DrmDevice *NativeDeskQPainterLayer::scanoutDevice() const
-{
-    return nullptr;
-}
-
-QHash<uint32_t, QList<uint64_t>> NativeDeskQPainterLayer::supportedDrmFormats() const
-{
-    return {};
-}
-
-void NativeDeskQPainterLayer::releaseBuffers()
-{
-}
-
-NativeDeskQPainterBackend::NativeDeskQPainterBackend(NativeDeskBackend *backend)
-    : m_backend(backend)
-    , m_layer(std::make_unique<NativeDeskQPainterLayer>(backend->output(), backend))
-{
-}
-
-NativeDeskQPainterBackend::~NativeDeskQPainterBackend() = default;
-
-QList<OutputLayer *> NativeDeskQPainterBackend::compatibleOutputLayers(BackendOutput *output)
-{
-    return {m_layer.get()};
-}
-
 // ---- rendering (OpenGL ES on the phone's GPU) -------------------------------------
 
 static_assert(NativeDeskBackend::BufferCount == 3, "NativeDeskEglLayer::m_targets");
@@ -759,7 +695,7 @@ bool NativeDeskEglLayer::prepareTarget(int id)
     return true;
 }
 
-std::optional<OutputLayerBeginFrameInfo> NativeDeskEglLayer::doBeginFrame()
+std::optional<OutputLayerBeginFrameInfo> NativeDeskEglLayer::beginFrame(OutputFrame *frame)
 {
     if (!m_backend->openglContext()->makeCurrent()) {
         return std::nullopt;
@@ -777,8 +713,7 @@ std::optional<OutputLayerBeginFrameInfo> NativeDeskEglLayer::doBeginFrame()
     if (!prepareTarget(m_current)) {
         return std::nullopt;
     }
-    m_query = std::make_unique<GLRenderTimeQuery>(m_backend->openglContextRef());
-    m_query->begin();
+    m_query = GLRenderTimeQuery::begin(m_backend->openglContextRef());
     // The whole frame every time (no buffer age to go by).
     return OutputLayerBeginFrameInfo{
         .renderTarget = RenderTarget(m_targets[m_current].framebuffer.get()),
@@ -786,10 +721,12 @@ std::optional<OutputLayerBeginFrameInfo> NativeDeskEglLayer::doBeginFrame()
     };
 }
 
-bool NativeDeskEglLayer::doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
+bool NativeDeskEglLayer::endFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
 {
-    m_query->end();
-    frame->addRenderTimeQuery(std::move(m_query));
+    if (frame && m_query) {
+        m_query->end();
+        frame->addRenderTimeQuery(std::move(m_query));
+    }
     // The compositor's GPU waits on this fence instead of KWin waiting here.
     EGLNativeFence fence(m_backend->eglDisplayObject());
     int fd = -1;
@@ -805,14 +742,9 @@ bool NativeDeskEglLayer::doEndFrame(const Region &renderedDeviceRegion, const Re
     return true;
 }
 
-DrmDevice *NativeDeskEglLayer::scanoutDevice() const
+FormatModifierMap NativeDeskEglLayer::supportedDrmFormats() const
 {
-    return nullptr;
-}
-
-QHash<uint32_t, QList<uint64_t>> NativeDeskEglLayer::supportedDrmFormats() const
-{
-    return {};
+    return {}; // no direct scanout of client buffers
 }
 
 void NativeDeskEglLayer::releaseBuffers()
@@ -822,8 +754,9 @@ void NativeDeskEglLayer::releaseBuffers()
     }
 }
 
-NativeDeskEglBackend::NativeDeskEglBackend(NativeDeskBackend *backend)
-    : m_backend(backend)
+NativeDeskEglBackend::NativeDeskEglBackend(NativeDeskBackend *backend, RenderDevice *device)
+    : EglBackend(device)
+    , m_backend(backend)
 {
 }
 
@@ -833,58 +766,23 @@ NativeDeskEglBackend::~NativeDeskEglBackend()
     cleanup();
 }
 
-void NativeDeskEglBackend::init()
+// Plasma 6.8: the display and its checks are the render device's
+// (NativeDeskBackend::createRenderDevice); this makes the context and the layer.
+bool NativeDeskEglBackend::init()
 {
-    initClientExtensions();
-    if (!m_backend->sceneEglDisplayObject()) {
-        m_backend->setEglDisplay(EglDisplay::create(eglGetDisplay(EGL_DEFAULT_DISPLAY)));
-    }
-    EglDisplay *display = m_backend->sceneEglDisplayObject();
-    if (!display) {
-        setFailed(QStringLiteral("nativedesk: no EGL display"));
-        return;
-    }
-    setEglDisplay(display);
-    // What the phone's driver is, in the log: when the GPU is turned down,
-    // a line after this says why (and the GPU report has the full lists).
-    qInfo("nativedesk: EGL %s, vendor %s", eglQueryString(display->handle(), EGL_VERSION), eglQueryString(display->handle(), EGL_VENDOR));
-    for (const QByteArray &ext : {QByteArrayLiteral("EGL_ANDROID_get_native_client_buffer"), QByteArrayLiteral("EGL_ANDROID_image_native_buffer"), QByteArrayLiteral("EGL_KHR_image_base")}) {
-        if (!hasExtension(ext)) {
-            setFailed(QStringLiteral("nativedesk: EGL lacks ") + QString::fromLatin1(ext));
-            return;
-        }
-    }
-    if (!getNativeClientBuffer()) {
-        setFailed(QStringLiteral("nativedesk: no eglGetNativeClientBufferANDROID"));
-        return;
-    }
-    // Without EGL_KHR_no_config_context (some Adreno drivers) the context needs
-    // a config: any RGBA8888 one that does OpenGL ES 3. It only ever draws
-    // into the AHardwareBuffers' framebuffers, never into an EGL surface.
-    EGLConfig config = EGL_NO_CONFIG_KHR;
-    if (!hasExtension(QByteArrayLiteral("EGL_KHR_no_config_context"))) {
-        const EGLint want[] = {
-            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
-        EGLint count = 0;
-        if (!eglChooseConfig(display->handle(), want, &config, 1, &count) || count < 1) {
-            setFailed(QStringLiteral("nativedesk: no EGL_KHR_no_config_context and no RGBA8888 GLES 3 config"));
-            return;
-        }
-        qInfo("nativedesk: no EGL_KHR_no_config_context; using a GLES 3 config");
-    }
-    if (!createContext(config) || !openglContext()->makeCurrent()) {
-        setFailed(QStringLiteral("nativedesk: can't make an OpenGL ES context"));
-        return;
+    if (!createContext() || !openglContext()->makeCurrent()) {
+        qWarning("nativedesk: can't make an OpenGL ES context");
+        return false;
     }
     if (!openglContext()->hasOpenglExtension(QByteArrayLiteral("GL_OES_EGL_image"))) {
-        setFailed(QStringLiteral("nativedesk: GLES lacks GL_OES_EGL_image"));
-        return;
+        qWarning("nativedesk: GLES lacks GL_OES_EGL_image");
+        return false;
     }
     qInfo("nativedesk: compositing on the GPU: %s, %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
     initWayland();
     deskdroidAhbCreateGlobal(*waylandServer()->display());
     m_layer = std::make_unique<NativeDeskEglLayer>(m_backend->output(), this);
+    return true;
 }
 
 QList<OutputLayer *> NativeDeskEglBackend::compatibleOutputLayers(BackendOutput *output)
@@ -942,6 +840,10 @@ bool NativeDeskBackend::initialize()
         m_size = QSize(m.configure.width, m.configure.height);
     }
     qInfo("nativedesk: screen %dx%d at scale %.2f", m_size.width(), m_size.height(), m_scale);
+    if (!createRenderDevice()) {
+        qWarning("nativedesk: no GPU to composite with (Plasma 6.8 has no CPU fallback)");
+        return false;
+    }
     m_notifier = new QSocketNotifier(m_fd, QSocketNotifier::Read);
     connect(m_notifier, &QSocketNotifier::activated, this, &NativeDeskBackend::readMessages);
 
@@ -994,31 +896,65 @@ std::unique_ptr<InputBackend> NativeDeskBackend::createInputBackend()
     return std::make_unique<NativeDeskInputBackend>(this);
 }
 
-std::unique_ptr<QPainterBackend> NativeDeskBackend::createQPainterBackend()
+std::unique_ptr<EglBackend> NativeDeskBackend::createOpenGLBackend(RenderDevice *device)
 {
-    return std::make_unique<NativeDeskQPainterBackend>(this);
-}
-
-std::unique_ptr<EglBackend> NativeDeskBackend::createOpenGLBackend()
-{
-    return std::make_unique<NativeDeskEglBackend>(this);
-}
-
-EglDisplay *NativeDeskBackend::sceneEglDisplayObject() const
-{
-    return m_eglDisplay.get();
-}
-
-void NativeDeskBackend::setEglDisplay(std::unique_ptr<EglDisplay> &&display)
-{
-    m_eglDisplay = std::move(display);
+    return std::make_unique<NativeDeskEglBackend>(this, device);
 }
 
 QList<CompositingType> NativeDeskBackend::supportedCompositors() const
 {
-    // The GPU first; KWin falls back to the CPU (QPainter) if it can't start.
-    // KWIN_COMPOSE picks one: O2ES for the GPU, Q for the CPU.
-    return {OpenGLCompositing, QPainterCompositing};
+    // Plasma 6.8 composites on the GPU only.
+    return {OpenGLCompositing};
+}
+
+// KWin 6.8 renders with a RenderDevice: here Android's EGL display (the
+// phone's GPU driver), no DRM device, and a made-up device number for it.
+// Vulkan is off (KWIN_DISABLE_VULKAN, set by the app): KWin's Vulkan wants a
+// DRM render node. KWin's own Qt Quick windows draw in software
+// (QT_QUICK_BACKEND), so shared-memory buffers are all they allocate.
+bool NativeDeskBackend::createRenderDevice()
+{
+    auto display = EglDisplay::create(eglGetDisplay(EGL_DEFAULT_DISPLAY), nullptr);
+    if (!display) {
+        qWarning("nativedesk: no EGL display");
+        return false;
+    }
+    // What the phone's driver is, in the log: when the GPU is turned down,
+    // a line after this says why (and the GPU report has the full lists).
+    qInfo("nativedesk: EGL %s, vendor %s", eglQueryString(display->handle(), EGL_VERSION), eglQueryString(display->handle(), EGL_VENDOR));
+    for (const QByteArray &ext : {QByteArrayLiteral("EGL_ANDROID_get_native_client_buffer"), QByteArrayLiteral("EGL_ANDROID_image_native_buffer"), QByteArrayLiteral("EGL_KHR_image_base")}) {
+        if (!display->hasExtension(ext)) {
+            qWarning("nativedesk: EGL lacks %s", ext.constData());
+            return false;
+        }
+    }
+    if (!getNativeClientBuffer()) {
+        qWarning("nativedesk: no eglGetNativeClientBufferANDROID");
+        return false;
+    }
+    // Without EGL_KHR_no_config_context (some Adreno drivers) contexts need
+    // a config: any RGBA8888 one that does OpenGL ES 3. KWin only ever draws
+    // into the AHardwareBuffers' framebuffers, never into an EGL surface.
+    EGLConfig config = EGL_NO_CONFIG_KHR;
+    if (!display->hasExtension(QByteArrayLiteral("EGL_KHR_no_config_context"))) {
+        const EGLint want[] = {
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
+        EGLint count = 0;
+        if (!eglChooseConfig(display->handle(), want, &config, 1, &count) || count < 1) {
+            qWarning("nativedesk: no EGL_KHR_no_config_context and no RGBA8888 GLES 3 config");
+            return false;
+        }
+        qInfo("nativedesk: no EGL_KHR_no_config_context; using a GLES 3 config");
+    }
+    // A device number no DRM node has (major 0 is never a real device's).
+    const dev_t deviceId = makedev(0, 0xdd);
+    auto device = std::make_unique<RenderDevice>(std::make_unique<ShmGraphicsBufferAllocator>(), std::move(display), deviceId,
+                                                 QStringLiteral("android-egl"), config);
+    m_renderDevice = device.get();
+    GpuManager::self()->addDevice(std::move(device));
+    qInfo("nativedesk: render device %s", qPrintable(m_renderDevice->name()));
+    return true;
 }
 
 QList<BackendOutput *> NativeDeskBackend::outputs() const
@@ -1862,31 +1798,6 @@ void NativeDeskBackend::freeBuffers()
             AHardwareBuffer_release(b.ahb);
         }
         b = Buffer();
-    }
-}
-
-void NativeDeskBackend::submit(const QImage &image)
-{
-    if (m_fd < 0 || !ensureBuffers(image.size(), false)) {
-        return;
-    }
-    const int id = acquire();
-    Buffer &b = m_buffers[id];
-    AHardwareBuffer_Desc d;
-    AHardwareBuffer_describe(b.ahb, &d);
-    void *dst = nullptr;
-    if (AHardwareBuffer_lock(b.ahb, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, &dst) != 0) {
-        return;
-    }
-    const int rowBytes = std::min<int>(image.width(), d.width) * 4;
-    for (int y = 0; y < std::min<int>(image.height(), d.height); y++) {
-        memcpy(static_cast<char *>(dst) + size_t(y) * d.stride * 4, image.constScanLine(y), rowBytes);
-    }
-    int fence = -1;
-    AHardwareBuffer_unlock(b.ahb, &fence);
-    commit(id, fence);
-    if (fence >= 0) {
-        ::close(fence);
     }
 }
 
