@@ -529,7 +529,7 @@ public:
     QPlatformOpenGLContext *createPlatformOpenGLContext(QOpenGLContext *ctx) const override { return new GLContext(ctx); }
     QPlatformOffscreenSurface *createPlatformOffscreenSurface(QOffscreenSurface *s) const override
     {
-        return new OffscreenSurface(s);
+        return new class OffscreenSurface(s); // Qt 6.12 has a capability of that name too
     }
     // The QPA flavour: it also hands Qt the input and expose events queued
     // through QWindowSystemInterface (plain QEventDispatcherUNIX never does).

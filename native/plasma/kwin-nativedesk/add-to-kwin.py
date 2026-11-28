@@ -131,11 +131,11 @@ edit(sp, '#include "slidingpopups.h"\n', '#include "slidingpopups.h"\n#include <
 # rounded corners hide (deskdroidSafeMargins); panels are laid out inside
 # what's left, left and right only. Maximized windows and the wallpaper
 # (exclusive zone -1) still reach every edge.
-decl = "#include <QMargins>\nnamespace KWin { class Output; QMargins deskdroidSafeMargins(const Output *output); }\n"
+decl = "#include <QMargins>\nnamespace KWin { class LogicalOutput; QMargins deskdroidSafeMargins(const LogicalOutput *output); }\n"
 ls = "src/layershellv1integration.cpp"
 edit(ls, '#include "layershellv1integration.h"\n', '#include "layershellv1integration.h"\n' + decl)
-edit(ls, "        QRect workArea = output->geometry();\n",
-     "        QRect workArea = output->geometry().marginsRemoved(deskdroidSafeMargins(output)); // DeskDroid\n")
+edit(ls, "        Rect workArea = output->geometry();\n",
+     "        Rect workArea = output->geometry().marginsRemoved(deskdroidSafeMargins(output)); // DeskDroid\n")
 
 # Windows dodge the cutouts too, in landscape only (where the camera cutout
 # and rounded corners are at the sides): what maximized windows and window
@@ -144,7 +144,7 @@ edit(ls, "        QRect workArea = output->geometry();\n",
 ws = "src/workspace.cpp"
 edit(ws, '#include "workspace.h"\n',
      '#include "workspace.h"\n#include <QMargins>\n'
-     'namespace KWin { class Output; QMargins deskdroidWindowMargins(const Output *output); }\n')
+     'namespace KWin { class LogicalOutput; QMargins deskdroidWindowMargins(const LogicalOutput *output); }\n')
 edit(ws, "            screenAreas[desktop][output] = output->geometryF();\n",
      "            screenAreas[desktop][output] = output->geometryF().marginsRemoved(deskdroidWindowMargins(output)); // DeskDroid\n")
 
@@ -318,14 +318,14 @@ edit(si, "bool OpenGLSurfaceTexture::create()\n{\n",
      "    return true;\n"
      "}\n\n"
      "bool OpenGLSurfaceTexture::create()\n{\n"
-     "    if (auto ahb = AhbClientBuffer::from(m_pixmap->item()->buffer())) {\n"
+     "    if (auto ahb = AhbClientBuffer::from(m_item->buffer())) {\n"
      "        m_texture.reset();\n"
      "        m_bufferType = BufferType::None;\n"
      "        return deskdroidBindAhb(m_backend, ahb, m_texture);\n"
      "    }\n")
-edit(si, "void OpenGLSurfaceTexture::update(const QRegion &region)\n{\n",
-     "void OpenGLSurfaceTexture::update(const QRegion &region)\n{\n"
-     "    if (auto ahb = AhbClientBuffer::from(m_pixmap->item()->buffer())) {\n"
+edit(si, "void OpenGLSurfaceTexture::update(const Region &region)\n{\n",
+     "void OpenGLSurfaceTexture::update(const Region &region)\n{\n"
+     "    if (auto ahb = AhbClientBuffer::from(m_item->buffer())) {\n"
      "        if (m_bufferType != BufferType::None) {\n"
      "            destroy();\n"
      "        }\n"

@@ -90,13 +90,13 @@ edit("components/shellprivate/plasmaappletitemmodel.cpp",
 # starts in the home folder (on Android its last folder can be one the app
 # can't read).
 edit("components/shellprivate/widgetexplorer.cpp",
-     "void WidgetExplorer::openWidgetFile()\n{\n    QFileDialog *dialog = new QFileDialog;",
+     "void WidgetExplorer::openWidgetFile()\n{\n    auto *dialog = new QFileDialog;",
      "void WidgetExplorer::openWidgetFile()\n{\n"
      "    // DeskDroid: after the menu's click handler has returned.\n"
      "    QMetaObject::invokeMethod(this, &WidgetExplorer::openWidgetFileNow, Qt::QueuedConnection);\n"
      "}\n\n"
      "void WidgetExplorer::openWidgetFileNow()\n{\n"
-     "    QFileDialog *dialog = new QFileDialog;\n"
+     "    auto *dialog = new QFileDialog;\n"
      "    dialog->setDirectory(QDir::homePath());")
 edit("components/shellprivate/widgetexplorer.cpp",
      "    dialog->show();\n\n    Q_EMIT shouldClose();",

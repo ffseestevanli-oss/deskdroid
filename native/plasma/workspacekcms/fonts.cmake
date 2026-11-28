@@ -1,7 +1,7 @@
 # DeskDroid: plasma-workspace's kcms/fonts/CMakeLists.txt without kfontinst
 # (X11 only) and the Xft previews patch.py takes out.
 add_definitions(-DTRANSLATION_DOMAIN=\"kcm_fonts\")
-kcmutils_add_qml_kcm(kcm_fonts SOURCES fonts.cpp fontsaasettings.cpp kxftconfig.cpp ../kcms-common.cpp)
+kcmutils_add_qml_kcm(kcm_fonts SOURCES fonts.cpp fontsaasettings.cpp kxftconfig.cpp ../kcms-common.cpp devicepixelratiohelper.cpp)
 kcmutils_generate_module_data(kcm_fonts
     MODULE_DATA_HEADER fontsdata.h
     MODULE_DATA_CLASS_NAME FontsData

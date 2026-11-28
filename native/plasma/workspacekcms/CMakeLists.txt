@@ -7,13 +7,13 @@
 # unconditionally.
 cmake_minimum_required(VERSION 3.16)
 project(plasma-workspace)
-set(PROJECT_VERSION "6.4.5")
+set(PROJECT_VERSION "6.6.7")
 set(PROJECT_VERSION_MAJOR 6)
-set(PROJECT_VERSION_MINOR 4)
-set(PROJECT_VERSION_PATCH 5)
+set(PROJECT_VERSION_MINOR 6)
+set(PROJECT_VERSION_PATCH 7)
 
-set(QT_MIN_VERSION "6.8.0")
-set(KF6_MIN_VERSION "6.14.0")
+set(QT_MIN_VERSION "6.10.0")
+set(KF6_MIN_VERSION "6.22.0")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -24,6 +24,7 @@ include(KDEInstallDirs)
 include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
 include(GenerateExportHeader)
+include(CMakePackageConfigHelpers)
 include(ECMQtDeclareLoggingCategory)
 
 # The empty X11 target comes first: once the prefix has a libX11 (KWin's X11
@@ -35,13 +36,13 @@ find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS
     Archive ColorScheme Config CoreAddons DBusAddons GuiAddons I18n IconThemes JobWidgets
     KCMUtils KIO NewStuff Package Service Svg WindowSystem XmlGui)
 find_package(KF6Config ${KF6_MIN_VERSION} REQUIRED COMPONENTS Qml)
-find_package(Plasma 6.4.5 REQUIRED)
-find_package(PlasmaQuick 6.4.5 REQUIRED)
-find_package(PlasmaActivities 6.4.5 REQUIRED)
-find_package(Breeze 6.4.5 CONFIG)
+find_package(Plasma 6.6.7 REQUIRED)
+find_package(PlasmaQuick 6.6.7 REQUIRED)
+find_package(PlasmaActivities 6.6.7 REQUIRED)
+find_package(Breeze 6.6.7 CONFIG)
 find_package(Fontconfig REQUIRED)
 find_package(Canberra REQUIRED) # build_libcanberra
-find_package(LibKWorkspace 6.4.5 CONFIG REQUIRED) # plasmashell's (build_plasmashell)
+find_package(LibKWorkspace 6.6.7 CONFIG REQUIRED) # plasmashell's (build_plasmashell)
 
 set(HAVE_X11 0)
 set(HAVE_FONTCONFIG 1)
@@ -57,6 +58,9 @@ set(KDED_DBUS_INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/org.kde.kded6.xml) # no kded
 
 add_subdirectory(${WORKSPACE_SRC}/kcms/krdb krdb)
 add_subdirectory(${WORKSPACE_SRC}/startkde/plasmaautostart plasmaautostart)
+# Plasma 6.6: global themes are applied by libklookandfeel (Global Theme,
+# and plasma-apply-lookandfeel).
+add_subdirectory(${WORKSPACE_SRC}/libklookandfeel libklookandfeel)
 add_subdirectory(${WORKSPACE_SRC}/kcms/colors colors)
 add_subdirectory(${WORKSPACE_SRC}/kcms/icons icons)
 add_subdirectory(${WORKSPACE_SRC}/kcms/desktoptheme desktoptheme)

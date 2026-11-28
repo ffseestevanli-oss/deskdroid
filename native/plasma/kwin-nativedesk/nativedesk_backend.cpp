@@ -71,7 +71,7 @@ static std::chrono::microseconds now()
 // ---- output ------------------------------------------------------------------
 
 NativeDeskOutput::NativeDeskOutput(NativeDeskBackend *backend, const QSize &pixelSize, qreal scale)
-    : Output(backend)
+    : BackendOutput()
     , m_renderLoop(std::make_unique<RenderLoop>(this))
 {
     // The compositor shows one frame per display refresh; the Pixel runs at 120 Hz.
@@ -104,10 +104,16 @@ RenderLoop *NativeDeskOutput::renderLoop() const
     return m_renderLoop.get();
 }
 
-void NativeDeskOutput::present(const std::shared_ptr<OutputFrame> &frame)
+bool NativeDeskOutput::testPresentation(const std::shared_ptr<OutputFrame> &frame)
+{
+    return true;
+}
+
+// The layer's doEndFrame already handed the frame to the compositor.
+bool NativeDeskOutput::present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame)
 {
     m_frame = frame;
-    Q_EMIT outputChange(frame->damage());
+    return true;
 }
 
 // The compositor's FRAME event: it took the last commit and wants the next one.
@@ -289,7 +295,7 @@ static void closeAppletPopupsOnMinimize(Window *w)
 // Plasma hides a plasmoid's popup (Kickoff, the calendar...) when the popup
 // loses focus, which is the cue a press elsewhere gives. That needs the popup
 // to have had focus: give it focus when it opens, and log it.
-QMargins deskdroidSafeMargins(const Output *output);
+QMargins deskdroidSafeMargins(const LogicalOutput *output);
 
 // Panels dodge the cutouts and rounded corners sideways (deskdroidSafeMargins);
 // Plasma places a plasmoid's popup against the screen's edge regardless
@@ -625,7 +631,7 @@ void NativeDeskInputBackend::initialize()
 // ---- rendering (QPainter) ------------------------------------------------------
 
 NativeDeskQPainterLayer::NativeDeskQPainterLayer(NativeDeskOutput *output, NativeDeskBackend *backend)
-    : OutputLayer(output)
+    : OutputLayer(output, OutputLayerType::Primary)
     , m_backend(backend)
 {
 }
@@ -645,11 +651,11 @@ std::optional<OutputLayerBeginFrameInfo> NativeDeskQPainterLayer::doBeginFrame()
     m_renderTime = std::make_unique<CpuRenderTimeQuery>();
     return OutputLayerBeginFrameInfo{
         .renderTarget = RenderTarget(&m_image),
-        .repaint = QRegion(QRect(QPoint(0, 0), size)),
+        .repaint = Region::infinite(),
     };
 }
 
-bool NativeDeskQPainterLayer::doEndFrame(const QRegion &renderedRegion, const QRegion &damagedRegion, OutputFrame *frame)
+bool NativeDeskQPainterLayer::doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
 {
     m_renderTime->end();
     frame->addRenderTimeQuery(std::move(m_renderTime));
@@ -667,6 +673,10 @@ QHash<uint32_t, QList<uint64_t>> NativeDeskQPainterLayer::supportedDrmFormats() 
     return {};
 }
 
+void NativeDeskQPainterLayer::releaseBuffers()
+{
+}
+
 NativeDeskQPainterBackend::NativeDeskQPainterBackend(NativeDeskBackend *backend)
     : m_backend(backend)
     , m_layer(std::make_unique<NativeDeskQPainterLayer>(backend->output(), backend))
@@ -675,15 +685,9 @@ NativeDeskQPainterBackend::NativeDeskQPainterBackend(NativeDeskBackend *backend)
 
 NativeDeskQPainterBackend::~NativeDeskQPainterBackend() = default;
 
-OutputLayer *NativeDeskQPainterBackend::primaryLayer(Output *output)
+QList<OutputLayer *> NativeDeskQPainterBackend::compatibleOutputLayers(BackendOutput *output)
 {
-    return m_layer.get();
-}
-
-bool NativeDeskQPainterBackend::present(Output *output, const std::shared_ptr<OutputFrame> &frame)
-{
-    static_cast<NativeDeskOutput *>(output)->present(frame);
-    return true;
+    return {m_layer.get()};
 }
 
 // ---- rendering (OpenGL ES on the phone's GPU) -------------------------------------
@@ -699,7 +703,7 @@ static GetNativeClientBuffer getNativeClientBuffer()
 }
 
 NativeDeskEglLayer::NativeDeskEglLayer(NativeDeskOutput *output, NativeDeskEglBackend *backend)
-    : OutputLayer(output)
+    : OutputLayer(output, OutputLayerType::Primary)
     , m_backend(backend)
 {
 }
@@ -778,11 +782,11 @@ std::optional<OutputLayerBeginFrameInfo> NativeDeskEglLayer::doBeginFrame()
     // The whole frame every time (no buffer age to go by).
     return OutputLayerBeginFrameInfo{
         .renderTarget = RenderTarget(m_targets[m_current].framebuffer.get()),
-        .repaint = infiniteRegion(),
+        .repaint = Region::infinite(),
     };
 }
 
-bool NativeDeskEglLayer::doEndFrame(const QRegion &renderedRegion, const QRegion &damagedRegion, OutputFrame *frame)
+bool NativeDeskEglLayer::doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
 {
     m_query->end();
     frame->addRenderTimeQuery(std::move(m_query));
@@ -811,9 +815,11 @@ QHash<uint32_t, QList<uint64_t>> NativeDeskEglLayer::supportedDrmFormats() const
     return {};
 }
 
-std::shared_ptr<GLTexture> NativeDeskEglLayer::texture() const
+void NativeDeskEglLayer::releaseBuffers()
 {
-    return m_current >= 0 ? m_targets[m_current].texture : nullptr;
+    if (m_backend->openglContext() && m_backend->openglContext()->makeCurrent()) {
+        freeTargets();
+    }
 }
 
 NativeDeskEglBackend::NativeDeskEglBackend(NativeDeskBackend *backend)
@@ -881,20 +887,9 @@ void NativeDeskEglBackend::init()
     m_layer = std::make_unique<NativeDeskEglLayer>(m_backend->output(), this);
 }
 
-OutputLayer *NativeDeskEglBackend::primaryLayer(Output *output)
+QList<OutputLayer *> NativeDeskEglBackend::compatibleOutputLayers(BackendOutput *output)
 {
-    return m_layer.get();
-}
-
-bool NativeDeskEglBackend::present(Output *output, const std::shared_ptr<OutputFrame> &frame)
-{
-    static_cast<NativeDeskOutput *>(output)->present(frame);
-    return true;
-}
-
-std::pair<std::shared_ptr<GLTexture>, ColorDescription> NativeDeskEglBackend::textureForOutput(Output *output) const
-{
-    return {m_layer ? m_layer->texture() : nullptr, ColorDescription::sRGB};
+    return {m_layer.get()};
 }
 
 // ---- backend: the connection to the compositor ----------------------------------
@@ -1026,9 +1021,9 @@ QList<CompositingType> NativeDeskBackend::supportedCompositors() const
     return {OpenGLCompositing, QPainterCompositing};
 }
 
-Outputs NativeDeskBackend::outputs() const
+QList<BackendOutput *> NativeDeskBackend::outputs() const
 {
-    Outputs outputs;
+    QList<BackendOutput *> outputs;
     if (m_output) {
         outputs.append(m_output);
     }
@@ -1228,7 +1223,11 @@ void NativeDeskBackend::updateKeyboardDodge()
     if (!target) {
         return;
     }
-    const QRectF screen = m_output->geometryF();
+    const LogicalOutput *logical = workspace()->findOutput(m_output);
+    if (!logical) {
+        return;
+    }
+    const QRectF screen = logical->geometryF();
     QRectF area = workspace()->clientArea(MaximizeArea, target);
     area.setBottom(std::min(area.bottom(), screen.bottom() - m_keyboardPx / outputScale()));
     if (area.height() < 120) {
@@ -1428,7 +1427,7 @@ void NativeDeskBackend::checkRestore()
     m_restoreTimer->start(kDodgeDelays[std::min(++m_restoreTries, kDodgeChecks - 1)]);
 }
 
-QMargins deskdroidSafeMargins(const Output *output)
+QMargins deskdroidSafeMargins(const LogicalOutput *output)
 {
     const qreal s = output ? output->scale() : 1;
     // The cutouts sideways only: panels may still touch the top and bottom
@@ -1441,7 +1440,7 @@ QMargins deskdroidSafeMargins(const Output *output)
 // Windows (maximized, placed) keep out of the same margins as the panels,
 // in landscape only: upright, the sides' margins are the rounded corners'
 // radius, too much to lose from a narrow screen for corners alone.
-QMargins deskdroidWindowMargins(const Output *output)
+QMargins deskdroidWindowMargins(const LogicalOutput *output)
 {
     if (!output) {
         return QMargins();

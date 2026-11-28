@@ -48,7 +48,7 @@ edit("static const int s_startupDefaultTimeout = 5;\n",
      "            return pos;\n"
      "        }\n"
      "    }\n"
-     "    const Output *screen = effects->activeScreen();\n"
+     "    const LogicalOutput *screen = effects->activeScreen();\n"
      "    return screen ? QPointF(screen->geometry().center()) : QPointF();\n"
      "}\n")
 
@@ -73,14 +73,14 @@ edit("    if (Cursors::self()->isCursorHidden()) {\n        return;\n    }\n\n"
      "    if (!Cursors::self()->isCursorHidden() && mouse->source() && mouse->source()->isBlank()) { // DeskDroid: hidden is touch\n")
 
 edit("    if (m_type == NoFeedback || m_splashVisible || effects->isCursorHidden()) {\n        return;\n    }\n\n"
-     "    const Output *output = effects->screenAt(effects->cursorPos().toPoint());\n",
+     "    const LogicalOutput *output = effects->screenAt(effects->cursorPos().toPoint());\n",
      "    if (m_type == NoFeedback || m_splashVisible) {\n        return;\n    }\n"
      "    // DeskDroid: with the pointer hidden, at the finger instead.\n"
      "    s_touchFeedback = effects->isCursorHidden();\n"
      "    if (s_touchFeedback) {\n"
      "        s_touchAnchor = touchAnchor();\n"
      "    }\n"
-     "    const Output *output = effects->screenAt(s_touchFeedback ? s_touchAnchor.toPoint() : effects->cursorPos().toPoint());\n")
+     "    const LogicalOutput *output = effects->screenAt(s_touchFeedback ? s_touchAnchor.toPoint() : effects->cursorPos().toPoint());\n")
 
 # Twice the size for a finger.
 edit("    int iconSize = m_cursorSize / 1.5;\n",
@@ -97,7 +97,7 @@ edit("    const QPoint cursorPos = effects->cursorPos().toPoint() + QPoint(xDiff
      "        const int gap = qRound(20 * m_bounceSizesRatio); // clear of the fingertip\n"
      "        const int margin = qRound(15 * m_bounceSizesRatio); // room for the bounce\n"
      "        QPoint anchor = s_touchAnchor.toPoint() - QPoint(size.width() / 2, size.height() + gap);\n"
-     "        if (const Output *screen = effects->screenAt(s_touchAnchor.toPoint())) {\n"
+     "        if (const LogicalOutput *screen = effects->screenAt(s_touchAnchor.toPoint())) {\n"
      "            const QRect area = screen->geometry();\n"
      "            if (anchor.y() < area.top() + margin) {\n"
      "                anchor.setY(s_touchAnchor.toPoint().y() + gap); // a tap at the top: below the finger\n"
@@ -225,7 +225,7 @@ private:
 """
 edit("static bool isPrivilegedInWindowManagement(const ClientConnection *client)\n",
      DBUS_CLASS + "\nstatic bool isPrivilegedInWindowManagement(const ClientConnection *client)\n")
-edit("    : QObject(parent)\n{\n    Workspace *ws = Workspace::self();\n",
+edit("    : QObject(parent)\n{\n    connect(Workspace::self(), &Workspace::windowActivated,",
      "    : QObject(parent)\n{\n"
      "    { // DeskDroid: launches KIO reports (DeskDroidLaunchFeedback)\n"
      "        QDBusConnection bus = QDBusConnection::sessionBus();\n"
@@ -233,7 +233,7 @@ edit("    : QObject(parent)\n{\n    Workspace *ws = Workspace::self();\n",
      "        const bool name = bus.registerService(QStringLiteral(\"org.deskdroid.LaunchFeedback\"));\n"
      "        qInfo(\"launch feedback: D-Bus %s\", path && name ? \"ready\" : qPrintable(bus.lastError().message()));\n"
      "    }\n"
-     "    Workspace *ws = Workspace::self();\n")
+     "    connect(Workspace::self(), &Workspace::windowActivated,")
 edit("    auto requestedInterfaces = client->property(\"requestedInterfaces\").toStringList();\n",
      "    { // DeskDroid: plasmashell, as add-to-kwin.py tells it\n"
      "        QFile cmdline(QStringLiteral(\"/proc/%1/cmdline\").arg(client->processId()));\n"
@@ -242,12 +242,12 @@ edit("    auto requestedInterfaces = client->property(\"requestedInterfaces\").t
      "        }\n"
      "    }\n"
      "    auto requestedInterfaces = client->property(\"requestedInterfaces\").toStringList();\n")
-edit("        qCDebug(KWIN_CORE) << \"Cannot grant a token to\" << client;\n",
-     "        qInfo(\"launch feedback: no token for %s (pid %d): not the active window\", qPrintable(appId), int(client->processId())); // DeskDroid\n")
+edit("            qCDebug(KWIN_CORE) << \"Cannot grant a token to\" << window;\n",
+     "            qInfo(\"launch feedback: no token for %s (pid %d): not the active window\", qPrintable(appId), surface && surface->client() ? int(surface->client()->processId()) : -1); // DeskDroid\n")
 # Each token in the log: for which app, and whether it shows feedback.
-edit("    if (showNotify) {\n        Q_EMIT effects->startupAdded(m_currentActivationToken->token, icon);\n    }\n",
+edit("    if (showNotify) {\n        Q_EMIT effects->startupAdded(newToken, icon);\n    }\n",
      "    qInfo(\"launch feedback: token %s for '%s'%s, desktop file %s, %s\", qPrintable(newToken), qPrintable(appId), isPrivileged ? \" (plasmashell)\" : \"\",\n"
      "          qPrintable(Window::findDesktopFile(appId).isEmpty() ? QStringLiteral(\"not found\") : Window::findDesktopFile(appId)),\n"
      "          showNotify ? \"feedback on\" : \"no feedback\"); // DeskDroid\n"
-     "    if (showNotify) {\n        Q_EMIT effects->startupAdded(m_currentActivationToken->token, icon);\n    }\n")
+     "    if (showNotify) {\n        Q_EMIT effects->startupAdded(newToken, icon);\n    }\n")
 p.write_text(s)

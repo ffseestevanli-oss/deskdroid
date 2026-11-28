@@ -11,6 +11,7 @@
 */
 #pragma once
 
+#include "core/backendoutput.h"
 #include "core/inputbackend.h"
 #include "core/inputdevice.h"
 #include "core/output.h"
@@ -44,7 +45,8 @@ class Window;
 class RenderLoop;
 class OutputFrame;
 
-class NativeDeskOutput : public Output
+// Plasma 6.6: a BackendOutput (KWin's workspace has a LogicalOutput for it).
+class NativeDeskOutput : public BackendOutput
 {
     Q_OBJECT
 
@@ -53,7 +55,8 @@ public:
     ~NativeDeskOutput() override;
 
     RenderLoop *renderLoop() const override;
-    void present(const std::shared_ptr<OutputFrame> &frame);
+    bool testPresentation(const std::shared_ptr<OutputFrame> &frame) override;
+    bool present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame) override;
     void framePresented();
     void setPixelSize(const QSize &pixelSize);
     void setUserScale(qreal scale);
@@ -141,10 +144,10 @@ public:
     ~NativeDeskEglLayer() override;
 
     std::optional<OutputLayerBeginFrameInfo> doBeginFrame() override;
-    bool doEndFrame(const QRegion &renderedRegion, const QRegion &damagedRegion, OutputFrame *frame) override;
+    bool doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame) override;
     DrmDevice *scanoutDevice() const override;
     QHash<uint32_t, QList<uint64_t>> supportedDrmFormats() const override;
-    std::shared_ptr<GLTexture> texture() const;
+    void releaseBuffers() override;
 
 private:
     struct Target
@@ -170,9 +173,7 @@ public:
     ~NativeDeskEglBackend() override;
 
     void init() override;
-    OutputLayer *primaryLayer(Output *output) override;
-    bool present(Output *output, const std::shared_ptr<OutputFrame> &frame) override;
-    std::pair<std::shared_ptr<GLTexture>, ColorDescription> textureForOutput(Output *output) const override;
+    QList<OutputLayer *> compatibleOutputLayers(BackendOutput *output) override;
     NativeDeskBackend *backend() const { return m_backend; }
 
 private:
@@ -187,9 +188,10 @@ public:
     NativeDeskQPainterLayer(NativeDeskOutput *output, NativeDeskBackend *backend);
 
     std::optional<OutputLayerBeginFrameInfo> doBeginFrame() override;
-    bool doEndFrame(const QRegion &renderedRegion, const QRegion &damagedRegion, OutputFrame *frame) override;
+    bool doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame) override;
     DrmDevice *scanoutDevice() const override;
     QHash<uint32_t, QList<uint64_t>> supportedDrmFormats() const override;
+    void releaseBuffers() override;
 
 private:
     NativeDeskBackend *const m_backend;
@@ -205,8 +207,7 @@ public:
     explicit NativeDeskQPainterBackend(NativeDeskBackend *backend);
     ~NativeDeskQPainterBackend() override;
 
-    OutputLayer *primaryLayer(Output *output) override;
-    bool present(Output *output, const std::shared_ptr<OutputFrame> &frame) override;
+    QList<OutputLayer *> compatibleOutputLayers(BackendOutput *output) override;
 
 private:
     NativeDeskBackend *const m_backend;
@@ -227,7 +228,7 @@ public:
     std::unique_ptr<EglBackend> createOpenGLBackend() override;
     EglDisplay *sceneEglDisplayObject() const override;
     QList<CompositingType> supportedCompositors() const override;
-    Outputs outputs() const override;
+    QList<BackendOutput *> outputs() const override;
 
     NativeDeskOutput *output() const;
     NativeDeskInputDevice *pointerDevice() const;

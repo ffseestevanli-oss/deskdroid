@@ -5,7 +5,7 @@
 # KWIN_SRC is KWin's source; the pages build against the installed KWin.
 cmake_minimum_required(VERSION 3.16)
 project(KWin)
-set(PROJECT_VERSION "6.4.5")
+set(PROJECT_VERSION "6.6.7")
 set(PROJECT_VERSION_MAJOR 6)
 set(PROJECT_VERSION_MINOR 4)
 set(PROJECT_VERSION_PATCH 5)
@@ -30,8 +30,8 @@ find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Core DBus Gui Qml 
 find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS
     ColorScheme Config ConfigWidgets CoreAddons GlobalAccel I18n KCMUtils NewStuff Package
     Service Svg WidgetsAddons WindowSystem XmlGui)
-find_package(KDecoration3 6.4.5 CONFIG REQUIRED)
-find_package(KWin 6.4.5 CONFIG REQUIRED)
+find_package(KDecoration3 6.6.7 CONFIG REQUIRED)
+find_package(KWin 6.6.7 CONFIG REQUIRED)
 
 set(KWIN_BUILD_X11 OFF)
 set(KWIN_BUILD_ACTIVITIES OFF)

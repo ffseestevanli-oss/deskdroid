@@ -11,7 +11,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui OpenGL Qml QmlModels QmlWorkerScript Quick)
+find_package(Qt6 REQUIRED COMPONENTS Core CorePrivate Gui GuiPrivate OpenGL Qml QmlModels QmlWorkerScript Quick)
 # Qt 6.7+ keeps the QtQml module's own types here.
 find_package(Qt6 QUIET COMPONENTS QmlMeta)
 

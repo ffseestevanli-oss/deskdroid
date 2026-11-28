@@ -584,7 +584,7 @@ build_qttools() {
 # ---- KDE Frameworks and Plasma libraries (stage 3c) ------------------------
 
 KF_VERSION=6.32.0
-PLASMA_VERSION=6.4.5
+PLASMA_VERSION=6.6.7
 kf_src() { # <name>: a framework's source
   unpack "https://download.kde.org/stable/frameworks/${KF_VERSION%.*}/$1-$KF_VERSION.tar.xz" "$1-$KF_VERSION.tar.xz"
 }
@@ -731,7 +731,7 @@ build_kservice() { kf kservice; }
 build_ksvg() { kf ksvg; }
 
 build_plasma_wayland_protocols() {
-  local s; s="$(unpack https://download.kde.org/stable/plasma-wayland-protocols/plasma-wayland-protocols-1.18.0.tar.xz plasma-wayland-protocols-1.18.0.tar.xz)"
+  local s; s="$(unpack https://download.kde.org/stable/plasma-wayland-protocols/plasma-wayland-protocols-1.23.0.tar.xz plasma-wayland-protocols-1.23.0.tar.xz)"
   kde_cmake "$s"
 }
 build_kiconthemes() {
@@ -761,13 +761,14 @@ build_breeze() {
 inputs_aurorae() { cat "$HERE"/patches/aurorae/*; }
 build_aurorae() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/aurorae-$PLASMA_VERSION.tar.xz" "aurorae-$PLASMA_VERSION.tar.xz")"
-  sed -i 's/^add_subdirectory(config)/# add_subdirectory(config)/' "$s/src/CMakeLists.txt"
-  grep -q "^# add_subdirectory(config)" "$s/src/CMakeLists.txt"
-  sed -i 's/^add_subdirectory(themes)/# add_subdirectory(themes)/' "$s/CMakeLists.txt"
-  grep -q "^# add_subdirectory(themes)" "$s/CMakeLists.txt"
+  # (Plasma 6.6: the QML Aurorae, org.kde.kwin.aurorae, is in v1/; v2/ is the new C++ one.)
+  sed -i 's/^add_subdirectory(config)/# add_subdirectory(config)/' "$s/CMakeLists.txt"
+  grep -q "^# add_subdirectory(config)" "$s/CMakeLists.txt"
+  sed -i 's/^add_subdirectory(themes)/# add_subdirectory(themes)/' "$s/v1/CMakeLists.txt"
+  grep -q "^# add_subdirectory(themes)" "$s/v1/CMakeLists.txt"
   # GLES 2's headers have no GL_RGBA8 (its value is GLES 3's and desktop GL's).
-  sed -i 's/setInternalTextureFormat(GL_RGBA8)/setInternalTextureFormat(0x8058 \/* GL_RGBA8 *\/)/' "$s/src/renderer.cpp"
-  grep -q "0x8058" "$s/src/renderer.cpp"
+  sed -i 's/setInternalTextureFormat(GL_RGBA8)/setInternalTextureFormat(0x8058 \/* GL_RGBA8 *\/)/' "$s/v1/renderer.cpp"
+  grep -q "0x8058" "$s/v1/renderer.cpp"
   # The first window after Plasma starts: its title bar's SVGs load again
   # once things are up (patches/aurorae/reload-first-svgs.py).
   python3 "$HERE/patches/aurorae/reload-first-svgs.py" "$s"
@@ -776,6 +777,21 @@ build_aurorae() {
   test -e "$PREFIX/plugins/org.kde.kdecoration3/org.kde.kwin.aurorae.so"
   test -e "$PREFIX/share/kwin/aurorae/aurorae.qml"
 }
+# Plasma 6.6's day/night schedule library (plasma-workspace needs it: the
+# wallpaper, the look-and-feel switcher). Without its daemon (knighttimed,
+# Qt Positioning): the schedule falls back to fixed times.
+# plasma5support 6.6's unit-conversion data engine.
+build_kunitconversion() { kf kunitconversion; }
+build_kholidays() { kf kholidays -DBUILD_QML=OFF; }
+build_knighttime() {
+  local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/knighttime-$PLASMA_VERSION.tar.xz" "knighttime-$PLASMA_VERSION.tar.xz")"
+  sed -i 's/^add_subdirectory(daemon)/# add_subdirectory(daemon)/' "$s/src/CMakeLists.txt"
+  perl -0pi -e 's/(find_package\(Qt6 [^)]*?)\n    Positioning\n/$1\n/s or die "positioning"' "$s/CMakeLists.txt"
+  unandroid "$s"
+  kde_cmake "$s"
+  test -e "$PREFIX/lib/cmake/KNightTime/KNightTimeConfig.cmake"
+}
+
 build_kdecoration() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/kdecoration-$PLASMA_VERSION.tar.xz" "kdecoration-$PLASMA_VERSION.tar.xz")"
   kde_cmake "$s"
@@ -807,12 +823,11 @@ build_kwin() {
   # No sound theme to play the system bell with.
   sed -i 's/^find_package(Canberra REQUIRED)/find_package(Canberra)/' "$s/CMakeLists.txt"
   sed -i 's/^add_subdirectory(systembell)/# add_subdirectory(systembell)/' "$s/src/plugins/CMakeLists.txt"
-  # Qt 6.12's QObject header no longer brings QVariant (fixed upstream in 6.6).
-  grep -q '#include <QVariant>' "$s/src/wayland/xdgsession_v1.h" || sed -i 's/^#include <QObject>$/#include <QObject>\n#include <QVariant>/' "$s/src/wayland/xdgsession_v1.h"
-  # The software cursor is painted in screen pixels at its position in logical
-  # ones, so at scale 1.5 it showed at two thirds of where the pointer was
-  # (the scene's painter maps logical to screen pixels; the cursor's didn't).
-  perl -0pi -e 's/(    QPainter painter\(buffer\);\n)/$1    painter.setWindow(m_output->geometry());\n/ or die "cursor patch"' "$s/src/scene/cursordelegate_qpainter.cpp"
+  # Plasma 6.6: Night Light needs KNightTime (Qt Positioning, KHolidays); Android has its own.
+  perl -0pi -e 's/(find_package\(KNightTime [^\n]*\n.*?TYPE )REQUIRED/$1OPTIONAL/s or die "knighttime"' "$s/CMakeLists.txt"
+  sed -i 's/^add_subdirectory(nightlight)/# add_subdirectory(nightlight)/' "$s/src/plugins/CMakeLists.txt"
+  # (6.6 draws the software cursor as a scene item, in the scene's own scale:
+  # the old cursor-delegate fix for scale 1.5 is gone with it.)
   # memfd_create and friends are API 30+; the Pixel has them, so link them weakly.
   # Big build, many fixes to come: keep going past errors so a run shows them all.
   KEEP_GOING=1 kde_cmake "$s" -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ -I$HERE/x11-qt" -DCMAKE_C_FLAGS=-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ -DKWIN_BUILD_KCMS=OFF -DKWIN_BUILD_NOTIFICATIONS=OFF -DKWIN_BUILD_SCREENLOCKER=OFF \
@@ -855,6 +870,15 @@ build_openssl() {
     && make -j"$JOBS" && make install_sw)
   test -e "$PREFIX/lib/libssl.so"
 }
+# Qt 6.10+ has the Wayland client in Qt Gui, and Qt Gui's plugins ask for
+# the host's wayland-scanner: point every build on this prefix (the APK's
+# nativedesk demo, the store's apps) at the one built here.
+build_qt_toolchain_scanner() {
+  local t="$PREFIX/lib/cmake/Qt6/qt.toolchain.cmake"
+  sed -i '/# DeskDroid: the host wayland-scanner/d' "$t"
+  echo 'set(WaylandScanner_EXECUTABLE "${CMAKE_CURRENT_LIST_DIR}/../../../host/bin/wayland-scanner" CACHE FILEPATH "") # DeskDroid: the host wayland-scanner' >> "$t"
+  test -x "$PREFIX/host/bin/wayland-scanner"
+}
 build_qtbase_ssl() {
   eval "$(declare -f build_qtbase | sed '1s/build_qtbase/qtbase_with_ssl/; s/ -feature-dbus / -feature-dbus -openssl-linked /')"
   qtbase_with_ssl
@@ -892,6 +916,8 @@ build_libplasma() {
   unandroid "$s"
   # KX11Extras and KWindowInfo are X11 only, and libplasma (like plasmashell)
   # uses them, if only when on X11: do-nothing stand-ins (x11-stubs/) for them.
+  # 6.6 without X11: the blur watcher's event filter is left abstract.
+  perl -0pi -e 's/(    bool nativeEventFilter\(const QByteArray &eventType, void \*message, qintptr \*\) override;\n)#endif/$1#else\n    bool nativeEventFilter(const QByteArray &, void *, qintptr *) override { return false; }\n#endif/ or die "blur watcher"' "$s/src/plasma/private/blureffectwatcher_p.h"
   KEEP_GOING=1 kde_cmake "$s" -DWITHOUT_X11=ON -DCMAKE_CXX_FLAGS="-I$HERE/x11-stubs"
 }
 inputs_libplasma() { cat "$HERE"/x11-stubs/* "$HERE"/patches/libplasma/*; }
@@ -955,7 +981,7 @@ build_plasma_integration() {
   # "Open With" asks xdg-desktop-portal-kde for its app chooser over D-Bus;
   # there's no portal here, so the dialog never appeared. Without that
   # handler KIO shows its own Open With dialog in the app.
-  sed -i 's/KIO::JobUiDelegate(flags, window, {new KIOOpenWith(window, nullptr)})/KIO::JobUiDelegate(flags, window, {})/' "$t/kiodelegate.cpp"
+  sed -i 's/KIO::JobUiDelegate(flags, window, {makeOpenWithHandlerInterface(window)})/KIO::JobUiDelegate(flags, window, {})/' "$t/kiodelegate.cpp"
   grep -q "KIO::JobUiDelegate(flags, window, {})" "$t/kiodelegate.cpp"
   unandroid "$s"
   kde_cmake "$s" -DBUILD_QT5=OFF -DBUILD_QT6=ON
@@ -1145,6 +1171,8 @@ build_kcms_workspace() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-workspace-$PLASMA_VERSION.tar.xz" "plasma-workspace-$PLASMA_VERSION.tar.xz")"
   unandroid "$s"
   python3 "$HERE/workspacekcms/patch.py" "$s"
+  # No kded: Global Theme's day/night switcher (6.6) is a kded module.
+  sed -i 's/^add_subdirectory(kded)$/# add_subdirectory(kded)/' "$s/kcms/lookandfeel/CMakeLists.txt"
   cp "$HERE/workspacekcms/fonts.cmake" "$s/kcms/fonts/CMakeLists.txt"
   cp "$HERE/workspacekcms/cursortheme.cmake" "$s/kcms/cursortheme/CMakeLists.txt"
   # Colors › Edit Scheme starts kcolorschemeeditor: an app here, as a
@@ -1459,6 +1487,7 @@ build_pango() {
 }
 build_gdk_pixbuf() {
   : against GNU libintl, 2 # (rebuilt when GLib stopped bringing its own)
+  gimp_pc # libpng's pkg-config file asks for zlib's
   local s; s="$(unpack https://download.gnome.org/sources/gdk-pixbuf/2.42/gdk-pixbuf-2.42.12.tar.xz gdk-pixbuf-2.42.12.tar.xz)"
   meson_cross "$s" -Dpng=enabled -Djpeg=enabled -Dtiff=disabled -Dothers=disabled -Dbuiltin_loaders=png,jpeg \
     -Dintrospection=disabled -Dman=false -Dgtk_doc=false -Dtests=false -Dinstalled_tests=false
@@ -1728,6 +1757,9 @@ build_plasmashell() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-workspace-$PLASMA_VERSION.tar.xz" "plasma-workspace-$PLASMA_VERSION.tar.xz")"
   python3 "$HERE/plasmashell/add-to-workspace.py" "$s"
   unandroid "$s"
+  # Plasma 6.6's applets carry their QML in the plugin: an older prefix's
+  # packages of them would shadow it.
+  rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.plasma."{digitalclock,icon,panelspacer,systemtray,mediacontroller}
   KEEP_GOING=1 kde_cmake "$s" -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ -I$HERE/x11-stubs"
   test -e "$PREFIX/lib/libplasmashell.so"
   test -e "$PREFIX/lib/libksmserver-logout-greeter.so"
@@ -1736,32 +1768,33 @@ build_plasmashell() {
 # shell's views and settings.
 build_plasma_desktop_packages() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-desktop-$PLASMA_VERSION.tar.xz" "plasma-desktop-$PLASMA_VERSION.tar.xz")"
-  rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.panel"
-  mkdir -p "$PREFIX/share/plasma/plasmoids"
-  cp -r "$s/containments/panel" "$PREFIX/share/plasma/plasmoids/org.kde.panel"
-  rm -f "$PREFIX/share/plasma/plasmoids/org.kde.panel/Messages.sh"
-  test -e "$PREFIX/share/plasma/plasmoids/org.kde.panel/contents/ui/main.qml"
   # Plasma's desktop shell views and settings (edit mode, panel settings,
   # Add Widgets) under DeskDroid's shell; its own files go over these.
   python3 "$HERE/patches/desktoppackage/shell-from-desktop.py" "$s" "$PREFIX/share/plasma/shells/org.deskdroid.desktop"
   # Add Widgets: the phone's widgets in a section of their own, below Plasma's.
   python3 "$HERE/patches/desktoppackage/explorer-android.py" "$PREFIX/share/plasma/shells/org.deskdroid.desktop"
   test -e "$PREFIX/share/plasma/shells/org.deskdroid.desktop/contents/configuration/PanelConfiguration.qml"
-  # The application menu.
-  rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kickoff"
-  cp -r "$s/applets/kickoff/package" "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kickoff"
-  test -e "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kickoff/contents/ui/main.qml"
-  # Application Menu (Kicker), the cascading menu, as an alternative to
-  # Kickoff: the same C++ plugin and the same categories.
-  rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kicker"
-  cp -r "$s/applets/kicker/package" "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kicker"
-  test -e "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kicker/contents/ui/main.qml"
-  # No power options in either menu (Session only), apps sorted A to Z.
-  python3 "$HERE/patches/desktoppackage/menus.py" "$PREFIX/share/plasma/plasmoids"
   # Add Panel's choices (Default Panel, Empty Panel): without them its menu
   # was empty. The default panel leaves out widgets not built yet.
   python3 "$HERE/patches/desktoppackage/layout-templates.py" "$s" "$PREFIX/share/plasma/layout-templates"
   test -e "$PREFIX/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js"
+}
+inputs_plasma_desktop_applets() { cat "$HERE"/desktopapplets/* "$HERE"/patches/desktoppackage/menus.py; }
+# The panel, the application menu (Kickoff) and Application Menu (Kicker),
+# the cascading one, with the same C++ plugin and categories: compiled
+# applets since Plasma 6.6, built from plasma-desktop's source. No power
+# options in either menu (Session only), apps sorted A to Z (menus.py).
+build_plasma_desktop_applets() {
+  local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-desktop-$PLASMA_VERSION.tar.xz" "plasma-desktop-$PLASMA_VERSION.tar.xz")"
+  # The packages earlier builds installed would shadow the plugins.
+  rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.panel" "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kickoff" "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kicker"
+  python3 "$HERE/patches/desktoppackage/menus.py" "$s"
+  unandroid "$s"
+  rm -rf "$s/_applets" && cp -r "$HERE/desktopapplets" "$s/_applets"
+  kde_cmake "$s/_applets" -DDESKTOP_SRC="$s"
+  for id in org.kde.panel org.kde.plasma.kickoff org.kde.plasma.kicker; do
+    test -n "$(find "$PREFIX/plugins/plasma/applets" -name "*$id*.so" | head -1)"
+  done
 }
 # The application menu (Kickoff): KRunner's library and activity stats for
 # its models, Kirigami Addons for its header.
@@ -1788,6 +1821,7 @@ build_plasma_desktop_folder() {
   unandroid "$s"
   rm -rf "$s/_folderview" && cp -r "$HERE/desktopcontainment" "$s/_folderview"
   kde_cmake "$s/_folderview" -DDESKTOP_SRC="$s"
+  mkdir -p "$PREFIX/share/plasma/plasmoids"
   rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
   cp -r "$s/containments/desktop/package" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
   test -e "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
@@ -1818,7 +1852,8 @@ build_plasma_desktop_taskmanager() {
   rm -rf "$s/_taskmanager" && cp -r "$HERE/taskmanager" "$s/_taskmanager"
   rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.plasma.taskmanager"
   kde_cmake "$s/_taskmanager" -DDESKTOP_SRC="$s"
-  test -e "$PREFIX/share/plasma/plasmoids/org.kde.plasma.taskmanager/contents/ui/main.qml"
+  test -n "$(find "$PREFIX/plugins/plasma/applets" -name '*org.kde.plasma.taskmanager*.so' | head -1)"
+  mkdir -p "$PREFIX/share/plasma/plasmoids"
   rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.plasma.icontasks"
   cp -r "$s/applets/icontasks" "$PREFIX/share/plasma/plasmoids/org.kde.plasma.icontasks"
   grep -q '"X-Plasma-RootPath": "org.kde.plasma.taskmanager"' "$PREFIX/share/plasma/plasmoids/org.kde.plasma.icontasks/metadata.json"
@@ -1857,13 +1892,13 @@ inputs_plasmashell() { cat "$HERE"/plasmashell/* "$HERE"/apps/as-library.py "$HE
 ALL=(expat libffi wayland wayland_protocols xkbcommon dbus epoxy lcms2 libdrm libxcvt hwdata
      libdisplay_info freetype fontconfig udev mtdev libevdev libinput xkeyboard_config xorgproto xcb_proto libxau libxcb gbm
      xcb_util xcb_util_renderutil xcb_util_image xcb_util_cursor xcb_util_keysyms xcb_util_wm xtrans libx11 libxfixes xkbcommon_x11
-     qtbase qtdeclarative qtsvg qtshadertools qt5compat qtsensors ffmpeg firefox_ffmpeg libintl libsndfile libpulse libogg libvorbis libcanberra ocean_sound_theme qtmultimedia qtspeech qtwayland qttools deskdroid_ahb
-     ecm plasma_wayland_protocols kconfig_host karchive kconfig kcoreaddons ki18n kwidgetsaddons kguiaddons kwindowsystem
+     qtbase qtdeclarative qtsvg qtshadertools qt5compat qtsensors ffmpeg firefox_ffmpeg libintl libsndfile libpulse libogg libvorbis libcanberra qtmultimedia qtspeech qtwayland qttools deskdroid_ahb
+     ecm ocean_sound_theme plasma_wayland_protocols kconfig_host karchive kconfig kcoreaddons ki18n kwidgetsaddons kguiaddons kwindowsystem
      kdbusaddons kcolorscheme kidletime kauth kcrash kglobalaccel kpackage kservice kirigami ksvg
-     kdecoration kwayland kiconthemes breeze
-     kcodecs kitemviews kcompletion kbookmarks kconfigwidgets knotifications kjobwidgets solid openssl qtbase_ssl kio kglobalacceld kwin
-     kxmlgui kstatusnotifieritem plasma_activities libplasma layer_shell_qt kitemmodels kdeclarative kcmutils plasma5support
-     sonnet ktextwidgets kparts attica syndication knewstuff aurorae krunner plasma_activities_stats kirigami_addons qqc2_desktop_style plasma_integration plasmashell plasma_desktop_packages plasma_desktop_folder plasma_desktop_taskmanager mime_stubs app_menu kfilemetadata breeze_icons kcmutils_host dolphin
+     kdecoration kwayland kiconthemes breeze kholidays knighttime
+     kcodecs kitemviews kcompletion kbookmarks kconfigwidgets knotifications kjobwidgets solid openssl qtbase_ssl qt_toolchain_scanner kio kglobalacceld kwin
+     kxmlgui kstatusnotifieritem plasma_activities libplasma layer_shell_qt kitemmodels kdeclarative kcmutils kcmutils_host kunitconversion plasma5support
+     sonnet ktextwidgets kparts attica syndication knewstuff aurorae krunner plasma_activities_stats kirigami_addons qqc2_desktop_style plasma_integration plasmashell plasma_desktop_packages plasma_desktop_applets plasma_desktop_folder plasma_desktop_taskmanager mime_stubs app_menu kfilemetadata breeze_icons dolphin
      syntax_highlighting taglib kio_extras ffmpegthumbs ktexteditor kwrite libjpeg_turbo libpng exiv2 gwenview gmp mpfr mpc kcalc icu kpty knotifyconfig konsole
      pcre2 glib pixman fribidi harfbuzz cairo pango gdk_pixbuf atk gtk3 breeze_gtk
      xz bzip2 libtiff libxml2 json_glib babl gegl gexiv2 json_c libmypaint mypaint_brushes libcroco librsvg libarchive

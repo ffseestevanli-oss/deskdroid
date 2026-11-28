@@ -40,7 +40,7 @@ class NativeDeskPhoneClipboard : public AbstractDataSource
 public:
     explicit NativeDeskPhoneClipboard(std::function<void(int fd)> paste);
 
-    void requestData(const QString &mimeType, qint32 fd) override;
+    void requestData(const QString &mimeType, FileDescriptor fd) override;
     void cancel() override;
     QStringList mimeTypes() const override;
 

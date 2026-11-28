@@ -7,7 +7,7 @@ after it's made, as a later window's does, so the first one draws too.
 Usage: reload-first-svgs.py <aurorae source folder>"""
 import sys
 
-src = sys.argv[1] + "/src/qml/"
+src = sys.argv[1] + "/v1/qml/"
 
 
 def patch(name, anchor, svg_id, binding):

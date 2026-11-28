@@ -32,13 +32,12 @@ NativeDeskPhoneClipboard::NativeDeskPhoneClipboard(std::function<void(int fd)> p
 {
 }
 
-void NativeDeskPhoneClipboard::requestData(const QString &mimeType, qint32 fd)
+void NativeDeskPhoneClipboard::requestData(const QString &mimeType, FileDescriptor fd)
 {
     // Text only (mimeTypes); the phone writes UTF-8, which text/plain is too
-    // for every app here. Like any data source, this one owns fd now.
+    // for every app here. Like any data source, this one owns fd (closed with it).
     Q_UNUSED(mimeType)
-    m_paste(fd);
-    ::close(fd);
+    m_paste(fd.get());
 }
 
 void NativeDeskPhoneClipboard::cancel()
@@ -105,7 +104,7 @@ void NativeDeskClipboard::selectionChanged(AbstractDataSource *source)
     if (pipe2(fds, O_CLOEXEC) != 0) {
         return;
     }
-    source->requestData(mime, fds[1]); // the app writes the text into the pipe (and the source closes fds[1])
+    source->requestData(mime, FileDescriptor(fds[1])); // the app writes the text into the pipe (the source closes fds[1])
     waylandServer()->display()->flush();
     m_copied(fds[0]); // the phone reads it from the other end
     ::close(fds[0]);

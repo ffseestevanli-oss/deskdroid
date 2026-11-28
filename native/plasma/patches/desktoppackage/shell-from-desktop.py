@@ -63,33 +63,21 @@ new_bg = """    ShaderEffectSource { // DeskDroid: no shaders in the software re
         sourceItem: containment
         anchors.fill: parent
     }"""
-old_fg = """        MultiEffect {
+fg_start = """        MultiEffect {
             anchors.fill: parent
             source: containment
-            layer.enabled: true
-            layer.smooth: true
-            layer.effect: Kirigami.ShadowedTexture {
-                width: roundedRootWidth
-                height: roundedRootHeight
-                color: "transparent"
-
-                radius: open ? Kirigami.Units.cornerRadius : 0
-                Behavior on radius {
-                    NumberAnimation {
-                        duration: Kirigami.Units.longDuration
-                        easing.type: Easing.InOutQuad
-                    }
-                }
-            }
-        }"""
+"""
 new_fg = """        ShaderEffectSource { // DeskDroid: no shaders in the software renderer
             anchors.fill: parent
             sourceItem: containment
             smooth: true
         }"""
-for old, new in ((old_bg, new_bg), (old_fg, new_fg)):
-    if t.count(old) != 1:
-        sys.exit("shell-from-desktop.py: DesktopEditMode.qml changed near its MultiEffect")
-    t = t.replace(old, new)
+if t.count(old_bg) != 1 or t.count(fg_start) != 1:
+    sys.exit("shell-from-desktop.py: DesktopEditMode.qml changed near its MultiEffect")
+t = t.replace(old_bg, new_bg)
+# The foreground one, up to its closing brace (Plasma 6.6 names its sizes editModeItem.*).
+i = t.index(fg_start)
+j = t.index("\n        }\n", i) + len("\n        }")
+t = t[:i] + new_fg + t[j:]
 assert "MultiEffect" not in t
 p.write_text(t)
