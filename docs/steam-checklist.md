@@ -50,7 +50,7 @@ Steam menu entry opens it while Steam isn't set up, instead of Konsole.
       x86 system, then Steam; View verbose shows the log.
 - [ ] Without a FEX download host: the error says so, and points at the
       .zip and Download from….
-- [ ] Install from a .zip… with deskdroid-fex-FEX-2610.zip in Download:
+- [ ] Install from a .zip… with deskdroid-fex-FEX-2611.1.zip in Download:
       "Installing from …", then "Unzipping FEX-Emu".
 - [ ] After "FEX-Emu is ready" the bar goes to 83% "Checking that FEX-Emu
       runs x86 programs", then 85% "FEX-Emu works" and on to Steam (no stall
