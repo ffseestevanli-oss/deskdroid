@@ -11,6 +11,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# The app's files folder: DeskDroid Debug's is io.deskdroid.dbg's (app/build.gradle.kts).
+FILES="/data/data/${DESKDROID_APP_ID:-io.deskdroid.app}/files"
 OUT="$(mkdir -p "$1" && cd "$1" && pwd)"
 NDK="$2"
 API="${3:-29}"
@@ -330,7 +332,7 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
           install -m 644 "$DESKDROID_QT_ANDROID/ffmpeg-firefox/libavcodec.so.61" "$P/libavcodec.so.61"
           # uBlock Origin's policy names the folder the browser lives in.
           [ -e "$P/distribution/policies.json" ] && sed -i \
-            "s|/data/data/io.deskdroid.app/files/kwin/firefox/|/data/data/io.deskdroid.app/files/store/apps/firefox/program/|g" \
+            "s|/data/data/io.deskdroid.app/files/kwin/firefox/|$FILES/store/apps/firefox/program/|g" \
             "$P/distribution/policies.json"
           # Sound into the desktop's sound server (PipeWire: ViPER FX, EasyEffects
           # hear it): Firefox's audio library (cubeb) tries PulseAudio before
@@ -342,7 +344,7 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
             -Wl,-z,max-page-size=16384 "$WORK/pulse0.c" -o "$P/libpulse.so.0"
           patchelf --add-needed libdd_pulse.so "$P/libpulse.so.0"
           # Etherium's settings as they are now, over the ones it was built with.
-          "$HERE/../firefox/etherium/settings.sh" "$P" /data/data/io.deskdroid.app/files/store/apps/firefox/program
+          "$HERE/../firefox/etherium/settings.sh" "$P" "$FILES/store/apps/firefox/program"
           echo firefox > "$pkg/program.txt"
           # Firefox finds its files next to its program, which it would take
           # from /proc/self/exe (deskdroid.py); Termux's patches put /tmp
@@ -484,7 +486,7 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
       # Etherium's settings (search, privacy: native/firefox/etherium), which
       # the app copies into the installed browser at every start (Etherium.kt).
       "$HERE/../firefox/etherium/settings.sh" "$WORK/shell/share/deskdroid/etherium" \
-        /data/data/io.deskdroid.app/files/store/apps/firefox/program
+        "$FILES/store/apps/firefox/program"
       # GSettings schemas (GTK's file and color choosers, GIMP's...), compiled:
       # GIO aborts the first time a GTK program opens a schema it can't find
       # ("No GSettings schemas are installed"). GIO looks in

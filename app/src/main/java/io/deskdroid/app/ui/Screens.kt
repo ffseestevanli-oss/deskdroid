@@ -21,6 +21,7 @@ import io.deskdroid.app.AppLog
 import io.deskdroid.app.BuildConfig
 import io.deskdroid.app.Checks
 import io.deskdroid.app.DesktopDefaults
+import io.deskdroid.app.Edition
 import io.deskdroid.app.GpuProfile
 import io.deskdroid.app.InstallService
 import io.deskdroid.app.InstallState
@@ -397,15 +398,18 @@ class KeepRunningScreen(a: Activity, n: Navigator) : Screen(a, n) {
         })
         addItem(Item(Checks.Item.BACKGROUND, "Background usage", ++n) { Checks.openAppInfo(c) })
         addItem(Item(Checks.Item.NOTIFICATIONS, "Status notification", ++n) { fixNotifications() })
-        addItem(Item(Checks.Item.DESKTOP_HELPER, "DeskDroid desktop helper", ++n) {
+        addItem(Item(Checks.Item.DESKTOP_HELPER, Edition.helperName, ++n) {
             if (!Checks.desktopHelperOn(c)) io.deskdroid.app.PowerMenuService.turnOn(c,
-                "Tap \"DeskDroid desktop helper\" (it may be under Installed apps) and turn it on")
+                "Tap \"${Edition.helperName}\" (it may be under Installed apps) and turn it on")
         })
         addItem(Item(Checks.Item.FILES, "Share files with the desktop", ++n) { if (!Storage.granted(c)) Storage.request(activity) })
 
-        addView(ui.text("RECOMMENDED", 12f, Party.MUTED, 700).apply { letterSpacing = 0.14f })
-        launcherItem = Item(Checks.Item.HOME_APP, "Make DeskDroid your home screen", ++n) { setHomeApp() }
-        addItem(launcherItem)
+        // DeskDroid Debug isn't offered as the home app until it's stable (Edition.kt).
+        if (!Edition.debug) {
+            addView(ui.text("RECOMMENDED", 12f, Party.MUTED, 700).apply { letterSpacing = 0.14f })
+            launcherItem = Item(Checks.Item.HOME_APP, "Make DeskDroid your home screen", ++n) { setHomeApp() }
+            addItem(launcherItem)
+        }
 
         addView(ui.switchRow("OPTIONAL", "Start on phone boot",
             "Desktop warms up in the background so it opens instantly. Uses some battery and about 1 GB of memory.",
@@ -500,7 +504,7 @@ class KeepRunningScreen(a: Activity, n: Navigator) : Screen(a, n) {
         Checks.Item.NOTIFICATIONS -> if (ok) "Allowed. The desktop keeps a notification while it runs, so Android keeps it alive."
             else "Tap to allow it. Without it Android may stop the desktop sooner."
         Checks.Item.DESKTOP_HELPER -> if (ok) "On. Restart and power off from the desktop, Meta and Alt+Tab reach it, and it keeps the monitor."
-            else "An accessibility service for the desktop's power menu, keyboard shortcuts and monitor. Tap, then turn on DeskDroid desktop helper."
+            else "An accessibility service for the desktop's power menu, keyboard shortcuts and monitor. Tap, then turn on ${Edition.helperName}."
         Checks.Item.FILES -> if (ok) "All set. Your phone's storage shows up on the desktop as a drive called Phone."
             else "Tap to allow All files access, so the desktop can open and save files on your phone."
         Checks.Item.HOME_APP -> if (ok) "DeskDroid is your home screen. Home takes you to the desktop, and Android keeps its home app running."
@@ -641,10 +645,10 @@ class HomeScreen(a: Activity, n: Navigator) : Screen(a, n) {
         })
         if (guard) monitorInfo.addView(ui.text(
             if (helper) "The desktop helper draws the desktop above Android's taskbar, brings DeskDroid back if Android's desktop mode or DeX takes the monitor, and sends Meta and Alt+Tab to the desktop."
-            else "Turn on the DeskDroid desktop helper so Android's taskbar stays off the desktop, DeskDroid takes the monitor back by itself, and Meta and Alt+Tab reach the desktop.",
+            else "Turn on the ${Edition.helperName} so Android's taskbar stays off the desktop, DeskDroid takes the monitor back by itself, and Meta and Alt+Tab reach the desktop.",
             12f, if (helper) Party.MUTED else Party.ORANGE))
         if (guard && !helper) monitorInfo.addView(ui.outlineButton("TURN ON DESKTOP HELPER", Party.ORANGE, Party.ORANGE) {
-            io.deskdroid.app.PowerMenuService.turnOn(c, "Turn on \"DeskDroid desktop helper\"")
+            io.deskdroid.app.PowerMenuService.turnOn(c, "Turn on \"${Edition.helperName}\"")
         }, LinearLayout.LayoutParams(-1, c.dp(44)))
         monitorInfo.addView(ui.outlineButton(if (dex) "EXIT DEX AND TAKE THE MONITOR" else "TAKE BACK THE MONITOR", Party.CYAN, Party.CYAN) {
             if (dex) io.deskdroid.app.PowerMenuService.exitDex(c)

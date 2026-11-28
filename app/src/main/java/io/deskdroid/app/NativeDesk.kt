@@ -80,6 +80,8 @@ object NativeDesk {
     }
 
     init {
+        // The compositor's socket name (protocol.h) for this edition, before it listens.
+        android.system.Os.setenv("DESKDROID_NDESK_SOCKET", Edition.ndeskSocket, true)
         System.loadLibrary("nativedesk")
     }
 
@@ -1135,6 +1137,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     put("QT_QPA_PLATFORM", platform)
                     put("QT_QPA_FONTDIR", "/system/fonts")
                     put("HOME", filesDir.path)
+                    put("DESKDROID_FILES", filesDir.path) // flatpak.sh, sound.sh, fex-run.sh: this app's folder
+                    put("DESKDROID_NDESK_SOCKET", Edition.ndeskSocket) // the compositor KWin connects to (protocol.h)
                     put("DESKDROID_USER_NAME", NativeDesk.userName(this@NativeDeskActivity))
                     put("TMPDIR", cacheDir.path)
                     put("XDG_RUNTIME_DIR", (kwinRuntime ?: cacheDir).path)
@@ -1289,6 +1293,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     put("LD_LIBRARY_PATH", libs)
                     ddmask(this, libs)
                     put("HOME", filesDir.path)
+                    put("DESKDROID_FILES", filesDir.path) // flatpak.sh, sound.sh, fex-run.sh: this app's folder
+                    put("DESKDROID_NDESK_SOCKET", Edition.ndeskSocket) // the compositor KWin connects to (protocol.h)
                     put("DESKDROID_USER_NAME", NativeDesk.userName(this@NativeDeskActivity))
                     put("TMPDIR", cacheDir.path)
                     put("XDG_RUNTIME_DIR", runtime.path)
@@ -1424,6 +1430,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             put("LD_LIBRARY_PATH", libs)
             ddmask(this, libs)
             put("HOME", filesDir.path)
+            put("DESKDROID_FILES", filesDir.path) // flatpak.sh, sound.sh, fex-run.sh: this app's folder
+            put("DESKDROID_NDESK_SOCKET", Edition.ndeskSocket) // the compositor KWin connects to (protocol.h)
             put("DESKDROID_USER_NAME", NativeDesk.userName(this@NativeDeskActivity))
             put("LANG", java.util.Locale.getDefault().let { "${it.language}_${it.country}.UTF-8" }) // the phone's language, for dates, times and text
             put("TMPDIR", cacheDir.path)
@@ -2166,8 +2174,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         )
         // The desktop shows the phone's Desktop folder when DeskDroid has All files
         // access: files/Desktop (where the desktop and user-dirs point) links to it.
+        // Not in DeskDroid Debug, so its desktop icons don't land on mainline's.
         val desktop = File(home, "Desktop")
-        if (Storage.granted(this)) {
+        if (Storage.granted(this) && !Edition.debug) {
             val phoneDesktop = File(android.os.Environment.getExternalStorageDirectory(), "Desktop").apply { mkdirs() }
             try {
                 val link = java.nio.file.Files.isSymbolicLink(desktop.toPath())

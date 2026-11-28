@@ -19,11 +19,12 @@ OUT="$(mkdir -p "$1" && cd "$1" && pwd)"
 VERSION=1.2.5
 COMMIT=0784374d561435f7c787a555aeab8ede699ed298 # tag v1.2.5
 REPO=https://github.com/kraj/musl # mirror of git.musl-libc.org/git/musl
-PREFIX=/data/data/io.deskdroid.app/files/musl
+# DESKDROID_APP_ID: io.deskdroid.dbg for DeskDroid Debug (app/build.gradle.kts).
+PREFIX=/data/data/${DESKDROID_APP_ID:-io.deskdroid.app}/files/musl
 CROSS="${CROSS:-aarch64-linux-gnu-}"
 command -v "${CROSS}gcc" >/dev/null || { echo "musl: no ${CROSS}gcc, skipped" >&2; exit 0; }
 
-key="$(cat "$HERE/build.sh" "$HERE/patch.py" | sha256sum | cut -c1-16)"
+key="$( { cat "$HERE/build.sh" "$HERE/patch.py"; echo "$PREFIX"; } | sha256sum | cut -c1-16)"
 CACHE="${DESKDROID_MUSL_CACHE:-$HOME/.cache/deskdroid/musl}/$key"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

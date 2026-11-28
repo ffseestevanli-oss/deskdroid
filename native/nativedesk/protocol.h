@@ -88,8 +88,21 @@
 #define NDESK_PROTOCOL_H
 
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
-#define NDESK_SOCKET "deskdroid-nativedesk" /* abstract: leading NUL */
+/*
+ * The socket's name, in the abstract namespace (leading NUL), which every app
+ * shares: DESKDROID_NDESK_SOCKET when set, so DeskDroid Debug's compositor and
+ * KWin (io.deskdroid.dbg) don't meet mainline's while both run.
+ */
+#define NDESK_SOCKET_DEFAULT "deskdroid-nativedesk"
+static inline const char *ndesk_socket_name(void)
+{
+    const char *s = getenv("DESKDROID_NDESK_SOCKET");
+    return s && *s && strlen(s) < 64 ? s : NDESK_SOCKET_DEFAULT;
+}
+#define NDESK_SOCKET ndesk_socket_name()
 #define NDESK_VERSION 1
 #define NDESK_MAX_BUFFERS 4
 #define NDESK_TITLE_MAX 64

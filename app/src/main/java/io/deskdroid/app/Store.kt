@@ -262,7 +262,7 @@ object Store {
                     else -> null
                 } ?: continue
                 out.parentFile?.mkdirs()
-                out.outputStream().use { z.copyTo(it) }
+                out.outputStream().use { Edition.copyRelocated(z, it) }
                 if (out.parentFile == lib) out.setReadOnly()
                 if (e.name.startsWith("program/")) {
                     if (isElf(out)) out.setExecutable(true, false)

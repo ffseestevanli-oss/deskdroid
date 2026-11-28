@@ -2,6 +2,17 @@ plugins {
     id("com.android.application")
 }
 
+// DeskDroid Debug (-PdeskdroidEdition=debug): a second app next to DeskDroid,
+// for work on the next Plasma. Its own application ID, so Android gives it its
+// own data folder and it never installs over or reads mainline's; not offered
+// as the home app. The ID has the same length as mainline's, so prebuilt store
+// packages that name /data/data/io.deskdroid.app/files can be pointed at it
+// byte for byte when they're installed (Edition.kt).
+val edition = (project.findProperty("deskdroidEdition") as String?) ?: "mainline"
+val debugEdition = edition == "debug"
+val appId = if (debugEdition) "io.deskdroid.dbg" else "io.deskdroid.app"
+check(appId.length == "io.deskdroid.app".length)
+
 android {
     namespace = "io.deskdroid.app"
     compileSdk = 36
@@ -10,13 +21,24 @@ android {
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "io.deskdroid.app"
+        applicationId = appId
         minSdk = 29
         targetSdk = 35
         // CI passes its run number, so every build has its own version and file name.
         val build = (project.findProperty("deskdroidBuildNumber") as String?)?.toIntOrNull()
         versionCode = if (build != null) 1000 + build else 5
-        versionName = "0.1.3" + (build?.let { "-build.$it" } ?: "")
+        versionName = "0.1.3" + (build?.let { "-build.$it" } ?: "") + (if (debugEdition) "-debug" else "")
+        buildConfigField("String", "EDITION", "\"$edition\"")
+        // App and accessibility-service names, so the two editions can be told apart in Android's lists.
+        val label = if (debugEdition) "DeskDroid Debug" else "DeskDroid"
+        resValue("string", "app_name", label)
+        resValue("string", "power_menu_service_label", "$label desktop helper")
+        // Debug isn't offered as the home app until it's stable: its home
+        // activities' HOME and SECONDARY_HOME categories become DEFAULT.
+        manifestPlaceholders["homeCategory"] =
+            if (debugEdition) "android.intent.category.DEFAULT" else "android.intent.category.HOME"
+        manifestPlaceholders["secondaryHomeCategory"] =
+            if (debugEdition) "android.intent.category.DEFAULT" else "android.intent.category.SECONDARY_HOME"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField(
             "String", "ROOTFS_BASE_URL",
@@ -42,7 +64,7 @@ android {
         keyPassword = "android"
     }
 
-    buildFeatures { buildConfig = true }
+    buildFeatures { buildConfig = true; resValues = true }
 
     // Native libs are extracted at install time to nativeLibraryDir, the only
     // place an app targeting API 29+ may exec proot and its helpers from (W^X).
@@ -82,6 +104,9 @@ val buildNativeTools by tasks.registering(Exec::class) {
     val ndkDir = androidComponents.sdkComponents.ndkDirectory
     inputs.dir(rootProject.file("native"))
     outputs.dir(abiDir)
+    // The folder glibc, musl and ddmask are built for (/data/data/<id>/files).
+    environment("DESKDROID_APP_ID", appId)
+    inputs.property("appId", appId)
     doFirst {
         commandLine(script.path, abiDir.get().asFile.path, ndkDir.get().asFile.path, "29")
     }

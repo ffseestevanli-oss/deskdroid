@@ -4,6 +4,7 @@
 # android.yml and plasma.yml in one script.
 #
 #   tools/cloud-build.sh [build-number]
+#   DESKDROID_EDITION=debug tools/cloud-build.sh <n>   DeskDroid Debug (io.deskdroid.dbg)
 #
 # Needs root (apt), network access to the source hosts, ~30 GB of disk.
 # The Plasma prefix (Qt, KDE Frameworks, KWin, Plasma, GIMP's libraries) takes
@@ -85,7 +86,8 @@ echo "== APK (build $BUILD)"
 rm -rf "$HERE/app/build"   # buildNativeTools doesn't notice a new Qt prefix
 cd "$HERE"
 DESKDROID_QT_ANDROID="$PREFIX" DESKDROID_QT_HOST="$QT_HOST" \
-  ./gradlew --no-daemon assembleDebug -PdeskdroidBuildNumber="$BUILD"
+  ./gradlew --no-daemon assembleDebug -PdeskdroidBuildNumber="$BUILD" \
+  -PdeskdroidEdition="${DESKDROID_EDITION:-mainline}"
 
 apk="$(ls app/build/outputs/apk/debug/*.apk)"
 bt="$ANDROID_HOME/build-tools/36.0.0"

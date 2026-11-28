@@ -157,14 +157,14 @@ class PowerMenuService : AccessibilityService() {
                 return
             }
             AppLog.i("Native desktop: power menu service is off, opening accessibility settings")
-            turnOn(c, "Turn on \"DeskDroid desktop helper\" to restart or power off from the desktop")
+            turnOn(c, "Turn on \"${Edition.helperName}\" to restart or power off from the desktop")
         }
 
         /** Exit DeX: with the helper, its Quick Settings tile; without, how to. */
         fun exitDex(c: Context) {
             val s = instance
             if (s != null) { s.main.post { s.exitDex() }; return }
-            turnOn(c, "Turn on \"DeskDroid desktop helper\" so DeskDroid can turn DeX off, or tap DeX in Quick Settings")
+            turnOn(c, "Turn on \"${Edition.helperName}\" so DeskDroid can turn DeX off, or tap DeX in Quick Settings")
         }
 
         /** The desktop went to a monitor: draw it above Android's taskbar there (MonitorOverlay). */

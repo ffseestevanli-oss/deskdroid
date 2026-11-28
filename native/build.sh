@@ -70,7 +70,10 @@ mkdir -p "$WORK/ddtool"
 echo "== ddmask"
 # Preloaded into the desktop's processes: starts the programs Android won't
 # exec (the app's own files) through Android's linker (ddmask/ddmask.c).
-"$CC" -O2 -Wall -Wextra -shared -fPIC $REPRO "$HERE/ddmask/ddmask.c" -ldl \
+# Built for the app's own folder: DESKDROID_APP_ID is io.deskdroid.dbg for DeskDroid Debug.
+"$CC" -O2 -Wall -Wextra -shared -fPIC $REPRO \
+  -DDDMASK_GLIBC_PREFIX="\"/data/data/${DESKDROID_APP_ID:-io.deskdroid.app}/files/glibc\"" \
+  "$HERE/ddmask/ddmask.c" -ldl \
   -Wl,-soname,libddmask.so -Wl,--build-id=none -Wl,-z,noexecstack -o "$WORK/libddmask.so"
 # Its loader for static programs (ddmask/ddload.c): freestanding, no C library.
 "$CC" -O2 -Wall -Wextra -fPIE -static-pie -nostdlib -ffreestanding -fno-builtin -fno-stack-protector \
