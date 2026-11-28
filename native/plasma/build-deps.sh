@@ -838,7 +838,7 @@ build_solid() { local s; s="$(kf_src solid)"; kde_cmake "$s" -DUSE_DBUS=ON; }
 # qtbase built again with it as a recipe of its own, so the packages built on
 # the first qtbase don't all build again: TLS only adds to Qt's API.
 build_openssl() {
-  local s; s="$(unpack https://github.com/openssl/openssl/releases/download/openssl-3.5.4/openssl-3.5.4.tar.gz openssl-3.5.4.tar.gz)"
+  local s; s="$(unpack https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz openssl-3.5.9.tar.gz)"
   (cd "$s" && export ANDROID_NDK_ROOT="$NDK" PATH="$BIN:$PATH" && ./Configure android-arm64 -D__ANDROID_API__=$API \
     --prefix="$PREFIX" --libdir=lib shared no-tests no-docs no-apps \
     && make -j"$JOBS" && make install_sw)
@@ -1585,7 +1585,7 @@ build_libarchive() {
   test -e "$PREFIX/lib/pkgconfig/libarchive.pc"
 }
 build_curl() {
-  local s; s="$(unpack https://curl.se/download/curl-8.14.1.tar.xz curl-8.14.1.tar.xz)"
+  local s; s="$(unpack https://curl.se/download/curl-8.23.0.tar.xz curl-8.23.0.tar.xz)"
   cmake_cross "$s" -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF \
     -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF -DENABLE_CURL_MANUAL=OFF -DCURL_USE_OPENSSL=ON \
     -DCURL_USE_LIBPSL=OFF -DUSE_LIBIDN2=OFF -DCURL_USE_LIBSSH2=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF \
