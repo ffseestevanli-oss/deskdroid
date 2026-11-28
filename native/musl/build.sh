@@ -56,7 +56,7 @@ install -m 755 "$CACHE/lib/libc.so" "$OUT/libdd_ld-musl.so"
 "${CROSS}strip" --strip-unneeded "$OUT/libdd_ld-musl.so"
 
 # ddmask for musl programs (DDMASK_MUSL: Android's folders, musl's variables).
-"${MUSLCC[@]}" -O2 -Wall -Wextra -shared -fPIC -DDDMASK_MUSL -ffile-prefix-map="$HERE/..=." \
+"${MUSLCC[@]}" -O2 -Wall -Wextra -shared -fPIC -DDDMASK_MUSL -DDDMASK_GLIBC_PREFIX="\"${PREFIX%/musl}/glibc\"" -ffile-prefix-map="$HERE/..=." \
   "$HERE/../ddmask/ddmask.c" -Wl,-soname,libddmask_musl.so -Wl,--build-id=none -Wl,-z,noexecstack \
   -o "$OUT/libddmask_musl.so"
 "${CROSS}strip" --strip-unneeded "$OUT/libddmask_musl.so"
