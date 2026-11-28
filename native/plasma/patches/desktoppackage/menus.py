@@ -57,8 +57,8 @@ ki = "applets/kicker/"
 default(ki + "main.xml", "alphaSort", "true")
 default(ki + "main.xml", "favoriteSystemActions", "logout")
 # No Power / Session folder; the Session entry stays in the sidebar.
-edit(ki + "main.qml", "        showSeparators: !kicker.isDash\n",
-     "        showSeparators: !kicker.isDash\n        showPowerSession: false // DeskDroid\n")
+edit(ki + "main.qml", "        showRootSeparator: !kicker.isDash\n",
+     "        showRootSeparator: !kicker.isDash\n        showPowerSession: false // DeskDroid\n")
 # The sidebar's system actions: Session only, whatever the settings say.
 p = root / ki / "main.qml"
 s = p.read_text()

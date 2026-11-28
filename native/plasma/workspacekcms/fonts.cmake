@@ -10,5 +10,5 @@ kcmutils_generate_module_data(kcm_fonts
 )
 kconfig_add_kcfg_files(kcm_fonts fontssettings.kcfgc fontsaasettingsbase.kcfgc GENERATE_MOC)
 target_link_libraries(kcm_fonts PRIVATE Qt::DBus Qt::Quick Qt::Xml KF6::I18n KF6::WindowSystem KF6::KCMUtils
-    KF6::KCMUtilsQuick Fontconfig::Fontconfig krdb)
+    KF6::KCMUtilsQuick Fontconfig::Fontconfig)
 install(FILES fontssettings.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})

@@ -927,8 +927,8 @@ build_libplasma() {
   unandroid "$s"
   # KX11Extras and KWindowInfo are X11 only, and libplasma (like plasmashell)
   # uses them, if only when on X11: do-nothing stand-ins (x11-stubs/) for them.
-  # 6.6 without X11: the blur watcher's event filter is left abstract.
-  perl -0pi -e 's/(    bool nativeEventFilter\(const QByteArray &eventType, void \*message, qintptr \*\) override;\n)#endif/$1#else\n    bool nativeEventFilter(const QByteArray &, void *, qintptr *) override { return false; }\n#endif/ or die "blur watcher"' "$s/src/plasma/private/blureffectwatcher_p.h"
+  # (6.8 dropped libplasma's own X11 code: the theme's compositing check and
+  # the blur watcher's event filter, which needed patches for 6.4 and 6.6.)
   KEEP_GOING=1 kde_cmake "$s" -DWITHOUT_X11=ON -DCMAKE_CXX_FLAGS="-I$HERE/x11-stubs"
 }
 inputs_libplasma() { cat "$HERE"/x11-stubs/* "$HERE"/patches/libplasma/*; }
@@ -979,9 +979,7 @@ build_qqc2_desktop_style() {
 build_plasma_integration() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-integration-$PLASMA_VERSION.tar.xz" "plasma-integration-$PLASMA_VERSION.tar.xz")"
   local t="$s/qt6/src/platformtheme"
-  perl -0pi -e 's/find_package\(X11\)\s*set_package_properties\(X11 [^)]*\)/set(X11_FOUND OFF)/' "$t/CMakeLists.txt"
-  grep -q "set(X11_FOUND OFF)" "$t/CMakeLists.txt"
-  cp "$HERE/patches/plasma-integration/x11integration.cpp" "$t/x11integration.cpp"
+  # (6.8 has a WITH_X11 switch: no stand-in x11integration.cpp needed.)
   # Direct touch: Qt Widgets' scroll areas (lists, settings pages, text
   # views) follow the finger with a flick scroller, as QtQuick's do by
   # themselves; without it a touch drag there selects instead of scrolling.
@@ -995,7 +993,7 @@ build_plasma_integration() {
   sed -i 's/KIO::JobUiDelegate(flags, window, {makeOpenWithHandlerInterface(window)})/KIO::JobUiDelegate(flags, window, {})/' "$t/kiodelegate.cpp"
   grep -q "KIO::JobUiDelegate(flags, window, {})" "$t/kiodelegate.cpp"
   unandroid "$s"
-  kde_cmake "$s" -DBUILD_QT5=OFF -DBUILD_QT6=ON
+  kde_cmake "$s" -DBUILD_QT5=OFF -DBUILD_QT6=ON -DWITH_X11=OFF
   test -e "$PREFIX/plugins/platformthemes/KDEPlasmaPlatformTheme6.so" || ls "$PREFIX"/plugins/platformthemes/ | grep -q KDEPlasma
 }
 inputs_plasma_integration() { cat "$HERE"/patches/plasma-integration/*; }
@@ -1175,6 +1173,15 @@ build_software() {
   test -e "$PREFIX/lib/libsoftware.so" && test -e "$PREFIX/share/mime/packages/deskdroid-adpk.xml"
 }
 inputs_software() { cat "$HERE"/software/*.* "$HERE"/software/qml/* "$HERE"/steamassistant/qml/* "$HERE"/kwin-nativedesk/qthost_entry.cpp; }
+# Union (Plasma 6.8's style engine): Application Style lists its styles, so
+# plasma-workspace needs the library. Just the library: its styles' CSS input
+# needs a Rust CSS parser, and nothing here draws with it yet.
+build_union() {
+  local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/union-$PLASMA_VERSION.tar.xz" "union-$PLASMA_VERSION.tar.xz")"
+  kde_cmake "$s" -DBUILD_TOOLS=OFF -DBUILD_WITH_KDEFRAMEWORKS=OFF -DBUILD_INPUT_CSS=OFF -DBUILD_INPUT_PLASMASVG=OFF \
+    -DBUILD_OUTPUT_QTQUICK=OFF -DBUILD_OUTPUT_QTWIDGETS=OFF
+  test -e "$PREFIX/lib/cmake/Union/UnionConfig.cmake"
+}
 # Appearance & Style: plasma-workspace's Colors, Icons, Plasma Style,
 # Application Style, Fonts, Cursors, Wallpaper, System Sounds and Global Theme pages
 # (workspacekcms/).
@@ -1208,7 +1215,7 @@ build_kcms_workspace() {
   rm -f "$PREFIX/bin/kcolorschemeeditor" # an earlier build's program
 }
 # Again after plasmashell, whose look-and-feel packages it edits.
-inputs_kcms_workspace() { cat "$HERE"/workspacekcms/*.* "$HERE"/workspacekcms/x11-shim/*.* "$HERE"/workspacekcms/x11-shim/*/*.h "$HERE"/workspacekcms/x11-shim/*/*/*.h "$HERE"/apps/as-library.py "$HERE"/kwin-nativedesk/qthost_entry.cpp; cat "$STAMPS/plasmashell" 2>/dev/null || true; }
+inputs_kcms_workspace() { cat "$HERE"/workspacekcms/*.* "$HERE"/apps/as-library.py "$HERE"/kwin-nativedesk/qthost_entry.cpp; cat "$STAMPS/plasmashell" 2>/dev/null || true; }
 # Apps & Windows: KWin's pages (kwinkcms/), built against the installed KWin.
 build_kcms_kwin() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/kwin-$PLASMA_VERSION.tar.xz" "kwin-$PLASMA_VERSION.tar.xz")"
@@ -1914,7 +1921,7 @@ ALL=(expat libffi wayland wayland_protocols xkbcommon dbus epoxy lcms2 libdrm vu
      pcre2 glib pixman fribidi harfbuzz cairo pango gdk_pixbuf atk gtk3 breeze_gtk
      xz bzip2 libtiff libxml2 json_glib babl gegl gexiv2 json_c libmypaint mypaint_brushes libcroco librsvg libarchive
      curl libfyaml libxmlb appstream gobject_introspection poppler poppler_data gimp
-     systemsettings kcm_componentchooser kcm_aboutphone kcm_displaysettings kcm_gestures steam_assistant software kcms_workspace kcms_kwin kcms_desktop ksplash
+     systemsettings kcm_componentchooser kcm_aboutphone kcm_displaysettings kcm_gestures steam_assistant software union kcms_workspace kcms_kwin kcms_desktop ksplash
      qcoro purpose)
 
 # Files outside a recipe that it builds from, so changing them builds it again.

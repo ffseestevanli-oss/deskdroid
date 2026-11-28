@@ -5,7 +5,7 @@
 # DESKTOP_SRC is plasma-desktop's source.
 cmake_minimum_required(VERSION 3.16)
 project(plasma-desktop)
-set(PROJECT_VERSION "6.6.7")
+set(PROJECT_VERSION "6.8.3")
 set(PROJECT_VERSION_MAJOR 6)
 
 set(QT_MIN_VERSION "6.10.0")
@@ -30,11 +30,11 @@ add_library(X11::X11 INTERFACE IMPORTED)
 find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Core DBus Gui Qml Quick Widgets)
 find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config CoreAddons GlobalAccel GuiAddons I18n KCMUtils KIO
     NewStuff NotifyConfig Package Service WindowSystem XmlGui)
-find_package(Plasma 6.6.7 REQUIRED)
-find_package(PlasmaQuick 6.6.7 REQUIRED)
-find_package(LibKWorkspace 6.6.7 CONFIG REQUIRED) # plasmashell's (build_plasmashell)
-find_package(PlasmaActivitiesStats 6.6.7 CONFIG REQUIRED)
-find_package(LibKLookAndFeel 6.6.7 CONFIG REQUIRED) # Quick Settings' theme switching (build_kcms_workspace)
+find_package(Plasma 6.8.3 REQUIRED)
+find_package(PlasmaQuick 6.8.3 REQUIRED)
+find_package(LibKWorkspace 6.8.3 CONFIG REQUIRED) # plasmashell's (build_plasmashell)
+find_package(PlasmaActivitiesStats 6.8.3 CONFIG REQUIRED)
+find_package(LibKLookAndFeel 6.8.3 CONFIG REQUIRED) # Quick Settings' theme switching (build_kcms_workspace)
 
 # KF 6.32's KCMUtilsQuick no longer hands its users Qt Qml's headers.
 link_libraries(Qt6::Qml)
