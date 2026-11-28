@@ -85,7 +85,7 @@ or name, and hold `hide-extension`, `disable-feature`, `disable-format` and
 ## Building and testing
 
 `native/mesa/build.sh <outdir> <ndk>` (called from `native/build.sh`) builds
-libdrm, Mesa 26.2.7 (Zink only, surfaceless EGL, no LLVM) and the bridge.
+libdrm, Mesa 26.2.8 (Zink only, surfaceless EGL, no LLVM) and the bridge.
 Needs meson, ninja, bison, flex and python3 with mako and PyYAML.
 
 Tested on desktop Linux with lavapipe as the Vulkan driver: the patched

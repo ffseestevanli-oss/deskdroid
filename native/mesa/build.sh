@@ -18,9 +18,9 @@ OUT="$(mkdir -p "$1" && cd "$1" && pwd)"
 NDK="$2"
 API="${3:-29}"
 
-MESA_VERSION=26.2.7
+MESA_VERSION=26.2.8
 MESA_URL="https://archive.mesa3d.org/mesa-$MESA_VERSION.tar.xz"
-MESA_SHA256=04294f75d22e9f61cd1e050206bc48b3d39366e788f1803a3368e3d5a872ce18
+MESA_SHA256=58878dbad3a4bf7ec29639f5db8e2905631a52169729282a2f2614adf3cecbcf
 DRM_VERSION=2.4.125
 DRM_URL="https://dri.freedesktop.org/libdrm/libdrm-$DRM_VERSION.tar.xz"
 DRM_SHA256=d4bae92797a50f81a93524762e0410a49cd84cfa0f997795bc0172ac8fb1d96a
