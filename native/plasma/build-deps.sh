@@ -147,7 +147,7 @@ build_libffi() {
 
 # wayland-scanner for the build machine first, then the libraries for Android.
 build_wayland() {
-  local s; s="$(unpack https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.24.0/downloads/wayland-1.24.0.tar.xz wayland-1.24.0.tar.xz)"
+  local s; s="$(unpack https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.26.0/downloads/wayland-1.26.0.tar.xz wayland-1.26.0.tar.xz)"
   meson setup "$s/_host" "$s" --prefix="$HOSTPREFIX" --libdir=lib --buildtype=release \
     -Dlibraries=false -Ddocumentation=false -Ddtd_validation=false -Dtests=false
   ninja -C "$s/_host" install
@@ -836,6 +836,9 @@ build_kwin() {
   sed -i 's/^add_subdirectory(systembell)/# add_subdirectory(systembell)/' "$s/src/plugins/CMakeLists.txt"
   # Plasma 6.6: Night Light needs KNightTime (Qt Positioning, KHolidays); Android has its own.
   perl -0pi -e 's/(find_package\(KNightTime [^\n]*\n.*?TYPE )REQUIRED/$1OPTIONAL/s or die "knighttime"' "$s/CMakeLists.txt"
+  # KWin 6.8 asks for libcap on Linux (Android too, after the sed above) to
+  # give kwin_wayland CAP_SYS_NICE, which an app can't have anyway.
+  perl -0pi -e 's/(find_package\(Libcap\)\n.*?TYPE )REQUIRED/$1OPTIONAL/s or die "libcap"' "$s/CMakeLists.txt"
   sed -i 's/^add_subdirectory(nightlight)/# add_subdirectory(nightlight)/' "$s/src/plugins/CMakeLists.txt"
   # (6.6 draws the software cursor as a scene item, in the scene's own scale:
   # the old cursor-delegate fix for scale 1.5 is gone with it.)
@@ -929,6 +932,9 @@ build_libplasma() {
   # uses them, if only when on X11: do-nothing stand-ins (x11-stubs/) for them.
   # (6.8 dropped libplasma's own X11 code: the theme's compositing check and
   # the blur watcher's event filter, which needed patches for 6.4 and 6.6.)
+  # Qt5Compat.GraphicalEffects is in the prefix, but ECM looks for QML modules
+  # by running the target's qml tool, which can't run here.
+  sed -i 's/^ecm_find_qmlmodule(Qt5Compat.GraphicalEffects REQUIRED)$//' "$s/CMakeLists.txt"
   KEEP_GOING=1 kde_cmake "$s" -DWITHOUT_X11=ON -DCMAKE_CXX_FLAGS="-I$HERE/x11-stubs"
 }
 inputs_libplasma() { cat "$HERE"/x11-stubs/* "$HERE"/patches/libplasma/*; }
@@ -1290,6 +1296,9 @@ PY
   # Comic books need KArchive's 7-Zip, built without here.
   perl -0pi -e 's/^kcoreaddons_add_plugin\(comicbookthumbnail\n.*?^target_link_libraries\(comicbookthumbnail\n.*?\)\n//ms or die "comic"' "$s/thumbnail/CMakeLists.txt"
   unandroid "$s"
+  # Qt5Compat.GraphicalEffects is in the prefix, but ECM looks for QML modules
+  # by running the target's qml tool, which can't run here.
+  sed -i 's/^ecm_find_qmlmodule(Qt5Compat.GraphicalEffects REQUIRED)$//' "$s/CMakeLists.txt"
   KEEP_GOING=1 kde_cmake "$s" -DWITHOUT_X11=ON -DBUILD_DOC=OFF -DUSE_DBUS=ON -DBUILD_ACTIVITIES=OFF
   test -e "$PREFIX/plugins/kf6/kio/thumbnail.so"
   test -e "$PREFIX/plugins/kf6/thumbcreator/imagethumbnail.so"
@@ -1365,6 +1374,9 @@ build_gwenview() {
   sed -i 's|^add_executable(gwenview ${gwenview_SRCS})|add_executable(gwenview)\ntarget_sources(gwenview PRIVATE ${gwenview_SRCS})|' "$s/app/CMakeLists.txt"
   python3 "$HERE/apps/as-library.py" "$s" app/CMakeLists.txt gwenview app/main.cpp
   unandroid "$s"
+  # Qt5Compat.GraphicalEffects is in the prefix, but ECM looks for QML modules
+  # by running the target's qml tool, which can't run here.
+  sed -i 's/^ecm_find_qmlmodule(Qt5Compat.GraphicalEffects REQUIRED)$//' "$s/CMakeLists.txt"
   KEEP_GOING=1 kde_cmake "$s" -DWITHOUT_X11=ON -DGWENVIEW_IMAGEANNOTATOR=OFF -DGWENVIEW_NO_WAYLAND_GESTURES=ON \
     -DGWENVIEW_SEMANTICINFO_BACKEND=None -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__"
   test -e "$PREFIX/lib/libgwenview.so"

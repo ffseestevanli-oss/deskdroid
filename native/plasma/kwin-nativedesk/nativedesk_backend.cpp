@@ -450,10 +450,10 @@ void NativeDeskInputDevice::scroll(qreal dx, qreal dy, bool wheel)
     const auto time = now();
     const auto source = wheel ? PointerAxisSource::Wheel : PointerAxisSource::Finger;
     if (dy != 0) {
-        Q_EMIT pointerAxisChanged(PointerAxis::Vertical, wheel ? dy * 15 / 120 : dy, wheel ? dy : 0, source, false, time, this);
+        Q_EMIT pointerAxisChanged(PointerAxis::Vertical, wheel ? dy * 15 / 120 : dy, wheel ? dy : 0, source, false, false, time, this); // not inverted, not autoscroll
     }
     if (dx != 0) {
-        Q_EMIT pointerAxisChanged(PointerAxis::Horizontal, wheel ? dx * 15 / 120 : dx, wheel ? dx : 0, source, false, time, this);
+        Q_EMIT pointerAxisChanged(PointerAxis::Horizontal, wheel ? dx * 15 / 120 : dx, wheel ? dx : 0, source, false, false, time, this); // not inverted, not autoscroll
     }
     Q_EMIT pointerFrame(this);
 }
@@ -1469,8 +1469,8 @@ void NativeDeskBackend::readMessages()
                     // workspace has moved things, and again when panels have followed.
                     for (int ms : {0, 150}) {
                         QTimer::singleShot(ms, this, [] {
-                            if (Compositor::self()) {
-                                Compositor::self()->scene()->addRepaintFull();
+                            if (auto scene = kwinApp()->scene()) {
+                                scene->addRepaintFull();
                             }
                         });
                     }

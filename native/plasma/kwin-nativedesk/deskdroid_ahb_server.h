@@ -27,6 +27,9 @@ public:
 
     QSize size() const override;
     bool hasAlphaChannel() const override;
+    uint32_t format() const override; // DRM fourcc
+    uint64_t modifier() const override;
+    uint32_t pitch() const override;
 
     // The buffer as an EGLImage on the scene's display, made on first use.
     EGLImageKHR image(EglDisplay *display);
@@ -42,6 +45,8 @@ private:
     AHardwareBuffer *m_buffer;
     QSize m_size;
     bool m_alpha;
+    uint32_t m_format;
+    uint32_t m_pitch;
     bool m_yInverted;
     wl_resource *m_resource;
     EGLDisplay m_eglDisplay = EGL_NO_DISPLAY;

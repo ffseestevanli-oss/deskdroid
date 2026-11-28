@@ -5,6 +5,7 @@
 #include <QDebug>
 
 #include <android/hardware_buffer.h>
+#include <drm_fourcc.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <wayland-server.h>
@@ -30,6 +31,14 @@ AhbClientBuffer::AhbClientBuffer(AHardwareBuffer *buffer, bool yInverted, wl_cli
     AHardwareBuffer_Desc d{};
     AHardwareBuffer_describe(buffer, &d);
     m_size = QSize(d.width, d.height);
+    switch (d.format) {
+    case AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM: m_format = DRM_FORMAT_XBGR8888; m_pitch = d.stride * 4; break;
+    case AHARDWAREBUFFER_FORMAT_R8G8B8_UNORM: m_format = DRM_FORMAT_BGR888; m_pitch = d.stride * 3; break;
+    case AHARDWAREBUFFER_FORMAT_R5G6B5_UNORM: m_format = DRM_FORMAT_RGB565; m_pitch = d.stride * 2; break;
+    case AHARDWAREBUFFER_FORMAT_R16G16B16A16_FLOAT: m_format = DRM_FORMAT_ABGR16161616F; m_pitch = d.stride * 8; break;
+    case AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM: m_format = DRM_FORMAT_ABGR2101010; m_pitch = d.stride * 4; break;
+    default: m_format = DRM_FORMAT_ABGR8888; m_pitch = d.stride * 4; break; // R8G8B8A8
+    }
     m_alpha = d.format != AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM && d.format != AHARDWAREBUFFER_FORMAT_R8G8B8_UNORM && d.format != AHARDWAREBUFFER_FORMAT_R5G6B5_UNORM;
     connect(this, &GraphicsBuffer::released, this, [this]() {
         if (m_resource) {
@@ -62,6 +71,21 @@ QSize AhbClientBuffer::size() const
 bool AhbClientBuffer::hasAlphaChannel() const
 {
     return m_alpha;
+}
+
+uint32_t AhbClientBuffer::format() const
+{
+    return m_format;
+}
+
+uint64_t AhbClientBuffer::modifier() const
+{
+    return DRM_FORMAT_MOD_INVALID; // the gralloc layout is the driver's
+}
+
+uint32_t AhbClientBuffer::pitch() const
+{
+    return m_pitch;
 }
 
 bool AhbClientBuffer::yInverted() const
