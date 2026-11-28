@@ -17,7 +17,7 @@ BUILD="${1:-1000}"
 NDK_VERSION="$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' "$HERE/app/build.gradle.kts")"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/android/sdk}"
 NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
-QT_HOST="$HOME/Qt/6.8.3/gcc_64"
+QT_HOST="$HOME/Qt/6.12.1/gcc_64"
 PREFIX="$HOME/plasma-prefix"
 CACHE_TAR="${DESKDROID_PREFIX_CACHE:-/mnt/project-files/build-cache/plasma-prefix.tar.zst}"
 
@@ -64,7 +64,7 @@ allprojects { mirror(buildscript.repositories) }
 GRADLE
 
 echo "== desktop Qt (host tools)"
-[ -d "$QT_HOST" ] || aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O "$HOME/Qt" -m qtshadertools >/dev/null
+[ -d "$QT_HOST" ] || aqt install-qt linux desktop 6.12.1 linux_gcc_64 -O "$HOME/Qt" -m qtshadertools >/dev/null
 
 echo "== submodules"
 git -C "$HERE" submodule update --init --recursive --jobs 8 --depth 1

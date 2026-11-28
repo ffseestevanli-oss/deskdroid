@@ -60,16 +60,16 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/Qt
-          key: qt-6.8.3-android-arm64
+          key: qt-6.12.1-android-arm64
       - name: Install Qt for Android
         run: |
-          if [ ! -d ~/Qt/6.8.3/android_arm64_v8a ]; then
+          if [ ! -d ~/Qt/6.12.1/android_arm64_v8a ]; then
             pipx install aqtinstall
-            aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O ~/Qt
-            aqt install-qt linux android 6.8.3 android_arm64_v8a -O ~/Qt
+            aqt install-qt linux desktop 6.12.1 linux_gcc_64 -O ~/Qt
+            aqt install-qt linux android 6.12.1 android_arm64_v8a -O ~/Qt
           fi
-          echo "DESKDROID_QT_ANDROID=$HOME/Qt/6.8.3/android_arm64_v8a" >> "$GITHUB_ENV"
-          echo "DESKDROID_QT_HOST=$HOME/Qt/6.8.3/gcc_64" >> "$GITHUB_ENV"
+          echo "DESKDROID_QT_ANDROID=$HOME/Qt/6.12.1/android_arm64_v8a" >> "$GITHUB_ENV"
+          echo "DESKDROID_QT_HOST=$HOME/Qt/6.12.1/gcc_64" >> "$GITHUB_ENV"
       # Stage 3: DeskDroid's own Qt with KWin, from the Native Plasma deps
       # workflow's cache (plasma.yml; same paths, or the cache doesn't match).
       # When it has KWin, the APK uses that Qt and bundles KWin.

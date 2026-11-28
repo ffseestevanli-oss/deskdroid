@@ -1,21 +1,23 @@
+DeskDroid: Qt Multimedia plays into the desktop's sound server (PULSE_SERVER)
+when there is one, instead of Android's own audio output.
+
+diff --git a/src/multimedia/platform/qplatformaudiodevices.cpp b/src/multimedia/platform/qplatformaudiodevices.cpp
+index b3caf48..a91f7a4 100644
 --- a/src/multimedia/platform/qplatformaudiodevices.cpp
 +++ b/src/multimedia/platform/qplatformaudiodevices.cpp
-@@ -9,6 +9,10 @@
+@@ -8,6 +8,7 @@
+ #include <QtMultimedia/qmediadevices.h>
+ #include <QtCore/private/qminimalflatset_p.h>
+ #include <QtCore/qdebug.h>
++#include <QtCore/qfileinfo.h>
+ #include <QtCore/qvarlengtharray.h>
  
  #if defined(Q_OS_ANDROID)
- #include <qandroidaudiodevices_p.h>
-+#if QT_CONFIG(pulseaudio)
-+#include <qpulseaudiodevices_p.h>
-+#include <QtCore/qfileinfo.h>
-+#endif
- #elif defined(Q_OS_DARWIN)
- #include <qdarwinaudiodevices_p.h>
- #elif defined(Q_OS_WINDOWS) && QT_CONFIG(wmf)
-@@ -32,6 +36,16 @@
- #elif defined(Q_OS_WINDOWS) && QT_CONFIG(wmf)
+@@ -55,6 +56,16 @@ std::unique_ptr<QPlatformAudioDevices> QPlatformAudioDevices::create()
      return std::make_unique<QWindowsAudioDevices>();
- #elif defined(Q_OS_ANDROID)
-+#if QT_CONFIG(pulseaudio)
+ #endif
+ #if defined(Q_OS_ANDROID)
++#  if QT_CONFIG(pulseaudio)
 +    // DeskDroid: on the desktop, play into its sound server (PULSE_SERVER,
 +    // native/sound) like Linux programs, so EasyEffects and the server's
 +    // mixing apply; Android's own output when there's none, or with
@@ -24,7 +26,7 @@
 +    if (server.startsWith(QLatin1String("unix:")) && !qEnvironmentVariableIsSet("DESKDROID_ANDROID_AUDIO")
 +        && QFileInfo::exists(server.mid(5)))
 +        return std::make_unique<QPulseAudioDevices>();
-+#endif
++#  endif
      return std::make_unique<QAndroidAudioDevices>();
- #elif QT_CONFIG(alsa)
-     return std::make_unique<QAlsaAudioDevices>();
+ #endif
+ #if QT_CONFIG(ohaudio)

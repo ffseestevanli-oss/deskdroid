@@ -343,7 +343,7 @@ PC
 # D-Bus and no Wayland client, and KWin needs both. Needs QT_HOST_PATH, a
 # desktop Qt of the same version for the build tools (moc, qtwaylandscanner...).
 
-QT_VERSION=6.8.3
+QT_VERSION=6.12.1
 qt_src() { # <module>: unpacked source of one Qt module
   unpack "https://download.qt.io/archive/qt/${QT_VERSION%.*}/$QT_VERSION/submodules/$1-everywhere-src-$QT_VERSION.tar.xz" \
     "$1-everywhere-src-$QT_VERSION.tar.xz"
@@ -372,9 +372,14 @@ build_qtbase() {
   : "${QT_HOST_PATH:?set QT_HOST_PATH to a desktop Qt $QT_VERSION}"
   local s; s="$(qt_src qtbase)"
   # Qt only looks for Wayland on Linux; KWin's Qt needs it (QtWaylandClient).
-  perl -0pi -e 's/if\(\(LINUX\) OR QT_FIND_ALL_PACKAGES_ALWAYS\)(\s*qt_find_package\(Wayland)/if((LINUX OR ANDROID) OR QT_FIND_ALL_PACKAGES_ALWAYS)$1/' \
+  # (Since Qt 6.10 the Wayland client, QtWaylandClient and its platform plugin, is part of qtbase.)
+  perl -0pi -e 's/if\(LINUX OR FREEBSD OR QT_FIND_ALL_PACKAGES_ALWAYS\)(\s*qt_find_package\(Wayland)/if(LINUX OR FREEBSD OR ANDROID OR QT_FIND_ALL_PACKAGES_ALWAYS)$1/' \
     "$s/src/gui/configure.cmake"
-  grep -q "LINUX OR ANDROID" "$s/src/gui/configure.cmake"
+  grep -q "FREEBSD OR ANDROID" "$s/src/gui/configure.cmake"
+  # ...and the Wayland platform plugin needs qtwaylandscanner, which a cross
+  # build takes from QT_HOST_PATH only when the tool's feature is on.
+  perl -0pi -e 's/(qt_feature\("qtwaylandscanner" PRIVATE\s+CONDITION [^\n]*?) AND NOT ANDROID/$1/' "$s/src/tools/configure.cmake"
+  ! sed -n '/qt_feature("qtwaylandscanner"/,/)/p' "$s/src/tools/configure.cmake" | grep -q "NOT ANDROID"
   # Likewise xkbcommon (only looked for with X11); KWin uses Qt's xkbcommon helpers.
   perl -0pi -e 's/if\(\(X11_SUPPORTED\) OR QT_FIND_ALL_PACKAGES_ALWAYS\)(\s*qt_find_package\(XKB 0)/if((X11_SUPPORTED OR ANDROID) OR QT_FIND_ALL_PACKAGES_ALWAYS)$1/' \
     "$s/src/gui/configure.cmake"
@@ -531,11 +536,11 @@ build_ocean_sound_theme() {
 build_qtmultimedia() {
   # qt_src applies patches/qtmultimedia-everywhere-src (the demuxer's).
   local s; s="$(qt_src qtmultimedia)"
-  grep -q "DeskDroid: a packet without a timestamp" "$s/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegdemuxer.cpp"
+  grep -q "DeskDroid: the first packets and why demuxing ends" "$s/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegdemuxer.cpp"
   local j="$s/src/android/jar/src/org/qtproject/qt/android/multimedia/QtAudioDeviceManager.java"
-  perl -0pi -e 's/(private static void setAudioOutput\(AudioDeviceInfo deviceInfo,[^)]*\)\s*\{).*?(\n\s*m_currentOutputId = deviceInfo\.getId\(\);)/$1\n        \/\/ DeskDroid: the desktop leaves the phone audio mode and routing alone.$2/s' "$j"
+  perl -0pi -e 's/(private static boolean prepareAudioOutput\(int id\)\s*\{.*?if \(deviceInfo\.getId\(\) == id\) \{).*?(\n\s*\}\n\s*\}\n\s*return false;)/$1\n               \/\/ DeskDroid: the desktop leaves the phone audio mode and routing alone.\n               m_currentOutputId = id;\n               return true;$2/s' "$j"
   grep -q "DeskDroid: the desktop leaves" "$j"
-  ! grep -q "m_audioManager.setMode(mode)" "$j"
+  ! sed -n '/prepareAudioOutput(int id)/,/^    }/p' "$j" | grep -q "prepareAudioDevice"
   rm -f "$PREFIX"/plugins/multimedia/*androidmediaplugin* "$PREFIX"/lib/cmake/Qt6Multimedia/Qt6QAndroidMediaPlugin*
   qt_module_in "$s" -DFEATURE_ffmpeg=ON -DFFMPEG_DIR="$PREFIX/ffmpeg" -DFEATURE_native_android_backend=OFF \
     -DFEATURE_spatialaudio=OFF -DFEATURE_spatialaudio_quick3d=OFF
@@ -1852,13 +1857,24 @@ ALL=(expat libffi wayland wayland_protocols xkbcommon dbus epoxy lcms2 libdrm li
 # Files outside a recipe that it builds from, so changing them builds it again.
 inputs_kwin() { cat "$HERE"/x11-qt/private/* "$HERE"/kwin-nativedesk/*.* "$HERE"/kwin-nativedesk/CMakeLists.txt "$HERE/../nativedesk/protocol.h" "$HERE/ahb/deskdroid_ahb.h"; }
 
+# The upstream versions a recipe builds: its body names only the variable (or
+# a helper that does), so a version bump changes its stamp through these.
+versions_of() {
+  local b; b="$(declare -f "build_$1")"
+  if grep -qE 'qt_src|qt_module|QT_VERSION' <<<"$b"; then echo "qt $QT_VERSION"; fi
+  if grep -qE 'kf_src|(^|[^a-z_])kf |KF_VERSION' <<<"$b"; then echo "kf $KF_VERSION"; fi
+  if grep -q PLASMA_VERSION <<<"$b"; then echo "plasma $PLASMA_VERSION"; fi
+  if grep -q GEAR_VERSION <<<"$b"; then echo "gear $GEAR_VERSION"; fi
+  if grep -q KIRIGAMI_ADDONS_VERSION <<<"$b"; then echo "kirigami-addons $KIRIGAMI_ADDONS_VERSION"; fi
+}
+
 failed=()
 after_qtbase=0
 for pkg in "${@:-${ALL[@]}}"; do
   pkg="${pkg//-/_}"
   # The stamp holds the recipe's hash, so a changed recipe builds again.
   # Everything after qtbase is built against it, so a new qtbase rebuilds them.
-  recipe="$( { declare -f "build_$pkg"; if declare -F "inputs_$pkg" >/dev/null; then "inputs_$pkg"; fi; if [ "$after_qtbase" = 1 ]; then cat "$STAMPS/qtbase" 2>/dev/null || true; fi; } | sha256sum | cut -c1-16)"
+  recipe="$( { declare -f "build_$pkg"; if declare -F "inputs_$pkg" >/dev/null; then "inputs_$pkg"; fi; versions_of "$pkg"; if [ "$after_qtbase" = 1 ]; then cat "$STAMPS/qtbase" 2>/dev/null || true; fi; } | sha256sum | cut -c1-16)"
   [ "$pkg" = qtbase ] && after_qtbase=1
   if [ "$(cat "$STAMPS/$pkg" 2>/dev/null)" = "$recipe" ]; then echo "== $pkg: already built"; continue; fi
   echo "== $pkg"
