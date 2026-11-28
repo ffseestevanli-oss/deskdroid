@@ -26,19 +26,8 @@ def edit(path, old, new):
     p.write_text(s.replace(old, new))
 
 
-# Every app here is /system/bin/app_process, so KWin can't tell plasmashell
-# by its program for the interfaces only Plasma may use (the task manager's
-# window list): plasmashell is the process QtHost started with its library.
-ws = "src/wayland_server.cpp"
-edit(ws, '#include "wayland_server.h"\n', '#include "wayland_server.h"\n#include <QFile>\n')
-edit(ws, "        static bool permissionCheckDisabled = ",
-     "        { // DeskDroid\n"
-     "            QFile cmdline(QStringLiteral(\"/proc/%1/cmdline\").arg(client->processId()));\n"
-     "            if (cmdline.open(QIODevice::ReadOnly) && cmdline.readAll().split('\\0').contains(QByteArrayLiteral(\"libplasmashell.so\"))) {\n"
-     "                return true;\n"
-     "            }\n"
-     "        }\n"
-     "        static bool permissionCheckDisabled = ")
+# (Plasma 6.8 checks interface permissions only for sandboxed clients, so
+# plasmashell no longer needs to be recognised by its library here.)
 
 # The same for each window's program name (its resource name, which effects
 # and window rules go by: the Scale effect leaves plasmashell's popups to the
@@ -145,8 +134,8 @@ ws = "src/workspace.cpp"
 edit(ws, '#include "workspace.h"\n',
      '#include "workspace.h"\n#include <QMargins>\n'
      'namespace KWin { class LogicalOutput; QMargins deskdroidWindowMargins(const LogicalOutput *output); }\n')
-edit(ws, "            screenAreas[desktop][output] = output->geometryF();\n",
-     "            screenAreas[desktop][output] = output->geometryF().marginsRemoved(deskdroidWindowMargins(output)); // DeskDroid\n")
+edit(ws, "        screenAreas[output] = output->geometryF();\n",
+     "        screenAreas[output] = output->geometryF().marginsRemoved(deskdroidWindowMargins(output)); // DeskDroid\n")
 
 edit("src/backends/CMakeLists.txt", "add_subdirectory(virtual)", "add_subdirectory(virtual)\nadd_subdirectory(nativedesk)")
 m = "src/main_wayland.cpp"
@@ -252,7 +241,7 @@ edit("src/inputmethod.cpp", "namespace KWin\n{\n",
 edit("src/inputmethod.h", "    void setActive(bool active);\n",
      "    void setActive(bool active);\n"
      "    void deskdroidText(int kind, const QString &text, int cursor); // DeskDroid\n")
-edit("src/inputmethod.cpp", "void InputMethod::commitString(qint32 serial, const QString &text)\n{\n",
+edit("src/inputmethod.cpp", "void InputMethod::commitString(quint32 serial, const QString &text)\n{\n",
      "void InputMethod::deskdroidText(int kind, const QString &text, int cursor)\n"
      "{\n"
      "    if (kind == 1) { // commit\n"
@@ -282,7 +271,7 @@ edit("src/inputmethod.cpp", "void InputMethod::commitString(qint32 serial, const
      "        m_internalContext->handlePreeditText(text, cursor, cursor);\n"
      "    }\n"
      "}\n\n"
-     "void InputMethod::commitString(qint32 serial, const QString &text)\n{\n")
+     "void InputMethod::commitString(quint32 serial, const QString &text)\n{\n")
 
 # Apps that draw with the GPU hand KWin their buffers (deskdroid_ahb_v1):
 # KWin takes them as wl_buffers and samples them as textures.
@@ -291,54 +280,56 @@ edit("src/wayland/display.cpp", '#include "singlepixelbuffer.h"\n',
 edit("src/wayland/display.cpp", "    } else if (auto buffer = SinglePixelClientBuffer::get(resource)) {\n        return buffer;\n",
      "    } else if (auto buffer = SinglePixelClientBuffer::get(resource)) {\n        return buffer;\n"
      "    } else if (auto buffer = AhbClientBuffer::get(resource)) {\n        return buffer;\n")
-si = "src/scene/surfaceitem.cpp"
-edit(si, '#include "utils/common.h"\n', '#include "utils/common.h"\n#include "backends/nativedesk/deskdroid_ahb_server.h"\n')
-edit(si, "bool OpenGLSurfaceTexture::create()\n{\n",
-     "// DeskDroid: an app's GPU buffer, sampled where it is.\n"
-     "static bool deskdroidBindAhb(EglBackend *backend, AhbClientBuffer *ahb, OpenGLSurfaceContents &contents)\n"
+# KWin 6.8 makes a texture per buffer (BufferTextureOpenGL): an app's
+# AHardwareBuffer becomes an EGLImage on the render device's display, bound to
+# a texture that's kept while the app's buffers keep their size.
+tx = "src/scene/opengl/texture.cpp"
+edit(tx, '#include "utils/common.h"\n', '#include "utils/common.h"\n#include "backends/nativedesk/deskdroid_ahb_server.h"\n')
+edit(tx, "std::unique_ptr<BufferTextureOpenGL> BufferTextureOpenGL::create(",
+     "static bool deskdroidAhbTexture(RenderDevice *device, AhbClientBuffer *ahb, std::unique_ptr<GLTexture> &texture); // DeskDroid\n\n"
+     "std::unique_ptr<BufferTextureOpenGL> BufferTextureOpenGL::create(")
+edit(tx, "                                 const std::shared_ptr<ColorDescription> &color)\n{\n    if (buffer->dmabufAttributes()) {\n        return loadDmabufTexture(",
+     "                                 const std::shared_ptr<ColorDescription> &color)\n{\n"
+     "    if (auto ahb = AhbClientBuffer::from(buffer)) { // DeskDroid: an app's GPU buffer, sampled where it is\n"
+     "        reset();\n"
+     "        m_size = buffer->size();\n"
+     "        return deskdroidAhbTexture(m_renderDevice, ahb, m_texture);\n"
+     "    }\n"
+     "    if (buffer->dmabufAttributes()) {\n        return loadDmabufTexture(")
+edit(tx, "                                 const std::shared_ptr<ColorDescription> &color)\n{\n    if (buffer->dmabufAttributes()) {\n        updateDmabufTexture(",
+     "                                 const std::shared_ptr<ColorDescription> &color)\n{\n"
+     "    if (auto ahb = AhbClientBuffer::from(buffer)) { // DeskDroid\n"
+     "        if (m_bufferType != BufferType::None) {\n"
+     "            reset();\n"
+     "        }\n"
+     "        m_size = buffer->size();\n"
+     "        deskdroidAhbTexture(m_renderDevice, ahb, m_texture);\n"
+     "        return;\n"
+     "    }\n"
+     "    if (buffer->dmabufAttributes()) {\n        updateDmabufTexture(")
+edit(tx, "bool BufferTextureOpenGL::loadShmTexture(GraphicsBuffer *buffer)\n{\n",
+     "static bool deskdroidAhbTexture(RenderDevice *device, AhbClientBuffer *ahb, std::unique_ptr<GLTexture> &texture)\n"
      "{\n"
-     "    EGLImageKHR image = ahb->image(backend->eglDisplayObject());\n"
+     "    EGLImageKHR image = ahb->image(device->eglDisplay());\n"
      "    if (image == EGL_NO_IMAGE_KHR) {\n"
      "        return false;\n"
      "    }\n"
-     "    if (contents.planes.count() != 1 || contents.planes[0]->size() != ahb->size()) {\n"
-     "        auto texture = std::make_shared<GLTexture>(GL_TEXTURE_2D);\n"
-     "        texture->setSize(ahb->size());\n"
-     "        if (!texture->create()) {\n"
+     "    if (!texture || texture->size() != ahb->size() || texture->target() != GL_TEXTURE_2D) {\n"
+     "        texture = createTexture(image, ahb->size(), false);\n"
+     "        if (!texture) {\n"
      "            return false;\n"
      "        }\n"
-     "        texture->setWrapMode(GL_CLAMP_TO_EDGE);\n"
-     "        texture->setFilter(GL_LINEAR);\n"
-     "        contents = OpenGLSurfaceContents(texture);\n"
+     "    } else {\n"
+     "        texture->bind();\n"
+     "        glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, static_cast<GLeglImageOES>(image));\n"
+     "        texture->unbind();\n"
      "    }\n"
-     "    contents.planes[0]->bind();\n"
-     "    glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, static_cast<GLeglImageOES>(image));\n"
-     "    contents.planes[0]->unbind();\n"
-     "    contents.planes[0]->setContentTransform(ahb->yInverted() ? OutputTransform::Normal : OutputTransform::FlipY);\n"
+     "    texture->setContentTransform(ahb->yInverted() ? OutputTransform::Normal : OutputTransform::FlipY);\n"
      "    return true;\n"
      "}\n\n"
-     "bool OpenGLSurfaceTexture::create()\n{\n"
-     "    if (auto ahb = AhbClientBuffer::from(m_item->buffer())) {\n"
-     "        m_texture.reset();\n"
-     "        m_bufferType = BufferType::None;\n"
-     "        return deskdroidBindAhb(m_backend, ahb, m_texture);\n"
-     "    }\n")
-edit(si, "void OpenGLSurfaceTexture::update(const Region &region)\n{\n",
-     "void OpenGLSurfaceTexture::update(const Region &region)\n{\n"
-     "    if (auto ahb = AhbClientBuffer::from(m_item->buffer())) {\n"
-     "        if (m_bufferType != BufferType::None) {\n"
-     "            destroy();\n"
-     "        }\n"
-     "        deskdroidBindAhb(m_backend, ahb, m_texture);\n"
-     "        return;\n"
-     "    }\n")
+     "bool BufferTextureOpenGL::loadShmTexture(GraphicsBuffer *buffer)\n{\n")
 
-# No DRM device here (the GPU is reached through Android's EGL): KWin's GL
-# path asks the render backend's DRM device about sync objects and PCI ids.
-edit("src/wayland_server.cpp", "    if (backend->drmDevice()->supportsSyncObjTimelines()) {",
-     "    if (backend->drmDevice() && backend->drmDevice()->supportsSyncObjTimelines()) {")
-edit("src/compositor.cpp", "    if (const auto pciInfo = backend->drmDevice()->pciDeviceInfo()) {",
-     "    if (const auto pciInfo = backend->drmDevice() ? backend->drmDevice()->pciDeviceInfo() : std::optional<drmPciDeviceInfo>()) {")
+# (KWin 6.8 checks for a missing DRM device itself: its software render device has none.)
 
 # Phone GPU drivers (Adreno's especially) are stricter about what they list
 # than Mesa: KWin turned the GPU down on them for things it doesn't need, and
@@ -350,17 +341,23 @@ edit("src/opengl/egldisplay.cpp",
 # - GL_EXT_unpack_subimage: part of OpenGL ES 3.0 (GL_UNPACK_ROW_LENGTH and
 #   friends), so drivers needn't list it. And say which check failed.
 cc = "src/opengl/eglcontext.cpp"
-edit(cc, "    const bool supportsUnpack = !m_isOpenglES || hasOpenglExtension(QByteArrayLiteral(\"GL_EXT_unpack_subimage\"));\n",
-     "    const bool supportsUnpack = !m_isOpenglES || hasVersion(Version(3, 0)) || hasOpenglExtension(QByteArrayLiteral(\"GL_EXT_unpack_subimage\"));\n")
-edit(cc, "    if (!supportsGLSL || !supportsNonPowerOfTwoTextures || !supports3DTextures || !supportsFBOs || !supportsUnpack) {\n        return false;\n    }\n",
-     "    if (!supportsGLSL || !supportsNonPowerOfTwoTextures || !supports3DTextures || !supportsFBOs || !supportsUnpack) {\n"
-     "        qWarning(\"nativedesk: the GL driver lacks:%s%s%s%s%s\", supportsGLSL ? \"\" : \" GLSL\", supportsNonPowerOfTwoTextures ? \"\" : \" NPOT textures\",\n"
-     "                 supports3DTextures ? \"\" : \" 3D textures\", supportsFBOs ? \"\" : \" framebuffers\", supportsUnpack ? \"\" : \" unpack_subimage\");\n"
+edit(cc, "    const bool supportsUnpack = hasOpenglExtension(QByteArrayLiteral(\"GL_EXT_unpack_subimage\"));\n",
+     "    const bool supportsUnpack = hasVersion(Version(3, 0)) || hasOpenglExtension(QByteArrayLiteral(\"GL_EXT_unpack_subimage\"));\n")
+# - GL_EXT_read_format_bgra (KWin 6.8): only for reading frames back as BGRA
+#   (screenshots, screencasts); PowerVR and some Adreno drivers lack it. Not
+#   required here, and named in the log.
+edit(cc, "    if (!supports3DTextures || !supportsUnpack || !supportsBGRADownload) {\n        return false;\n    }\n",
+     "    if (!supportsBGRADownload) {\n"
+     "        qWarning(\"nativedesk: the GL driver lacks GL_EXT_read_format_bgra (screenshots read back as RGBA)\");\n"
+     "    }\n"
+     "    if (!supports3DTextures || !supportsUnpack) {\n"
+     "        qWarning(\"nativedesk: the GL driver lacks:%s%s\", supports3DTextures ? \"\" : \" 3D textures\", supportsUnpack ? \"\" : \" unpack_subimage\");\n"
      "        return false;\n    }\n")
-edit(cc, "    return shader->isValid();\n}\n",
-     "    if (!shader->isValid()) {\n        qWarning(\"nativedesk: KWin's test shader doesn't compile on this GL driver\");\n        return false;\n    }\n    return true;\n}\n")
-edit(cc, "    auto handle = createContext(display, config, sharedContext);\n    if (!handle) {\n        return nullptr;\n    }\n    if (!eglMakeCurrent(display->handle(), EGL_NO_SURFACE, EGL_NO_SURFACE, handle)) {\n",
-     "    auto handle = createContext(display, config, sharedContext);\n    if (!handle) {\n        qWarning(\"nativedesk: eglCreateContext refused every GLES context (0x%x)\", eglGetError());\n        return nullptr;\n    }\n    if (!eglMakeCurrent(display->handle(), EGL_NO_SURFACE, EGL_NO_SURFACE, handle)) {\n        qWarning(\"nativedesk: eglMakeCurrent without a surface failed (0x%x)\", eglGetError());\n")
+edit(cc, "    return m_shaderManager->shader(ShaderTrait::MapTexture | ShaderTrait::TransformColorspace | ShaderTrait::AdjustSaturation | ShaderTrait::Modulate);\n}\n",
+     "    if (!m_shaderManager->shader(ShaderTrait::MapTexture | ShaderTrait::TransformColorspace | ShaderTrait::AdjustSaturation | ShaderTrait::Modulate)) {\n"
+     "        qWarning(\"nativedesk: KWin's test shader doesn't compile on this GL driver\");\n        return false;\n    }\n    return true;\n}\n")
+edit(cc, "    auto handle = createContext(display, config, shareContext ? shareContext->handle() : EGL_NO_CONTEXT);\n    if (!handle) {\n        return nullptr;\n    }\n    if (!eglMakeCurrent(display->handle(), EGL_NO_SURFACE, EGL_NO_SURFACE, handle)) {\n",
+     "    auto handle = createContext(display, config, shareContext ? shareContext->handle() : EGL_NO_CONTEXT);\n    if (!handle) {\n        qWarning(\"nativedesk: eglCreateContext refused every GLES context (0x%x)\", eglGetError());\n        return nullptr;\n    }\n    if (!eglMakeCurrent(display->handle(), EGL_NO_SURFACE, EGL_NO_SURFACE, handle)) {\n        qWarning(\"nativedesk: eglMakeCurrent without a surface failed (0x%x)\", eglGetError());\n")
 
 # kwin_wayland as a library with a JNI entry point, since Qt for Android needs
 # a Java VM: QtHost loads it into an app_process and calls QtHost.run().

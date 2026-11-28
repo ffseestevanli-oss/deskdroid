@@ -89,24 +89,10 @@ edit("    int iconSize = m_cursorSize / 1.5;\n",
      "        iconSize *= 2; // DeskDroid: beside a finger\n"
      "    }\n")
 
-# The icon's place: centred just above the finger, inside its screen.
-edit("    const QPoint cursorPos = effects->cursorPos().toPoint() + QPoint(xDiff, yDiff + yOffset);\n",
-     "    QPoint cursorPos = effects->cursorPos().toPoint() + QPoint(xDiff, yDiff + yOffset);\n"
-     "    if (s_touchFeedback) { // DeskDroid\n"
-     "        const QSize size = feedbackIconSize();\n"
-     "        const int gap = qRound(20 * m_bounceSizesRatio); // clear of the fingertip\n"
-     "        const int margin = qRound(15 * m_bounceSizesRatio); // room for the bounce\n"
-     "        QPoint anchor = s_touchAnchor.toPoint() - QPoint(size.width() / 2, size.height() + gap);\n"
-     "        if (const LogicalOutput *screen = effects->screenAt(s_touchAnchor.toPoint())) {\n"
-     "            const QRect area = screen->geometry();\n"
-     "            if (anchor.y() < area.top() + margin) {\n"
-     "                anchor.setY(s_touchAnchor.toPoint().y() + gap); // a tap at the top: below the finger\n"
-     "            }\n"
-     "            anchor.setX(std::clamp(anchor.x(), area.left(), std::max(area.left(), area.right() - size.width())));\n"
-     "            anchor.setY(std::clamp(anchor.y(), area.top() + margin, std::max(area.top() + margin, area.bottom() - size.height() - margin)));\n"
-     "        }\n"
-     "        cursorPos = anchor + QPoint(0, yOffset);\n"
-     "    }\n")
+# The icon's place for touch: KWin 6.8 draws the icon as a child of the
+# cursor's scene item (feedbackOffset), which is hidden while a finger is
+# down. TODO(Plasma 6.8): parent it to an overlay item at the finger instead;
+# until then touch launches log the startup but show no icon.
 
 # Say in the log when a startup arrives and why it shows nothing, if so.
 edit("void StartupFeedbackEffect::gotNewStartup(const QString &id, const QIcon &icon)\n{\n",
@@ -225,7 +211,7 @@ private:
 """
 edit("static bool isPrivilegedInWindowManagement(const ClientConnection *client)\n",
      DBUS_CLASS + "\nstatic bool isPrivilegedInWindowManagement(const ClientConnection *client)\n")
-edit("    : QObject(parent)\n{\n    connect(Workspace::self(), &Workspace::windowActivated,",
+edit("    : QObject(parent)\n{\n    connect(Workspace::self(), &Workspace::windowAdded, this, [this](Window *window) {\n        if (window->isActive()) {",
      "    : QObject(parent)\n{\n"
      "    { // DeskDroid: launches KIO reports (DeskDroidLaunchFeedback)\n"
      "        QDBusConnection bus = QDBusConnection::sessionBus();\n"
@@ -233,15 +219,15 @@ edit("    : QObject(parent)\n{\n    connect(Workspace::self(), &Workspace::windo
      "        const bool name = bus.registerService(QStringLiteral(\"org.deskdroid.LaunchFeedback\"));\n"
      "        qInfo(\"launch feedback: D-Bus %s\", path && name ? \"ready\" : qPrintable(bus.lastError().message()));\n"
      "    }\n"
-     "    connect(Workspace::self(), &Workspace::windowActivated,")
-edit("    auto requestedInterfaces = client->property(\"requestedInterfaces\").toStringList();\n",
-     "    { // DeskDroid: plasmashell, as add-to-kwin.py tells it\n"
+     "    connect(Workspace::self(), &Workspace::windowAdded, this, [this](Window *window) {\n        if (window->isActive()) {")
+edit("    Q_ASSERT(client);\n    // TODO: check whether user has interacted with any surface owned by the client instead\n",
+     "    { // DeskDroid: plasmashell is app_process here; the library QtHost started tells it\n"
      "        QFile cmdline(QStringLiteral(\"/proc/%1/cmdline\").arg(client->processId()));\n"
      "        if (cmdline.open(QIODevice::ReadOnly) && cmdline.readAll().split('\\0').contains(QByteArrayLiteral(\"libplasmashell.so\"))) {\n"
      "            return true;\n"
      "        }\n"
      "    }\n"
-     "    auto requestedInterfaces = client->property(\"requestedInterfaces\").toStringList();\n")
+     "    Q_ASSERT(client);\n    // TODO: check whether user has interacted with any surface owned by the client instead\n")
 edit("            qCDebug(KWIN_CORE) << \"Cannot grant a token to\" << window;\n",
      "            qInfo(\"launch feedback: no token for %s (pid %d): not the active window\", qPrintable(appId), surface && surface->client() ? int(surface->client()->processId()) : -1); // DeskDroid\n")
 # Each token in the log: for which app, and whether it shows feedback.
