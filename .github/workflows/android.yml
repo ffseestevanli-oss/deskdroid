@@ -54,7 +54,7 @@ jobs:
           "platforms;android-36"
       # The Venus server (native/virgl) builds with meson.
       - name: Install meson and ninja
-        run: pipx install meson==1.12.1 && pipx install ninja
+        run: pipx install meson==1.12.1 && pipx install ninja && pipx install cmake==3.31.10
       # Native desktop test, stage 2 (docs/native-plasma.md): Qt's prebuilt
       # Android libraries for the Qt demo. Test-only; nothing else uses Qt.
       - uses: actions/cache@v4

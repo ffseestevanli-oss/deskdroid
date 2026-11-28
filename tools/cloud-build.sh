@@ -30,7 +30,8 @@ apt-get install -y -q bison flex gperf gawk autoconf automake libtool libexpat1-
   gobject-introspection libglib2.0-dev librsvg2-dev librsvg2-bin libgtk-3-bin itstool sassc \
   hwdata patchelf zip zstd pipx gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user >/dev/null
 export PATH="$HOME/.local/bin:$PATH"
-for t in meson==1.12.1 ninja aqtinstall; do pipx install -q "$t" >/dev/null 2>&1 || true; done
+# KF 6.32 needs CMake 3.30 or newer (Ubuntu 24.04 has 3.28).
+for t in meson==1.12.1 ninja aqtinstall cmake==3.31.10; do pipx install -q "$t" >/dev/null 2>&1 || true; done
 # python3-gi and python3-cairo are built for the distribution's Python; a
 # newer python3 earlier on PATH can't import them.
 mkdir -p "$HOME/.cache/deskdroid/py"

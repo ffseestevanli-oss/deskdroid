@@ -157,7 +157,7 @@ build_wayland() {
 }
 
 build_wayland_protocols() {
-  local s; s="$(unpack https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.45/downloads/wayland-protocols-1.45.tar.xz wayland-protocols-1.45.tar.xz)"
+  local s; s="$(unpack https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.50/downloads/wayland-protocols-1.50.tar.xz wayland-protocols-1.50.tar.xz)"
   meson_cross "$s" -Dtests=false
 }
 
@@ -528,7 +528,8 @@ build_libcanberra() {
 # Plasma's Ocean sound theme (share/sounds/ocean), the default one.
 build_ocean_sound_theme() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/ocean-sound-theme-$PLASMA_VERSION.tar.xz" "ocean-sound-theme-$PLASMA_VERSION.tar.xz")"
-  cmake -S "$s" -B "$s/_build" -DCMAKE_INSTALL_PREFIX="$PREFIX" -DECM_DIR="$PREFIX/share/ECM/cmake"
+  cmake -S "$s" -B "$s/_build" -DCMAKE_INSTALL_PREFIX="$PREFIX" -DECM_DIR="$PREFIX/share/ECM/cmake" \
+    -DCMAKE_PREFIX_PATH="$QT_HOST_PATH"  # ECM 6.32 asks qtpaths (host Qt) for the install dirs
   cmake --install "$s/_build"
   test -e "$PREFIX/share/sounds/ocean/index.theme"
 }
@@ -582,7 +583,7 @@ build_qttools() {
 
 # ---- KDE Frameworks and Plasma libraries (stage 3c) ------------------------
 
-KF_VERSION=6.16.0
+KF_VERSION=6.32.0
 PLASMA_VERSION=6.4.5
 kf_src() { # <name>: a framework's source
   unpack "https://download.kde.org/stable/frameworks/${KF_VERSION%.*}/$1-$KF_VERSION.tar.xz" "$1-$KF_VERSION.tar.xz"
@@ -590,6 +591,8 @@ kf_src() { # <name>: a framework's source
 # kde_cmake <src> [options...]: a KDE project for Android, through Qt's
 # toolchain file, with build tools (kconfig_compiler...) from the host builds.
 kde_cmake() {
+  # Qt 6.10+ loads FooPrivate targets only when asked by name; Plasma 6.4 and
+  # some apps use them without asking (QT_FIND_PRIVATE_MODULES brings them back).
   # AUTORCC on plain add_library targets uses the host rcc's zstd, which this Qt
   # (built without zstd) can't read: undefined qt_resourceFeatureZstd.
   local src="$1"; shift
@@ -600,6 +603,7 @@ kde_cmake() {
     -DKF6_HOST_TOOLING="$HOSTPREFIX/lib/cmake" -DKF_IGNORE_PLATFORM_CHECK=ON \
     -DWayland_DATADIR="$HOSTPREFIX/share/wayland" -DWaylandProtocols_DATADIR="$PREFIX/share/wayland-protocols" \
     -DCMAKE_AUTORCC_OPTIONS=--no-zstd \
+    -DQT_FIND_PRIVATE_MODULES=ON \
     -DSKIP_APPSTREAM=ON -DBUILD_TESTING=OFF -DBUILD_QCH=OFF -DBUILD_PYTHON_BINDINGS=OFF -DBUILD_DESIGNERPLUGIN=OFF "$@"
   cmake --build "$src/_android" -j "$JOBS" ${KEEP_GOING:+-- -k 0}
   cmake --install "$src/_android"
@@ -803,6 +807,8 @@ build_kwin() {
   # No sound theme to play the system bell with.
   sed -i 's/^find_package(Canberra REQUIRED)/find_package(Canberra)/' "$s/CMakeLists.txt"
   sed -i 's/^add_subdirectory(systembell)/# add_subdirectory(systembell)/' "$s/src/plugins/CMakeLists.txt"
+  # Qt 6.12's QObject header no longer brings QVariant (fixed upstream in 6.6).
+  grep -q '#include <QVariant>' "$s/src/wayland/xdgsession_v1.h" || sed -i 's/^#include <QObject>$/#include <QObject>\n#include <QVariant>/' "$s/src/wayland/xdgsession_v1.h"
   # The software cursor is painted in screen pixels at its position in logical
   # ones, so at scale 1.5 it showed at two thirds of where the pointer was
   # (the scene's painter maps logical to screen pixels; the cursor's didn't).
@@ -866,7 +872,6 @@ build_kio() {
   sed -i 's|install(TARGETS kioworker DESTINATION ${KDE_INSTALL_LIBEXECDIR_KF})|install(TARGETS kioworker LIBRARY DESTINATION ${KDE_INSTALL_LIBDIR})|' "$s/src/kioworker/CMakeLists.txt"
   grep -q "kioworker LIBRARY DESTINATION" "$s/src/kioworker/CMakeLists.txt"
   python3 "$HERE/patches/kio/preview-plugins.py" "$s"
-  python3 "$HERE/patches/kio/fileitem-groups.py" "$s"
   python3 "$HERE/patches/kio/diroperator-path.py" "$s"
   python3 "$HERE/patches/kio/file-shared-storage.py" "$s"
   python3 "$HERE/patches/kio/launch-feedback.py" "$s"
@@ -1002,24 +1007,23 @@ build_breeze_gtk() {
 }
 inputs_breeze_gtk() { cat "$HERE/shell/ddparty/color-schemes/DDParty.colors"; }
 build_breeze_icons() {
-  local s d; s="$(kf_src breeze-icons)"; d="$(mktemp -d)"
-  sed -i -E 's/^add_subdirectory\((autotests|src)\)/# &/' "$s/CMakeLists.txt"
-  ! grep -qE '^add_subdirectory\(src\)' "$s/CMakeLists.txt"
-  perl -0pi -e 's/install\(EXPORT KF6BreezeIconsTargets.*?\)\n//s or die "breeze-icons export"' "$s/CMakeLists.txt"
-  perl -0pi -e 's/\n\s*foreach \(icon_file \$\{BREEZE_LIGHT_ICONS\}\).*?endforeach\(\)//s or die "breeze-dark fallback copies"' "$s/icons-dark/CMakeLists.txt"
-  kde_cmake "$s" -DWITH_ICON_GENERATION=OFF
-  cat > "$d/CMakeLists.txt" <<EOF2
-cmake_minimum_required(VERSION 3.16)
-project(breeze_icons_host_tools CXX)
-find_package(Qt6 REQUIRED COMPONENTS Core)
-add_executable(generate-symbolic-dark "$s/src/tools/generate-symbolic-dark.cpp")
-target_link_libraries(generate-symbolic-dark Qt6::Core)
-EOF2
-  cmake -S "$d" -B "$d/_host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_HOST_PATH"
-  cmake --build "$d/_host"
-  "$d/_host/generate-symbolic-dark" "$s/icons" "$d/dark"
-  find "$d/dark" -xtype l -delete
-  cp -a "$d/dark/." "$PREFIX/share/icons/breeze-dark/"
+  # KF 6.32: icons only (no library), built for the host with its own tools
+  # (generate-symbolic-dark makes the dark theme's recoloured symbolic icons).
+  local s; s="$(kf_src breeze-icons)"
+  sed -i -E 's/^add_subdirectory\(autotests\)/# &/' "$s/CMakeLists.txt"
+  # Qt Gui is for the library only (the host Qt's needs OpenGL headers).
+  sed -i 's/^\(find_package(Qt6 .* COMPONENTS Core\) Gui)$/\1)/' "$s/CMakeLists.txt"
+  grep -q 'REQUIRED COMPONENTS Core)$' "$s/CMakeLists.txt"
+  # breeze-dark inherits breeze: no copies of every light icon in it.
+  perl -0pi -e 's/\n\s*install\(DIRECTORY \$\{breeze_icon_dirs\} DESTINATION \$\{BREEZE_DARK_INSTALL_DIR\}\)//s or die "breeze-dark fallback copies"' "$s/icons/CMakeLists.txt"
+  cmake -S "$s" -B "$s/_host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_HOST_PATH" \
+    -DECM_DIR="$PREFIX/share/ECM/cmake" -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DWITH_ICON_GENERATION=OFF -DWITH_ICONS_LIBRARY=OFF -DBUILD_TESTING=OFF
+  cmake --build "$s/_host"
+  # Only the icons library's resource would run it; run it before installing.
+  "$(find "$s/_host" -type f -name generate-symbolic-dark -perm -u+x | head -1)" "$s/icons" "$s/_host/breeze/icons-dark"
+  cmake --install "$s/_host"
+  find "$PREFIX/share/icons/breeze-dark" -xtype l -delete
   test -e "$PREFIX/share/icons/breeze/index.theme"
   test -e "$PREFIX/share/icons/breeze-dark/index.theme"
   test -n "$(find "$PREFIX/share/icons/breeze-dark/places" -name 'folder*.svg' | head -1)"
@@ -1047,7 +1051,7 @@ EOF2
 
 # ---- Apps (stage 5) -----------------------------------------------------------
 
-GEAR_VERSION=25.08.2
+GEAR_VERSION=26.08.3
 # Dolphin, as a library QtHost starts (apps/as-library.py), like plasmashell.
 build_dolphin() {
   local s; s="$(unpack "https://download.kde.org/stable/release-service/$GEAR_VERSION/src/dolphin-$GEAR_VERSION.tar.xz" "dolphin-$GEAR_VERSION.tar.xz")"
@@ -1218,7 +1222,9 @@ build_taglib() {
 # music files show their cover art (audiothumbnail).
 build_kio_extras() {
   local s; s="$(unpack "https://download.kde.org/stable/release-service/$GEAR_VERSION/src/kio-extras-$GEAR_VERSION.tar.xz" "kio-extras-$GEAR_VERSION.tar.xz")"
-  perl -0pi -e 's/\n    DNSSD\n/\n/ or die "dnssd"; s/find_package\(QCoro6 REQUIRED COMPONENTS Core\)\nqcoro_enable_coroutines\(\)\n// or die "qcoro"; s/^add_subdirectory\(kcms\)\n.*?(?=^if\(BUILD_DOC\)\n    add_subdirectory\(doc\))/add_subdirectory(thumbnail)\n\n/ms or die "subdirs"' "$s/CMakeLists.txt"
+  # Only the thumbnail worker and its thumbnailers (Gear 26.08: DNSSD and QCoro are only asked for by
+  # the workers left out here).
+  perl -0pi -e 's/^if\(BUILD_KCMS\)\n.*?(?=^configure_file \(config-runtime\.h\.cmake)/add_subdirectory(thumbnail)\n\n/ms or die "subdirs"' "$s/CMakeLists.txt"
   # The worker draws offscreen, a Qt platform this build leaves out on
   # Android: it keeps the app's Wayland one (it makes no windows).
   perl -0pi -e 's/^(    qputenv\("QT_QPA_PLATFORM", "offscreen"\);)$/#ifndef Q_OS_ANDROID\n$1\n#endif/m or die "offscreen"' "$s/thumbnail/thumbnail.cpp"
@@ -1236,7 +1242,7 @@ for f in pathlib.Path(sys.argv[1]).glob("*thumbnail.json"):
 PY
   grep -q '"Id": "imagethumbnail"' "$s/thumbnail/imagethumbnail.json"
   # Comic books need KArchive's 7-Zip, built without here.
-  perl -0pi -e 's/^add_library\(comicbookthumbnail .*?^install\(TARGETS comicbookthumbnail [^\n]*\n//ms or die "comic"' "$s/thumbnail/CMakeLists.txt"
+  perl -0pi -e 's/^kcoreaddons_add_plugin\(comicbookthumbnail\n.*?^target_link_libraries\(comicbookthumbnail\n.*?\)\n//ms or die "comic"' "$s/thumbnail/CMakeLists.txt"
   unandroid "$s"
   KEEP_GOING=1 kde_cmake "$s" -DWITHOUT_X11=ON -DBUILD_DOC=OFF -DUSE_DBUS=ON -DBUILD_ACTIVITIES=OFF
   test -e "$PREFIX/plugins/kf6/kio/thumbnail.so"
@@ -1282,6 +1288,9 @@ build_kwrite() {
   # sessions and split views. Its target is kate-bin, named kate.
   perl -0pi -e 's/^add_executable\(kate-bin\n/add_executable(kate-bin)\ntarget_sources(kate-bin PRIVATE\n/m or die "kate-bin"' "$s/apps/kate/CMakeLists.txt"
   python3 "$HERE/apps/as-library.py" "$s" apps/kate/CMakeLists.txt kate-bin apps/kate/main.cpp
+  # Wayland only: no X11 startup handling (it wants Qt's private X11 header).
+  grep -rl --include=main.cpp '^#define HAVE_X11 __has_include(<KX11Extras>)' "$s/apps" | xargs -r sed -i 's/^#define HAVE_X11 __has_include(<KX11Extras>)$/#define HAVE_X11 0/'
+  ! grep -rq --include=main.cpp '^#define HAVE_X11 __has_include' "$s/apps"
   unandroid "$s"
   KEEP_GOING=1 kde_cmake "$s" -DBUILD_addons=OFF -DBUILD_doc=OFF -DENABLE_PCH=OFF -DUSE_DBUS=ON \
     -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__"
@@ -1371,7 +1380,7 @@ build_konsole() {
   sed -i 's|QStringLiteral("/bin/sh")};|QStringLiteral("/system/bin/sh")};|' "$s/src/session/Session.cpp"
   grep -q '"/system/bin/sh"' "$s/src/session/Session.cpp"
   unandroid "$s"
-  KEEP_GOING=1 kde_cmake "$s" -DWITH_X11=OFF -DUSE_DBUS=ON -DENABLE_PLUGIN_SSHMANAGER=OFF -DENABLE_PLUGIN_QUICKCOMMANDS=OFF \
+  KEEP_GOING=1 kde_cmake "$s" -DWITH_X11=OFF -DUSE_DBUS=ON -DENABLE_PLUGIN_SSHMANAGER=OFF -DWITH_LIBSSH=OFF -DENABLE_PLUGIN_QUICKCOMMANDS=OFF \
     -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__"
   test -e "$PREFIX/lib/libkonsole.so"
 }
@@ -1632,7 +1641,15 @@ build_qcoro() {
   test -e "$PREFIX/lib/libQCoro6DBus.so"
 }
 # Sharing menus (KDE apps' Share actions).
-build_purpose() { kf purpose; }
+build_purpose() {
+  # KF 6.32: its QR code plugin needs Prison (not built here); share without it.
+  local s; s="$(kf_src purpose)"
+  sed -i 's/^ecm_find_qmlmodule(org.kde.prison REQUIRED)$//' "$s/CMakeLists.txt"
+  sed -i 's/^\( *\)add_subdirectory(barcode)/\1# add_subdirectory(barcode)/' "$s/src/plugins/CMakeLists.txt"
+  ! grep -q 'org.kde.prison' "$s/CMakeLists.txt"
+  unandroid "$s"
+  kde_cmake "$s" -DWITH_X11=OFF -DUSE_DBUS=ON
+}
 # The library only (Script-Fu calls GIMP through it); no typelibs, which
 # would mean running Android programs on the build machine.
 build_gobject_introspection() {
@@ -1754,7 +1771,7 @@ build_plasma_activities_stats() {
   unandroid "$s"
   kde_cmake "$s"
 }
-KIRIGAMI_ADDONS_VERSION=1.9.0
+KIRIGAMI_ADDONS_VERSION=1.16.1
 build_kirigami_addons() {
   local s; s="$(unpack "https://download.kde.org/stable/kirigami-addons/kirigami-addons-$KIRIGAMI_ADDONS_VERSION.tar.xz" "kirigami-addons-$KIRIGAMI_ADDONS_VERSION.tar.xz")"
   unandroid "$s"

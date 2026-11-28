@@ -51,8 +51,8 @@ edit("#if HAVE_WAYLAND\n    if (KWindowSystem::isPlatformWayland()) {\n",
      "    }\n"
      "#if HAVE_WAYLAND\n    if (KWindowSystem::isPlatformWayland()) {\n")
 
-edit("                        if (tokenSerial == launchedSerial) {\n",
-     "                        if (tokenSerial == launchedSerial) {\n"
-     "                            qInfo(\"launch feedback: token '%s'\", qPrintable(token)); // DeskDroid\n")
+edit("                m_xdgActivationTokenFuture.then(this, [this](const QString &token) {\n",
+     "                m_xdgActivationTokenFuture.then(this, [this](const QString &token) {\n"
+     "                    qInfo(\"launch feedback: token '%s'\", qPrintable(token)); // DeskDroid\n")
 
 open(p, "w").write(t)
