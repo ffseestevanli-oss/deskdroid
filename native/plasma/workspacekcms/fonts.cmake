@@ -12,3 +12,5 @@ kconfig_add_kcfg_files(kcm_fonts fontssettings.kcfgc fontsaasettingsbase.kcfgc G
 target_link_libraries(kcm_fonts PRIVATE Qt::DBus Qt::Quick Qt::Xml KF6::I18n KF6::WindowSystem KF6::KCMUtils
     KF6::KCMUtilsQuick Fontconfig::Fontconfig)
 install(FILES fontssettings.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
+# Its save() starts plasma-setup-xwayland, which isn't here (no XWayland).
+target_compile_definitions(kcm_fonts PRIVATE CMAKE_INSTALL_FULL_LIBEXECDIR="${CMAKE_INSTALL_FULL_LIBEXECDIR}")

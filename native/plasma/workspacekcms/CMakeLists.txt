@@ -72,13 +72,11 @@ add_subdirectory(${WORKSPACE_SRC}/kcms/fonts fonts)
 add_subdirectory(${WORKSPACE_SRC}/kcms/cursortheme cursortheme)
 # Wallpaper: the desktop's wallpaper, set in plasmashell over D-Bus.
 # Its DefaultWallpaper is a static library in wallpapers/ (Plasma 6.8), built
-# here on its own. libkworkspace doesn't install config-outputorder.h, which
-# its installed outputorderwatcher.h includes.
+# here on its own.
 add_library(plasma_defaultwallpaper STATIC ${WORKSPACE_SRC}/wallpapers/defaultwallpaper.cpp)
 set_property(TARGET plasma_defaultwallpaper PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_include_directories(plasma_defaultwallpaper PUBLIC ${WORKSPACE_SRC}/wallpapers)
 target_link_libraries(plasma_defaultwallpaper PUBLIC KF6::Package PRIVATE KF6::ConfigCore Plasma::Plasma)
-configure_file(${WORKSPACE_SRC}/libkworkspace/config-outputorder.h.cmake ${CMAKE_CURRENT_BINARY_DIR}/config-outputorder.h)
 add_subdirectory(${WORKSPACE_SRC}/kcms/wallpaper wallpaper)
 # System Sounds: the sound theme for notifications (libcanberra, as KNotifications).
 add_subdirectory(${WORKSPACE_SRC}/kcms/soundtheme soundtheme)
