@@ -59,6 +59,7 @@ find_package(PlasmaActivities ${PROJECT_DEP_VERSION} REQUIRED)
 find_package(LayerShellQt ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
 find_package(KNightTime ${PROJECT_DEP_VERSION} CONFIG REQUIRED) # the Image wallpaper's day/night variants
 find_package(PlasmaWaylandProtocols 1.23.0 REQUIRED)
+find_package(KWinDBusInterface CONFIG REQUIRED) # the panel's keyboard-layout module (KWin's virtual keyboard)
 find_package(Wayland REQUIRED COMPONENTS Client)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DBus dbus-1 REQUIRED IMPORTED_TARGET) # the task manager's D-Bus QML module
@@ -125,6 +126,9 @@ add_subdirectory(applets/kicker)
 add_subdirectory(components/trianglemousefilter)
 # The desktop containment's widget layout (org.kde.desktopcontainment).
 add_subdirectory(components/containmentlayoutmanager)
+# The panel (Panel.qml, 6.8) moves off a bottom edge the on-screen keyboard
+# covers: org.kde.plasma.workspace.keyboardlayout.
+add_subdirectory(components/keyboardlayout)
 # End Session: KDE's logout screen (an app, ksmserver-logout-greeter), the
 # Breeze look-and-feel package whose Logout.qml it shows, and the QML
 # modules that imports.

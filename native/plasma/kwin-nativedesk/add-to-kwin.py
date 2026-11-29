@@ -360,3 +360,11 @@ edit("src/CMakeLists.txt", "add_executable(kwin_wayland main_wayland.cpp)",
 edit(m, "int main(int argc, char *argv[])", "int kwinMain(int argc, char *argv[])")
 p = kwin / m
 p.write_text(p.read_text() + "\n" + (here / "qthost_entry.cpp").read_text())
+
+# KWin 6.8's blur shaders call texture2D, which GLSL ES 3.00 doesn't have
+# (Mesa lets it pass; PowerVR's compiler doesn't, and blur goes away).
+edit("src/opengl/glshader.cpp",
+     '            ret.append("precision highp sampler3D;\\n");\n        } else {\n',
+     '            ret.append("precision highp sampler3D;\\n");\n'
+     '            ret.append("#define texture2D texture\\n"); // DeskDroid\n'
+     '        } else {\n')
