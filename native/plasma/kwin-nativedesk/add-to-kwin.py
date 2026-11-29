@@ -368,3 +368,18 @@ edit("src/opengl/glshader.cpp",
      '            ret.append("precision highp sampler3D;\\n");\n'
      '            ret.append("#define texture2D texture\\n"); // DeskDroid\n'
      '        } else {\n')
+
+# Android's EGL imports no dma-bufs, so the render device has no formats for
+# linux-dmabuf: KWin then fails to make the empty format table, sends clients
+# a bad fd for it, and drops every client that binds the global (Firefox,
+# Etherium: "format_table: dup failed"). No formats, no linux-dmabuf global;
+# apps hand KWin GPU buffers through deskdroid_ahb_v1.
+edit("src/opengl/eglbackend.cpp",
+     "    LinuxDmaBufV1ClientBufferIntegration *dmabuf = waylandServer()->linuxDmabuf();\n"
+     "    dmabuf->setRenderBackend(this);\n",
+     "    if (std::all_of(m_tranches.cbegin(), m_tranches.cend(), [](const auto &t) { return t.formatTable.isEmpty(); })) {\n"
+     "        qInfo(\"nativedesk: no dma-buf formats, no linux-dmabuf for apps\"); // DeskDroid\n"
+     "        return;\n"
+     "    }\n"
+     "    LinuxDmaBufV1ClientBufferIntegration *dmabuf = waylandServer()->linuxDmabuf();\n"
+     "    dmabuf->setRenderBackend(this);\n")

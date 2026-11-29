@@ -1179,6 +1179,14 @@ build_software() {
   test -e "$PREFIX/lib/libsoftware.so" && test -e "$PREFIX/share/mime/packages/deskdroid-adpk.xml"
 }
 inputs_software() { cat "$HERE"/software/*.* "$HERE"/software/qml/* "$HERE"/steamassistant/qml/* "$HERE"/kwin-nativedesk/qthost_entry.cpp; }
+# Milou's QML module (org.kde.milou): KWin's Overview searches with it, and
+# without it the Overview doesn't load. Not its search applet.
+build_milou() {
+  local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/milou-$PLASMA_VERSION.tar.xz" "milou-$PLASMA_VERSION.tar.xz")"
+  sed -i 's/^add_subdirectory(plasmoid)$/# add_subdirectory(plasmoid)/' "$s/CMakeLists.txt"
+  kde_cmake "$s"
+  test -e "$PREFIX/qml/org/kde/milou/qmldir" || test -e "$PREFIX/lib/qml/org/kde/milou/qmldir"
+}
 # Union (Plasma 6.8's style engine): Application Style lists its styles, so
 # plasma-workspace needs the library. Just the library: its styles' CSS input
 # needs a Rust CSS parser, and nothing here draws with it yet.
@@ -1928,7 +1936,7 @@ ALL=(expat libffi wayland wayland_protocols xkbcommon dbus epoxy lcms2 libdrm vu
      kdecoration kwayland kiconthemes breeze kholidays knighttime
      kcodecs kitemviews kcompletion kbookmarks kconfigwidgets knotifications kjobwidgets solid openssl qtbase_ssl qt_toolchain_scanner kio kglobalacceld kwin
      kxmlgui kstatusnotifieritem plasma_activities libplasma layer_shell_qt kitemmodels kdeclarative kcmutils kcmutils_host kunitconversion plasma5support
-     sonnet ktextwidgets kparts attica syndication knewstuff aurorae krunner plasma_activities_stats kirigami_addons qqc2_desktop_style plasma_integration plasmashell plasma_desktop_packages plasma_desktop_applets plasma_desktop_folder plasma_desktop_taskmanager mime_stubs app_menu kfilemetadata breeze_icons dolphin
+     sonnet ktextwidgets kparts attica syndication knewstuff aurorae krunner milou plasma_activities_stats kirigami_addons qqc2_desktop_style plasma_integration plasmashell plasma_desktop_packages plasma_desktop_applets plasma_desktop_folder plasma_desktop_taskmanager mime_stubs app_menu kfilemetadata breeze_icons dolphin
      syntax_highlighting taglib kio_extras ffmpegthumbs ktexteditor kwrite libjpeg_turbo libpng exiv2 gwenview gmp mpfr mpc kcalc icu kpty knotifyconfig konsole
      pcre2 glib pixman fribidi harfbuzz cairo pango gdk_pixbuf atk gtk3 breeze_gtk
      xz bzip2 libtiff libxml2 json_glib babl gegl gexiv2 json_c libmypaint mypaint_brushes libcroco librsvg libarchive
