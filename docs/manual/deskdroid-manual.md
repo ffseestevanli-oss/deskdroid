@@ -317,7 +317,15 @@ From build 1135, DeskDroid has an on-screen gamepad for games that want a keyboa
 
 The **joystick** on the left holds W, A, S and D (or the arrow keys) like fingers on a keyboard. Push past its edge, or double-tap it, to hold Shift or Ctrl to run. **Buttons** hold their keys while your finger stays on them. The rest of the screen is the **mouse**: in shooters and first-person games, dragging there turns the camera and a tap fires; in other games, a tap clicks where your finger is.
 
-The bar at the top has **ESC** and other quick keys, the preset's name (tap it to switch presets), a **keyboard** button, **hide**, and **edit**. In edit mode, drag any control to where your thumbs like it. Each preset remembers its own layout, and **Reset layout** puts it back.
+The bar at the top has **ESC** and other quick keys, the preset's name (tap it to switch presets), a **keyboard** button, **hide**, and **edit**. In edit mode, drag any control to where your thumbs like it. Each preset remembers its own layout.
+
+From build 1146 you can change the keys too. In edit mode:
+
+- **＋ Add key** adds a button for any key: letters, numbers, Enter, Space, Shift, Ctrl, Alt, the arrows, F1 to F12, symbols, or a mouse button or the wheel. It appears in the middle of the screen; drag it into place.
+- **Tap a control** to change its key, its label, its size or shape, whether it's held while touched or tapped on and off, or to remove it.
+- **The preset's options** (the preset's name in the top bar) has **Reset to default**, which puts a built-in preset's keys and layout back the way they came, and **Reset layout only**, which keeps your keys and moves the controls back.
+
+To make a preset of your own, tap the preset's name and pick **＋ New preset**. Start from nothing (pick a joystick: WASD, WASD with Shift to run, the arrow keys, or none, and whether the rest of the screen turns the camera or taps where you touch) or from a copy of the preset you're using. Your presets are marked *(yours)* in the list, and their options can also rename them, change the joystick, or delete them.
 
 | Preset | Made for |
 |---|---|
@@ -326,6 +334,7 @@ The bar at the top has **ESC** and other quick keys, the preset's name (tap it t
 | Minecraft | Sprint, sneak (stays on until tapped again), inventory, drop, swap hands, hotbar, chat, change view |
 | SuperTuxKart | Steer with the stick, gas and brake buttons, fire, nitro, drift, look back, rescue |
 | ReTux | Move, jump, action (grab, throw, run), sneak, menu and pause |
+| Bonk! | Fly the 3D view, hold G, S or R to grab, size or rotate, a G key and Enter, copy, axis lock, keep ratio, undo and redo, the tools 1 to 6 |
 
 ### Windows games with Wine
 
