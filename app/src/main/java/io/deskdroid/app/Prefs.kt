@@ -109,6 +109,9 @@ object Prefs {
     /** Two-finger scrolling as a mouse wheel (vertical, by lines; default) or a touchpad's (any direction, smooth). */
     /** A real mouse is captured: the desktop gets its movement, Android's cursor hides. */
     fun mouseCapture(c: Context) = prefs(c).getBoolean("mouse_capture", true)
+    /** The touchpad overlay in Touchpad mode (DD menu › Touchpad overlay, TouchpadOverlay.kt). */
+    fun touchpadOverlay(c: Context) = prefs(c).getBoolean("touchpad_overlay", true)
+    fun setTouchpadOverlay(c: Context, on: Boolean) = prefs(c).edit().putBoolean("touchpad_overlay", on).apply()
     fun setMouseCapture(c: Context, on: Boolean) = prefs(c).edit().putBoolean("mouse_capture", on).apply()
 
     /** While the desktop is on a monitor, Android's desktop mode and DeX are kept off it (MonitorGuard, the desktop helper). */

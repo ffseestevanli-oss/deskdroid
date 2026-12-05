@@ -927,6 +927,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
             addView(stats, FrameLayout.LayoutParams(-2, -2))
             buildBarGlass().forEach { addView(it) }
+            addView(padOverlay, FrameLayout.LayoutParams(-1, -1))
             addView(gameOverlay, FrameLayout.LayoutParams(-1, -1))
             addView(buildAppDrawer(), FrameLayout.LayoutParams(-1, -1))
             addView(buildMenu(), FrameLayout.LayoutParams(-1, -1))
@@ -1041,6 +1042,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     /** This window shows the desktop now; on a monitor, the phone becomes its touchpad. */
     private fun tookSurface() {
         NativeDesk.owner = java.lang.ref.WeakReference(this)
+        main.post { refreshPadOverlay() }
         SleepMode.soundCycles(applicationContext) // on screen again: what players ask for
         // A new screen size: the pointer starts again in the middle.
         NativeDesk.cursorX = -1f; NativeDesk.cursorY = -1f
@@ -2442,6 +2444,68 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         touchpad.release()
         windowDrag.release()
         NativeDesk.releaseAll()
+        padOverlay.held = 0; padFingers.clear()
+        refreshPadOverlay()
+    }
+
+    // ---- The touchpad overlay (TouchpadOverlay.kt): in Touchpad mode, a pad
+    // across the bottom of the screen; above it the finger touches the desktop
+    // directly. Off in Direct touch, on a monitor (the phone is all touchpad
+    // there), under the game controls, and with DD menu › Touchpad overlay › Hide.
+    private val padOverlay by lazy { TouchpadOverlay(this) }
+    private val padFingers = HashMap<Int, android.graphics.PointF>() // fingers on the pad while a pad button is held
+    private var padButtonFinger = -1
+
+    fun refreshPadOverlay() {
+        val show = started && !external && Prefs.touchpadOverlay(this) && Prefs.touchMode(this) != "direct" && !gameOverlay.active
+        val v = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        if (padOverlay.visibility == v) return
+        padOverlay.visibility = v
+        if (!show) releasePadButton()
+        AppLog.i("Touchpad overlay: ${if (show) "shown" else "hidden"}")
+    }
+
+    private fun releasePadButton() {
+        if (padOverlay.held != 0) touchpad.buttons(0)
+        padOverlay.held = 0
+        padFingers.clear()
+    }
+
+    /** Where a touch landing at (rawX, rawY) belongs, with the overlay up: the pad, its buttons, or the desktop directly. */
+    private fun padRoute(e: MotionEvent, mode: String): String {
+        if (padOverlay.visibility != android.view.View.VISIBLE) return mode
+        val at = IntArray(2); padOverlay.getLocationOnScreen(at)
+        return when (padOverlay.at(e.rawX - at[0], e.rawY - at[1])) {
+            TouchpadOverlay.PAD -> mode
+            TouchpadOverlay.LEFT -> "padleft"
+            TouchpadOverlay.RIGHT -> "padright"
+            else -> "direct"
+        }
+    }
+
+    /** A touch that started on one of the pad's buttons: the button held until it lifts; other fingers move the pointer meanwhile (a drag). */
+    private fun padButton(e: MotionEvent, button: Int) {
+        val w = surfaceView.width.toFloat(); val h = surfaceView.height.toFloat()
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { padFingers.clear(); padButtonFinger = e.getPointerId(0); padOverlay.held = button; touchpad.buttons(button) }
+            MotionEvent.ACTION_POINTER_DOWN -> e.actionIndex.let { padFingers[e.getPointerId(it)] = android.graphics.PointF(e.getX(it), e.getY(it)) }
+            MotionEvent.ACTION_MOVE -> for ((id, last) in padFingers) {
+                val i = e.findPointerIndex(id); if (i < 0) continue
+                val dx = e.getX(i) - last.x; val dy = e.getY(i) - last.y
+                last.set(e.getX(i), e.getY(i))
+                val (x, y) = touchpad.position() ?: Pair(w / 2, h / 2)
+                val nx = (x + dx * Touchpad.SPEED).coerceIn(0f, w - 1); val ny = (y + dy * Touchpad.SPEED).coerceIn(0f, h - 1)
+                touchpad.moveTo(nx, ny)
+                NativeDesk.nativePointer(nx, ny, padOverlay.held)
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val id = e.getPointerId(e.actionIndex)
+                padFingers.remove(id)
+                // The button's own finger lifted first: let go, the others just stop.
+                if (id == padButtonFinger) releasePadButton()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> releasePadButton()
+        }
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -2451,11 +2515,14 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             gestureMode = Prefs.touchMode(this)
             if (lastGestureMode.isNotEmpty() && lastGestureMode != gestureMode) inputModeChanged()
             lastGestureMode = gestureMode
+            if (e.actionMasked == MotionEvent.ACTION_DOWN && gestureMode != "direct") gestureMode = padRoute(e, gestureMode)
         }
         val mode = gestureMode
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) gestureMode = ""
         when {
             e.isFromSource(InputDevice.SOURCE_MOUSE) -> mouse(e)
+            mode == "padleft" -> padButton(e, 1)
+            mode == "padright" -> padButton(e, 2)
             // A Move/Resize window gesture's drag (direct touch: where the finger is).
             mode == "direct" && windowDrag.onTouch(e) -> {}
             // Direct touch: the fingers themselves, to KDE (NativeTouch).
@@ -2502,7 +2569,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // Keys held when the keyboard moves elsewhere would otherwise stay down in the desktop.
-        if (!hasFocus) { NativeDesk.releaseKeys(); gameOverlay.releaseAll() }
+        if (!hasFocus) { NativeDesk.releaseKeys(); gameOverlay.releaseAll(); releasePadButton() }
         // Android shows its clipboard to focused windows only: a copy made in another app meanwhile.
         if (hasFocus && NativeDesk.running) SharedClipboard.focused()
         // The monitor's window took the focus: the mouse is the desktop's
@@ -2802,6 +2869,12 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     Prefs.setTouchMode(this, Prefs.TOUCH_MODES[i])
                     inputModeChanged()
                 }.view),
+            section("Touchpad overlay",
+                io.deskdroid.app.ui.Segmented(ui, listOf("Show", "Hide"),
+                    if (Prefs.touchpadOverlay(this)) 0 else 1) { i ->
+                    Prefs.setTouchpadOverlay(this, i == 0)
+                    refreshPadOverlay()
+                }.view),
             section("Scroll behavior",
                 io.deskdroid.app.ui.Segmented(ui, listOf("Wheel", "Touchpad"),
                     if (Prefs.scrollWheel(this)) 0 else 1) { i ->
@@ -2883,7 +2956,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val actions = listOfNotNull(
             ui.tile("Apps", P.PURPLE) { showAppDrawer(page = 0) }.takeIf { Gestures.switch(Gestures.APP_DRAWER_ON) },
             ui.tile("Keyboard", P.CYAN) { showMenu(false); toggleKeyboard() },
-            ui.tile("Game controls", P.PINK) { showMenu(false); if (started) gameOverlay.show() },
+            ui.tile("Game controls", P.PINK) { showMenu(false); if (started) { gameOverlay.show(); refreshPadOverlay() } },
             // Agora, the desktop's own Software app (the phone-side store had fallen behind it).
             ui.tile("Agora (Software)", P.GREEN) { showMenu(false); NativeDesk.openAgora(this@NativeDeskActivity) },
         )
@@ -3048,7 +3121,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private val gameOverlay by lazy {
         GameOverlay(this, object : GameOverlay.Actions {
             override fun keyboard() = toggleKeyboard()
-            override fun hidden() {}
+            override fun hidden() { refreshPadOverlay() }
             override fun deskOrigin(): Pair<Float, Float> {
                 val at = IntArray(2); surfaceView.getLocationInWindow(at)
                 return Pair(at[0].toFloat(), at[1].toFloat())
@@ -3116,6 +3189,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (up == 2) {
                 thumbs = 3
                 gameOverlay.show()
+                refreshPadOverlay()
                 surfaceView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             }
         }
@@ -3162,6 +3236,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }
         val act = e.actionMasked
         if (act == MotionEvent.ACTION_DOWN) {
+            refreshPadOverlay()
             NativeDesk.touched = -1 // KWin says what this finger lands on (onTouched)
             main.removeCallbacks(releaseHeld)
             main.removeCallbacks(threeHold)

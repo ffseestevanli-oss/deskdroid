@@ -1,0 +1,104 @@
+package io.deskdroid.app
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.view.View
+import io.deskdroid.app.ui.Party as P
+
+/**
+ * The touchpad overlay (Touchpad mode, DD menu › Touchpad overlay): a
+ * see-through pad across the bottom of the phone's screen, like a laptop's,
+ * with a left and a right button along its lower edge. A touch that starts
+ * on the pad moves the pointer the way the whole screen does in Touchpad
+ * mode (taps click, two fingers scroll); one that starts on a button holds
+ * that mouse button while the finger stays (another finger on the pad then
+ * drags); one that starts above the pad touches the desktop directly, where
+ * the finger is, as in Direct touch. The view only draws: the activity
+ * routes the touches (NativeDeskActivity.onTouchEvent), asking where (at).
+ */
+class TouchpadOverlay(c: Context) : View(c) {
+    companion object {
+        const val PAD = 1
+        const val LEFT = 2
+        const val RIGHT = 3
+    }
+
+    private val d = c.resources.displayMetrics.density
+    private val pad = RectF()
+    private val left = RectF()
+    private val right = RectF()
+    /** The mouse button held from the pad's own buttons (1 left, 2 right), lit while held. */
+    var held = 0
+        set(v) { if (field != v) { field = v; invalidate() } }
+
+    init {
+        visibility = GONE
+        setWillNotDraw(false)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        val portrait = h >= w
+        // Portrait: nearly the full width, a third of the height; landscape:
+        // half the width in the middle, so both thumbs reach the desktop too.
+        val pw = if (portrait) w - 24 * d else w * 0.46f
+        val ph = if (portrait) h * 0.30f else h * 0.44f
+        // Clear of the desktop's own panel (the taskbar) along the bottom.
+        val bottom = h - maxOf(56 * d, h * 0.055f)
+        pad.set((w - pw) / 2, bottom - ph, (w + pw) / 2, bottom)
+        val bh = minOf(52 * d, ph * 0.26f)
+        left.set(pad.left, pad.bottom - bh, pad.centerX(), pad.bottom)
+        right.set(pad.centerX(), pad.bottom - bh, pad.right, pad.bottom)
+    }
+
+    /** What (x, y), in this view's pixels, is on: PAD, LEFT, RIGHT, or 0 (above it, the desktop itself). */
+    fun at(x: Float, y: Float): Int = when {
+        left.contains(x, y) -> LEFT
+        right.contains(x, y) -> RIGHT
+        pad.contains(x, y) -> PAD
+        else -> 0
+    }
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val grid = Paint().apply { color = 0x12FFFFFF; strokeWidth = 1f }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+
+    override fun onDraw(c: Canvas) {
+        if (pad.isEmpty) return
+        val r = 18 * d
+        // Dark glass with a faint purple glow, like the phone's touchpad screen.
+        fill.shader = LinearGradient(0f, pad.top, 0f, pad.bottom, 0x59201A30, 0x6610101A, Shader.TileMode.CLAMP)
+        c.drawRoundRect(pad, r, r, fill)
+        fill.shader = null
+        c.save()
+        c.clipRect(pad.left + r / 2, pad.top + 1, pad.right - r / 2, left.top)
+        val step = 24 * d
+        var x = pad.left + step
+        while (x < pad.right) { c.drawLine(x, pad.top, x, left.top, grid); x += step }
+        var y = pad.top + step
+        while (y < left.top) { c.drawLine(pad.left, y, pad.right, y, grid); y += step }
+        c.restore()
+        // The buttons: lit while held.
+        for ((rect, b) in listOf(left to 1, right to 2)) {
+            if (held == b) {
+                fill.color = 0x40FF4FD8
+                c.save(); c.clipRect(rect); c.drawRoundRect(pad, r, r, fill); c.restore()
+            }
+        }
+        stroke.color = 0x33FFFFFF; stroke.strokeWidth = d
+        c.drawLine(pad.left + r / 2, left.top, pad.right - r / 2, left.top, stroke)
+        c.drawLine(pad.centerX(), left.top + 8 * d, pad.centerX(), left.bottom - 8 * d, stroke)
+        stroke.color = 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
+        c.drawRoundRect(pad, r, r, stroke)
+        label.textSize = 11 * d
+        label.typeface = P.orbitron(context, 700)
+        for ((rect, b) in listOf(left to 1, right to 2)) {
+            label.color = if (held == b) P.PINK else 0x99FFFFFF.toInt()
+            c.drawText(if (b == 1) "L" else "R", rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)
+        }
+    }
+}
