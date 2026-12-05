@@ -199,6 +199,8 @@ steam_tool() {
       say "Steam removed (FEX-Emu and the x86 system stay)" ;;
     purge)
       fex_stop
+      # Read-only folders (var/lib/xkb, set below) would keep their files.
+      chmod -R u+rwX "$X86/rootfs" "$X86/rootfs.new" 2>/dev/null
       rm -rf "$STEAMDIR" "$HOME/.steam" "$X86/fex" "$X86/rootfs" "$RUN" "$X86/fex.new" "$X86/rootfs.new" \
         "$X86/ready" "$X86/install.state" "$X86/install.log" "$HOME/.local/share/deskdroid-wine" \
         "$HOME/.config/deskdroid-steam-assistant.conf"

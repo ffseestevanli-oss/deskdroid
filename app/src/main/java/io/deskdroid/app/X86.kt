@@ -430,21 +430,49 @@ object X86 {
         }
     }
 
-    /** Deletes a folder without following its symlinks (the x86 system's absolute ones point outside it). */
+    /**
+     * Deletes a folder without following its symlinks (the x86 system's absolute
+     * ones point outside it). Folders are made writable on the way in: the Steam
+     * launcher sets var/lib/xkb read-only (so Xwayland keeps its keymaps in /tmp),
+     * x86 programs set modes of their own, and a file can't be deleted from a
+     * folder its owner can't write to.
+     */
     private fun removeTree(f: File) {
         val path = f.toPath()
-        if (!java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+        val nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
+        if (!java.nio.file.Files.exists(path, nofollow)) return
+        fun open(dir: java.nio.file.Path) { try { Os.chmod(dir.toString(), 0b111_000_000) } catch (_: Exception) {} }
+        fun delete(p: java.nio.file.Path) {
+            try {
+                java.nio.file.Files.deleteIfExists(p)
+            } catch (e: java.nio.file.AccessDeniedException) {
+                p.parent?.let { open(it) }
+                java.nio.file.Files.deleteIfExists(p)
+            }
+        }
         java.nio.file.Files.walkFileTree(path, object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            override fun preVisitDirectory(dir: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                open(dir)
+                return java.nio.file.FileVisitResult.CONTINUE
+            }
             override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
-                java.nio.file.Files.deleteIfExists(file)
+                delete(file)
                 return java.nio.file.FileVisitResult.CONTINUE
             }
             override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException): java.nio.file.FileVisitResult {
-                java.nio.file.Files.deleteIfExists(file)
+                // A folder that couldn't be listed (no read or search bit): open it and go through it.
+                if (java.nio.file.Files.isDirectory(file, nofollow) && exc is java.nio.file.AccessDeniedException) {
+                    open(file)
+                    try {
+                        val names = java.nio.file.Files.newDirectoryStream(file).use { it.toList() }
+                        for (child in names) removeTree(child.toFile())
+                    } catch (_: java.io.IOException) {}
+                }
+                delete(file)
                 return java.nio.file.FileVisitResult.CONTINUE
             }
             override fun postVisitDirectory(dir: java.nio.file.Path, exc: java.io.IOException?): java.nio.file.FileVisitResult {
-                java.nio.file.Files.deleteIfExists(dir)
+                delete(dir)
                 return java.nio.file.FileVisitResult.CONTINUE
             }
         })
