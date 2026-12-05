@@ -2449,8 +2449,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     }
 
     // ---- The touchpad overlay (TouchpadOverlay.kt): in Touchpad mode, a pad
-    // across the bottom of the screen; above it the finger touches the desktop
-    // directly. Off in Direct touch, on a monitor (the phone is all touchpad
+    // across the bottom of the screen (landscape: on the right, its buttons on
+    // the left); a touch elsewhere does nothing but the phone's gestures. Off in Direct touch, on a monitor (the phone is all touchpad
     // there), under the game controls, and with DD menu › Touchpad overlay › Hide.
     private val padOverlay by lazy { TouchpadOverlay(this) }
     private val padFingers = HashMap<Int, android.graphics.PointF>() // fingers on the pad while a pad button is held
@@ -2480,7 +2480,10 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             TouchpadOverlay.LEFT -> "padleft"
             TouchpadOverlay.RIGHT -> "padright"
             TouchpadOverlay.SCROLL -> "padscroll"
-            else -> "direct"
+            // Off the pad: nothing for the desktop (Steven, build 1150). The
+            // phone's gestures there (edges, three fingers...) are taken
+            // before this, in dispatchTouchEvent, and still work.
+            else -> "offpad"
         }
     }
 
@@ -2539,6 +2542,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             mode == "padleft" -> padButton(e, 1)
             mode == "padright" -> padButton(e, 2)
             mode == "padscroll" -> padScroll(e)
+            mode == "offpad" -> {}
             // A Move/Resize window gesture's drag (direct touch: where the finger is).
             mode == "direct" && windowDrag.onTouch(e) -> {}
             // Direct touch: the fingers themselves, to KDE (NativeTouch).
