@@ -56,6 +56,8 @@ class GestureModule : public KQuickConfigModule
     Q_PROPERTY(QVariantMap switched READ switched NOTIFY assignedChanged)
     Q_PROPERTY(QVariantList numbers MEMBER m_numberList CONSTANT)
     Q_PROPERTY(QVariantMap numbered READ numbered NOTIFY assignedChanged)
+    // The heading of a page without gestures over its switches (Touchpad: by default).
+    Q_PROPERTY(QString switchesTitle MEMBER m_switchesTitle CONSTANT)
 
 public:
     GestureModule(QObject *parent, const KPluginMetaData &data, const QString &intro, const QList<GestureInfo> &gestures,
@@ -238,6 +240,9 @@ public:
 
 Q_SIGNALS:
     void assignedChanged();
+
+protected:
+    QString m_switchesTitle = QStringLiteral("Touchpad:");
 
 private:
     static QString path()

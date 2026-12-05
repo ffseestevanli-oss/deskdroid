@@ -115,6 +115,12 @@ object Gestures {
     // two-finger tap need both fingers down together. Off: Touchpad mode as before.
     const val ENHANCED_TOUCHPAD = "enhanced_touchpad"
 
+    // System Settings › Mouse & Touchpad › Mouse (native/plasma/gestures/mouse): the mouse buttons
+    // swapped (the touchpad's clicks, the overlay's L and R, a real mouse's buttons), and natural
+    // scrolling (the content follows the fingers; off: the other way, like a wheel).
+    const val LEFT_HANDED = "left_handed"
+    const val NATURAL_SCROLL = "natural_scroll"
+
     // The file's version: before 2, three fingers down defaulted to Show the desktop, and the
     // settings page saves every gesture, so a file without it holding show_desktop there means
     // the old default: it reads as Minimize (the front window). The page writes 2 on save.
@@ -123,6 +129,8 @@ object Gestures {
     val SWITCH_DEFAULTS = mapOf(
         MODE_INDICATOR to true,
         ENHANCED_TOUCHPAD to true,
+        LEFT_HANDED to false,
+        NATURAL_SCROLL to true,
         APP_DRAWER_ON to true,
         DRAWER_ANYWHERE to true,
         PRIVATE_SPACE to true,
@@ -134,8 +142,15 @@ object Gestures {
     // Numbers (the file's numbers), also in System Settings › Gestures (gesturemodule.h's NumberInfo).
     const val BOTTOM_GRACE = "bottom_grace" // dp: how far up from the very bottom a bottom-edge swipe may start
 
+    // System Settings › Mouse & Touchpad › Mouse, in percent of the old fixed speeds, and ms.
+    const val POINTER_SPEED = "pointer_speed" // the touchpad (the screen in Touchpad mode, the overlay)
+    const val MOUSE_SPEED = "mouse_speed"     // a real mouse while captured
+    const val SCROLL_SPEED = "scroll_speed"   // two-finger scrolling and the overlay's scroll strip
+    const val DOUBLE_CLICK = "double_click_ms" // how soon a second tap makes a double click (or a drag)
+
     /** Default, lowest and highest. */
-    val NUMBERS = mapOf(BOTTOM_GRACE to Triple(32, 8, 120))
+    val NUMBERS = mapOf(BOTTOM_GRACE to Triple(32, 8, 120), POINTER_SPEED to Triple(100, 20, 400),
+        MOUSE_SPEED to Triple(100, 20, 400), SCROLL_SPEED to Triple(100, 20, 400), DOUBLE_CLICK to Triple(300, 150, 800))
     @Volatile private var numbers: Map<String, Int> = NUMBERS.mapValues { it.value.first }
 
     /** A number from the file, or its default. */

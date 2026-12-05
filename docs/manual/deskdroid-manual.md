@@ -91,6 +91,7 @@ System Settings is Plasma's own settings app, with DeskDroid's own pages added:
 - **Display & Monitor › Display Settings**: scaling and graphics.
 - **Gestures › Edge Swipes** and **Taps & Pinches**: what each gesture does.
 - **Input & Output › Mouse & Touchpad › Touchpad**: Enhanced Touchpad Mode.
+- **Input & Output › Mouse & Touchpad › Mouse**: touchpad and mouse pointer speed, scrolling speed, natural scrolling, double-click time, and left-handed buttons (from build 1149).
 - Appearance, Wallpaper, Cursors, System Sounds, Splash Screen, Shortcuts and Accessibility work as on any Plasma desktop.
 
 ### The terminal
@@ -111,6 +112,8 @@ DeskDroid has two ways to use the phone's screen. Switch between them with a thr
 - **Touchpad**: the screen is a laptop touchpad. One finger moves the pointer, a tap clicks, a two-finger tap right-clicks, and two fingers scroll.
 
 **Enhanced Touchpad Mode** (on by default) works like the buttons on a laptop touchpad. While one finger rests on the screen, a second finger's tap clicks and its hold holds the left button down for dragging. Three taps right-click. Two taps then a hold holds the right button. Turn it on or off in **System Settings › Input & Output › Mouse & Touchpad › Touchpad**.
+
+**The touchpad overlay** (from build 1148) shows a see-through touchpad in Touchpad mode: across the bottom of the screen in portrait, on the right in landscape. Use it like a laptop's touchpad. Its **L** and **R** buttons hold the mouse buttons, the **scroll strip** on its right scrolls, and a touch above or beside the pad touches the desktop directly. Show or hide it in the DD Menu under **Touchpad overlay**; hidden, the whole screen is the touchpad again.
 
 ### Gestures
 

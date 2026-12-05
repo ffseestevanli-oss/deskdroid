@@ -68,7 +68,7 @@ KCM.SimpleKCM {
                     id: sw
                     required property var modelData
                     required property int index
-                    Kirigami.FormData.label: index !== 0 ? "" : kcm.gestures.length > 0 ? "Phone features:" : "Touchpad:"
+                    Kirigami.FormData.label: index !== 0 ? "" : kcm.gestures.length > 0 ? "Phone features:" : kcm.switchesTitle
                     spacing: Kirigami.Units.smallSpacing
 
                     QQC2.CheckBox {

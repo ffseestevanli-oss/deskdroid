@@ -22,14 +22,16 @@ find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS CoreAddons I18n KCMUtils
 
 # The pages show the same QML (a row per gesture, then the switches);
 # kcmutils takes each page's QML from its own ui/ folder. Touchpad is in
-# Input & Output › Mouse & Touchpad, with switches only.
-foreach(page swipes taps touchpad)
+# Input & Output › Mouse & Touchpad, with switches only, and so is Mouse
+# (switches and numbers: pointer speed, scrolling, double-click time).
+foreach(page swipes taps touchpad mouse)
     file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/main.qml DESTINATION ${CMAKE_CURRENT_SOURCE_DIR}/${page}/ui)
 endforeach()
 
 add_subdirectory(swipes)
 add_subdirectory(taps)
 add_subdirectory(touchpad)
+add_subdirectory(mouse)
 
 # Gestures: a top-level category in System Settings' sidebar, after Input & Output.
 install(FILES settings-gestures.desktop DESTINATION ${KDE_INSTALL_DATADIR}/systemsettings/categories)

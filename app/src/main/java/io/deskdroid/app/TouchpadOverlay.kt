@@ -12,12 +12,15 @@ import io.deskdroid.app.ui.Party as P
 /**
  * The touchpad overlay (Touchpad mode, DD menu › Touchpad overlay): a
  * see-through pad across the bottom of the phone's screen, like a laptop's,
- * with a left and a right button along its lower edge. A touch that starts
+ * with a left and a right button along its lower edge and a scroll strip on
+ * its right (landscape: the pad sits on the right of the screen, the left
+ * stays the desktop's). A touch that starts
  * on the pad moves the pointer the way the whole screen does in Touchpad
  * mode (taps click, two fingers scroll); one that starts on a button holds
  * that mouse button while the finger stays (another finger on the pad then
  * drags); one that starts above the pad touches the desktop directly, where
- * the finger is, as in Direct touch. The view only draws: the activity
+ * the finger is, as in Direct touch; one on the strip scrolls, like a
+ * wheel, as two fingers on the pad do. The view only draws: the activity
  * routes the touches (NativeDeskActivity.onTouchEvent), asking where (at).
  */
 class TouchpadOverlay(c: Context) : View(c) {
@@ -25,12 +28,17 @@ class TouchpadOverlay(c: Context) : View(c) {
         const val PAD = 1
         const val LEFT = 2
         const val RIGHT = 3
+        const val SCROLL = 4
     }
 
     private val d = c.resources.displayMetrics.density
     private val pad = RectF()
     private val left = RectF()
     private val right = RectF()
+    private val strip = RectF()
+    /** The scroll strip is in use (lit). */
+    var scrolling = false
+        set(v) { if (field != v) { field = v; invalidate() } }
     /** The mouse button held from the pad's own buttons (1 left, 2 right), lit while held. */
     var held = 0
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -42,20 +50,24 @@ class TouchpadOverlay(c: Context) : View(c) {
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         val portrait = h >= w
+        val sw = 40 * d; val gap = 8 * d; val margin = 12 * d
         // Portrait: nearly the full width, a third of the height; landscape:
-        // half the width in the middle, so both thumbs reach the desktop too.
-        val pw = if (portrait) w - 24 * d else w * 0.46f
-        val ph = if (portrait) h * 0.30f else h * 0.44f
+        // on the right, so the left hand has the desktop itself.
+        val pw = if (portrait) w - 2 * margin - sw - gap else w * 0.36f
+        val ph = if (portrait) h * 0.30f else h * 0.56f
         // Clear of the desktop's own panel (the taskbar) along the bottom.
         val bottom = h - maxOf(56 * d, h * 0.055f)
-        pad.set((w - pw) / 2, bottom - ph, (w + pw) / 2, bottom)
+        val right0 = w - margin - sw - gap
+        pad.set(right0 - pw, bottom - ph, right0, bottom)
+        strip.set(right0 + gap, pad.top, right0 + gap + sw, bottom)
         val bh = minOf(52 * d, ph * 0.26f)
         left.set(pad.left, pad.bottom - bh, pad.centerX(), pad.bottom)
         right.set(pad.centerX(), pad.bottom - bh, pad.right, pad.bottom)
     }
 
-    /** What (x, y), in this view's pixels, is on: PAD, LEFT, RIGHT, or 0 (above it, the desktop itself). */
+    /** What (x, y), in this view's pixels, is on: PAD, LEFT, RIGHT, SCROLL, or 0 (above it, the desktop itself). */
     fun at(x: Float, y: Float): Int = when {
+        strip.contains(x, y) -> SCROLL
         left.contains(x, y) -> LEFT
         right.contains(x, y) -> RIGHT
         pad.contains(x, y) -> PAD
@@ -94,6 +106,22 @@ class TouchpadOverlay(c: Context) : View(c) {
         c.drawLine(pad.centerX(), left.top + 8 * d, pad.centerX(), left.bottom - 8 * d, stroke)
         stroke.color = 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
         c.drawRoundRect(pad, r, r, stroke)
+        // The scroll strip: glass, grip lines, an arrow at each end.
+        fill.shader = LinearGradient(0f, strip.top, 0f, strip.bottom, 0x59201A30, 0x6610101A, Shader.TileMode.CLAMP)
+        val sr = strip.width() / 2
+        c.drawRoundRect(strip, sr, sr, fill)
+        fill.shader = null
+        if (scrolling) { fill.color = 0x30FF4FD8; c.drawRoundRect(strip, sr, sr, fill) }
+        stroke.color = 0x33FFFFFF; stroke.strokeWidth = d
+        var gy = strip.centerY() - 12 * d
+        while (gy <= strip.centerY() + 12 * d) { c.drawLine(strip.left + 12 * d, gy, strip.right - 12 * d, gy, stroke); gy += 6 * d }
+        stroke.color = if (scrolling) P.PINK else 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
+        c.drawRoundRect(strip, sr, sr, stroke)
+        label.textSize = 10 * d
+        label.typeface = P.orbitron(context, 700)
+        label.color = 0x99FFFFFF.toInt()
+        c.drawText("▲", strip.centerX(), strip.top + 22 * d, label)
+        c.drawText("▼", strip.centerX(), strip.bottom - 14 * d, label)
         label.textSize = 11 * d
         label.typeface = P.orbitron(context, 700)
         for ((rect, b) in listOf(left to 1, right to 2)) {

@@ -2444,7 +2444,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         touchpad.release()
         windowDrag.release()
         NativeDesk.releaseAll()
-        padOverlay.held = 0; padFingers.clear()
+        padOverlay.held = 0; padOverlay.scrolling = false; padFingers.clear()
         refreshPadOverlay()
     }
 
@@ -2479,7 +2479,22 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             TouchpadOverlay.PAD -> mode
             TouchpadOverlay.LEFT -> "padleft"
             TouchpadOverlay.RIGHT -> "padright"
+            TouchpadOverlay.SCROLL -> "padscroll"
             else -> "direct"
+        }
+    }
+
+    private var stripY = 0f
+
+    /** A touch that started on the scroll strip: up and down scroll, as long as the first finger stays. */
+    private fun padScroll(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touchpad.wheel = Prefs.scrollWheel(this)
+                touchpad.stripStart(); stripY = e.getY(0); padOverlay.scrolling = true
+            }
+            MotionEvent.ACTION_MOVE -> { val y = e.getY(0); touchpad.strip(y - stripY); stripY = y }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> padOverlay.scrolling = false
         }
     }
 
@@ -2494,7 +2509,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 val dx = e.getX(i) - last.x; val dy = e.getY(i) - last.y
                 last.set(e.getX(i), e.getY(i))
                 val (x, y) = touchpad.position() ?: Pair(w / 2, h / 2)
-                val nx = (x + dx * Touchpad.SPEED).coerceIn(0f, w - 1); val ny = (y + dy * Touchpad.SPEED).coerceIn(0f, h - 1)
+                val nx = (x + dx * Touchpad.speed).coerceIn(0f, w - 1); val ny = (y + dy * Touchpad.speed).coerceIn(0f, h - 1)
                 touchpad.moveTo(nx, ny)
                 NativeDesk.nativePointer(nx, ny, padOverlay.held)
             }
@@ -2523,6 +2538,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             e.isFromSource(InputDevice.SOURCE_MOUSE) -> mouse(e)
             mode == "padleft" -> padButton(e, 1)
             mode == "padright" -> padButton(e, 2)
+            mode == "padscroll" -> padScroll(e)
             // A Move/Resize window gesture's drag (direct touch: where the finger is).
             mode == "direct" && windowDrag.onTouch(e) -> {}
             // Direct touch: the fingers themselves, to KDE (NativeTouch).
@@ -2553,7 +2569,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     /** A real mouse: absolute position, its own buttons (bit 1 left, 2 right, 4 middle). */
     private fun mouse(e: MotionEvent) {
         touchpad.moveTo(e.x, e.y)
-        NativeDesk.nativePointer(e.x, e.y, e.buttonState)
+        NativeDesk.nativePointer(e.x, e.y, Touchpad.hand(e.buttonState))
         // On a monitor, Android's cursor over the desktop while another window
         // (the phone's touchpad, a phone app) has the focus: the desktop takes
         // the focus, and with it the mouse, before the cursor reaches an edge
@@ -3444,7 +3460,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         for (i in 0 until e.pointerCount) if (i != skip) { cx += e.getX(i); cy += e.getY(i); n++ }
         if (n > 0) { cx /= n; cy /= n }
         if (act == MotionEvent.ACTION_MOVE && !grabLastX.isNaN()) {
-            val speed = if (Prefs.touchMode(this) == "direct") 1f else Touchpad.SPEED
+            val speed = if (Prefs.touchMode(this) == "direct") 1f else Touchpad.speed
             val w = surfaceView.width.toFloat(); val h = surfaceView.height.toFloat()
             grabX = (grabX + (cx - grabLastX) * speed).coerceIn(0f, w - 1)
             grabY = (grabY + (cy - grabLastY) * speed).coerceIn(0f, h - 1)
@@ -3969,7 +3985,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         private val buttonHold = Runnable {
             buttonHeld = if (buttonTaps >= 3) 2 else 1 // tap, tap, hold: the right button
             buttonTaps = 0
-            NativeDesk.nativePointer(px, py, buttonHeld)
+            NativeDesk.nativePointer(px, py, hand(buttonHeld))
         }
         private val buttonClicks = Runnable {
             repeat(buttonTaps) { click(1) }
@@ -3989,15 +4005,17 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         fun captured(e: MotionEvent, w: Float, h: Float) {
             var dx = e.x; var dy = e.y
             for (i in 0 until e.historySize) { dx += e.getHistoricalX(i); dy += e.getHistoricalY(i) }
+            val k = Gestures.number(Gestures.MOUSE_SPEED) / 100f
+            dx *= k; dy *= k
             val (ox, oy) = position() ?: Pair(w / 2, h / 2)
             val x = (ox + dx).coerceIn(0f, w - 1); val y = (oy + dy).coerceIn(0f, h - 1)
             moveTo(x, y)
-            NativeDesk.nativePointer(x, y, e.buttonState)
+            NativeDesk.nativePointer(x, y, hand(e.buttonState))
         }
         fun position(): Pair<Float, Float>? = if (px < 0) null else Pair(px, py)
 
         /** The buttons held (bit 1 left, 2 right), from on-screen buttons, at the pointer. */
-        fun buttons(b: Int) { if (px >= 0) NativeDesk.nativePointer(px, py, b) }
+        fun buttons(b: Int) { if (px >= 0) NativeDesk.nativePointer(px, py, hand(b)) }
 
         fun onTouch(e: MotionEvent, w: Float, h: Float) {
             if (px < 0) { px = w / 2; py = h / 2 }
@@ -4023,7 +4041,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                         NativeDesk.nativePointer(px, py, 4)
                     } else if (dragging) {
                         handler.removeCallbacks(pendingTap)
-                        NativeDesk.nativePointer(px, py, 1)
+                        NativeDesk.nativePointer(px, py, hand(1))
                     }
                 }
                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> maxFingers = maxOf(maxFingers, n)
@@ -4034,9 +4052,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     if (n >= 2 && !middle) {
                         scroll(dx, dy)
                     } else {
-                        px = (px + dx * SPEED).coerceIn(0f, w - 1)
-                        py = (py + dy * SPEED).coerceIn(0f, h - 1)
-                        NativeDesk.nativePointer(px, py, if (middle) 4 else if (dragging) 1 else 0)
+                        px = (px + dx * speed).coerceIn(0f, w - 1)
+                        py = (py + dy * speed).coerceIn(0f, h - 1)
+                        NativeDesk.nativePointer(px, py, if (middle) 4 else if (dragging) hand(1) else 0)
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -4076,8 +4094,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 return false
             } else when (e.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
-                    px = (px + (cx - lastX) * SPEED).coerceIn(0f, w - 1)
-                    py = (py + (cy - lastY) * SPEED).coerceIn(0f, h - 1)
+                    px = (px + (cx - lastX) * speed).coerceIn(0f, w - 1)
+                    py = (py + (cy - lastY) * speed).coerceIn(0f, h - 1)
                     NativeDesk.nativePointer(px, py, windowHeld)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -4132,10 +4150,10 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 MotionEvent.ACTION_MOVE -> {
                     val a = e.findPointerIndex(anchorId)
                     if (a >= 0) {
-                        px = (px + (e.getX(a) - anchorX) * SPEED).coerceIn(0f, w - 1)
-                        py = (py + (e.getY(a) - anchorY) * SPEED).coerceIn(0f, h - 1)
+                        px = (px + (e.getX(a) - anchorX) * speed).coerceIn(0f, w - 1)
+                        py = (py + (e.getY(a) - anchorY) * speed).coerceIn(0f, h - 1)
                         anchorX = e.getX(a); anchorY = e.getY(a)
-                        NativeDesk.nativePointer(px, py, buttonHeld)
+                        NativeDesk.nativePointer(px, py, hand(buttonHeld))
                     }
                 }
                 MotionEvent.ACTION_POINTER_UP -> {
@@ -4196,7 +4214,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (wheel) {
                 // Up and down only, as whole 120ths of a wheel click (natural:
                 // the content follows the fingers).
-                wheelSteps += -dy * WHEEL_PER_PX
+                wheelSteps += -dy * WHEEL_PER_PX * scrollFactor
                 val steps = wheelSteps.toInt()
                 if (steps != 0) {
                     NativeDesk.nativeScroll(0f, steps.toFloat(), true)
@@ -4221,14 +4239,26 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         private fun dxdy(dx: Float, dy: Float) {
             val sx = if (scrollAxis == 1) 0f else dx
             val sy = if (scrollAxis == 2) 0f else dy
-            NativeDesk.nativeScroll(-sx * SCROLL_SPEED, -sy * SCROLL_SPEED, false) // natural scrolling
+            val k = SCROLL_SPEED * scrollFactor // natural scrolling unless switched off
+            NativeDesk.nativeScroll(-sx * k, -sy * k, false)
         }
+
+        /** The overlay's scroll strip: a finger moved dy up or down, scrolled like two fingers on the pad (up and down only). */
+        fun strip(dy: Float) {
+            scrollAxis = 1
+            if (wheel) {
+                wheelSteps += -dy * WHEEL_PER_PX * scrollFactor
+                val steps = wheelSteps.toInt()
+                if (steps != 0) { NativeDesk.nativeScroll(0f, steps.toFloat(), true); wheelSteps -= steps }
+            } else dxdy(0f, dy)
+        }
+        fun stripStart() { wheelSteps = 0f }
 
         private val handler = Handler(Looper.getMainLooper())
         private val pendingTap = Runnable { click(1) }
 
         private fun click(button: Int) {
-            NativeDesk.nativePointer(px, py, button)
+            NativeDesk.nativePointer(px, py, hand(button))
             NativeDesk.nativePointer(px, py, 0)
         }
 
@@ -4238,8 +4268,14 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         companion object {
             const val SPEED = 1.6f
             const val SCROLL_SPEED = 1.5f
+            /** The pointer's speed, as System Settings › Mouse sets it (pointer_speed, % of SPEED). */
+            val speed get() = SPEED * Gestures.number(Gestures.POINTER_SPEED) / 100f
+            /** Scrolling's factor and direction (scroll_speed, natural_scroll). */
+            val scrollFactor get() = Gestures.number(Gestures.SCROLL_SPEED) / 100f * if (Gestures.switch(Gestures.NATURAL_SCROLL)) 1f else -1f
+            /** The left and right buttons swapped for a left hand (left_handed), the middle as it is. */
+            fun hand(b: Int) = if (!Gestures.switch(Gestures.LEFT_HANDED)) b else (b and 3.inv()) or ((b and 1) shl 1) or ((b and 2) shr 1)
             const val TAP_MS = 220L
-            const val DOUBLE_TAP_MS = 300L
+            val DOUBLE_TAP_MS get() = Gestures.number(Gestures.DOUBLE_CLICK).toLong()
             const val TAP_SLOP = 24f
             const val AXIS_SLOP = 12f
             const val WHEEL_PER_PX = 3f // a wheel click (120) per 40 px of finger travel
