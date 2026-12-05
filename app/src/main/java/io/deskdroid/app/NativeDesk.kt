@@ -2841,9 +2841,32 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      * buttons stay put; the settings between them scroll, under small
      * category headings.
      */
+    /** The DD menu's landscape tab (Input, Display, Keyboard, Power), kept while the desktop runs. */
+    private var menuTab = 0
+
+    /**
+     * Landscape on a phone (wide and short): the DD menu's two panes. Tall
+     * screens, and wide ones with height to spare, keep the one column.
+     */
+    private fun landscapeMenu(): Boolean {
+        val c = resources.configuration
+        return c.screenWidthDp >= 600 && c.screenWidthDp > c.screenHeightDp && c.screenHeightDp < 600
+    }
+
+    /**
+     * The sheet's contents, made again each time it opens (the dock and the
+     * layout follow changes and rotation). The title, the dock and the action
+     * buttons stay put; the settings between them scroll, under small
+     * category headings. In landscape (landscapeMenu) a rail on the left
+     * holds the title, the shortcut tiles, the log tiles and the session
+     * buttons, and the settings sit on the right, one line each, under
+     * Input / Display / Keyboard / Power tabs: in one tall column the parts
+     * that stay put took the whole height, and the settings had no room.
+     */
     private fun fillMenu() {
         val ui = io.deskdroid.app.ui.Ui(this)
         val wide = resources.configuration.screenWidthDp >= 600
+        val land = landscapeMenu()
         val P = io.deskdroid.app.ui.Party
         panel.removeAllViews()
         padPanel()
@@ -2854,19 +2877,22 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dp(2f); setColor(0xFF4A4A66.toInt())
             }
-        }, LinearLayout.LayoutParams(dp(48), dp(4)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; bottomMargin = dp(8) })
-        panel.addView(ui.row {
+        }, LinearLayout.LayoutParams(dp(48), dp(4)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; bottomMargin = dp(if (land) 4 else 8) })
+        val title = ui.row {
             addView(ui.text("DESKDROID", 15f).apply { typeface = P.orbitron(context); letterSpacing = 0.08f })
             spacer()
             addView(ui.outlineButton("✕", P.TEXT) { showMenu(false) }, LinearLayout.LayoutParams(dp(40), dp(40)))
-        }, LinearLayout.LayoutParams(-1, -2))
+        }
+        if (!land) panel.addView(title, LinearLayout.LayoutParams(-1, -2))
         // The dock: pinned at the bottom of the app drawer's apps page, or here
-        // in the DD menu while the app drawer is switched off.
+        // in the DD menu while the app drawer is switched off (in landscape, in the rail).
         val drawer = appDrawer
+        var dock: android.view.View? = null
         if (drawer != null && Gestures.switch(Gestures.APP_DRAWER_ON)) drawer.setDock(dockRow(ui))
         else {
             drawer?.setDock(null)
-            panel.addView(dockRow(ui), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(6) })
+            dock = dockRow(ui)
+            if (!land) panel.addView(dock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(6) })
         }
 
         fun heading(title: String) = ui.text("— ${title.uppercase()} —", 11f, P.MUTED, 700).apply {
@@ -2877,89 +2903,133 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             addView(heading(title), LinearLayout.LayoutParams(-1, -2))
             views.forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
         }
+        // A choice's words: in landscape the row's label says what it's about,
+        // so the buttons can be short.
+        fun say(long: String, short: String) = if (land) short else long
+        fun seg(labels: List<String>, selected: Int, onPick: (Int) -> Unit) =
+            io.deskdroid.app.ui.Segmented(ui, labels, selected, onPick).view
 
         // [-] Scale 2.0 [+]: a step down or up (on a monitor, the monitor's
         // own scale). Applied now: KWin lays the desktop out again, and the
         // glass takes a new picture of it. A tap on the value goes back to Auto.
         val scaleTile = scaleStepper(ui)
-        val sections = listOf(
-            section("Touchscreen mode",
-                io.deskdroid.app.ui.Segmented(ui, Prefs.TOUCH_MODE_LABELS,
-                    maxOf(0, Prefs.TOUCH_MODES.indexOf(Prefs.touchMode(this)))) { i ->
+        // Each setting: its landscape tab (0 Input, 1 Display, 2 Keyboard,
+        // 3 Power), its section heading in the one column, its row label in
+        // landscape, and its control. In the one column's order.
+        class Item(val tab: Int, val section: String, val label: String, val view: android.view.View)
+        val items = listOf(
+            Item(0, "Touchscreen mode", "Touchscreen mode",
+                seg(Prefs.TOUCH_MODE_LABELS, maxOf(0, Prefs.TOUCH_MODES.indexOf(Prefs.touchMode(this)))) { i ->
                     Prefs.setTouchMode(this, Prefs.TOUCH_MODES[i])
                     inputModeChanged()
-                }.view),
-            section("Touchpad overlay",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Show", "Hide"),
-                    if (Prefs.touchpadOverlay(this)) 0 else 1) { i ->
+                }),
+            Item(0, "Touchpad overlay", "Touchpad overlay",
+                seg(listOf("Show", "Hide"), if (Prefs.touchpadOverlay(this)) 0 else 1) { i ->
                     Prefs.setTouchpadOverlay(this, i == 0)
                     refreshPadOverlay()
-                }.view),
-            section("Scroll behavior",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Wheel", "Touchpad"),
-                    if (Prefs.scrollWheel(this)) 0 else 1) { i ->
+                }),
+            Item(0, "Scroll behavior", "Scroll behavior",
+                seg(listOf("Wheel", "Touchpad"), if (Prefs.scrollWheel(this)) 0 else 1) { i ->
                     Prefs.setScrollWheel(this, i == 0)
-                }.view),
-            section("Mouse",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Captured", "Free"),
-                    if (Prefs.mouseCapture(this)) 0 else 1) { i ->
+                }),
+            Item(0, "Mouse", "Mouse",
+                seg(listOf("Captured", "Free"), if (Prefs.mouseCapture(this)) 0 else 1) { i ->
                     Prefs.setMouseCapture(this, i == 0)
                     inputModeChanged()
-                }.view),
-            section("Panel display behavior",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Full screen", "Dodge cutouts"),
-                    if (Prefs.dodgeCutouts(this)) 1 else 0) { i ->
+                }),
+            Item(1, "Panel display behavior", "Panel",
+                seg(listOf("Full screen", "Dodge cutouts"), if (Prefs.dodgeCutouts(this)) 1 else 0) { i ->
                     Prefs.setDodgeCutouts(this, i == 1)
                     sendSafeArea()
-                }.view,
-                // Android's status and navigation bars: hidden (swipe from an
-                // edge to see them), or always there with the desktop between them.
-                io.deskdroid.app.ui.Segmented(ui, listOf("Hide Android bars", "Show Android bars"),
+                }),
+            // Android's status and navigation bars: hidden (swipe from an
+            // edge to see them), or always there with the desktop between them.
+            Item(1, "Panel display behavior", "Android bars",
+                seg(listOf(say("Hide Android bars", "Hide"), say("Show Android bars", "Show")),
                     if (Prefs.systemBars(this)) 1 else 0) { i ->
                     Prefs.setSystemBars(this, i == 1)
                     fitSurface()
-                }.view),
-            section("Keyboard spawning",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Manual", "Automatic"),
-                    if (Prefs.autoKeyboard(this)) 1 else 0) { i ->
+                }),
+            Item(2, "Keyboard spawning", "Keyboard spawning",
+                seg(listOf("Manual", "Automatic"), if (Prefs.autoKeyboard(this)) 1 else 0) { i ->
                     Prefs.setAutoKeyboard(this, i == 1)
-                }.view),
+                }),
             // In desktop text fields: the phone keyboard's swipe typing,
             // autocorrect and suggestions, or plain keys as before.
-            section("Phone keyboard typing",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Plain keys", "Swipe & autocorrect"),
-                    if (Prefs.smartTyping(this)) 1 else 0) { i ->
+            Item(2, "Phone keyboard typing", "Phone keyboard typing",
+                seg(listOf("Plain keys", "Swipe & autocorrect"), if (Prefs.smartTyping(this)) 1 else 0) { i ->
                     Prefs.setSmartTyping(this, i == 1)
                     DeskInput.prefChanged(surfaceView)
-                }.view),
-            section("Display options",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Screen may sleep", "Keep awake"),
-                    if (Prefs.keepAwake(this)) 1 else 0) { i ->
+                }),
+            Item(1, "Display options", "Screen",
+                seg(listOf(say("Screen may sleep", "May sleep"), "Keep awake"), if (Prefs.keepAwake(this)) 1 else 0) { i ->
                     Prefs.setKeepAwake(this, i == 1)
                     applyKeepAwake()
-                }.view,
-                // Screen off: the desktop winds down (SleepMode), music and downloads go on.
-                io.deskdroid.app.ui.Segmented(ui, listOf("Full power when off", "Save power when off"),
+                }),
+            // Screen off: the desktop winds down (SleepMode), music and downloads go on.
+            Item(1, "Display options", "Screen off",
+                seg(listOf(say("Full power when off", "Full power"), say("Save power when off", "Save power")),
                     if (Prefs.sleepSaver(this)) 1 else 0) { i ->
                     Prefs.setSleepSaver(this, i == 1)
                     SleepMode.prefChanged()
-                }.view,
-                scaleTile),
+                }),
+            Item(1, "Display options", "Scale", scaleTile),
             // Power Save, Balanced, Performance: the desktop's CPU and frame rate (PowerProfile).
-            section("Power profile",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Power Save", "Balanced", "Performance"),
+            Item(3, "Power profile", "Power profile",
+                seg(listOf("Power Save", "Balanced", "Performance"),
                     PowerProfile.NAMES.indexOf(Prefs.powerProfile(this)).coerceAtLeast(0)) { i ->
                     PowerProfile.set(this, PowerProfile.NAMES[i])
-                }.view,
-                io.deskdroid.app.ui.Segmented(ui, listOf("Ignore Battery Saver", "Power Save with Battery Saver"),
+                }),
+            Item(3, "Power profile", "Battery Saver",
+                seg(listOf(say("Ignore Battery Saver", "Ignore"), say("Power Save with Battery Saver", "Follow")),
                     if (Prefs.followBatterySaver(this)) 1 else 0) { i ->
                     Prefs.setFollowBatterySaver(this, i == 1)
                     PowerProfile.prefChanged()
-                }.view),
+                }),
         )
+
+        val actions = listOfNotNull(
+            ui.tile("Apps", P.PURPLE) { showAppDrawer(page = 0) }.takeIf { Gestures.switch(Gestures.APP_DRAWER_ON) },
+            ui.tile("Keyboard", P.CYAN) { showMenu(false); toggleKeyboard() },
+            ui.tile("Game controls", P.PINK) { showMenu(false); if (started) { gameOverlay.show(); refreshPadOverlay() } },
+            // Agora, the desktop's own Software app (the phone-side store had fallen behind it).
+            ui.tile(say("Agora (Software)", "Agora"), P.GREEN) { showMenu(false); NativeDesk.openAgora(this@NativeDeskActivity) },
+        )
+        // Debug Mode (DD Home › Settings): the log tiles.
+        val debug = if (Prefs.debugMode(this)) NativeDesk.debugTiles(this, ui) { showMenu(false) } else emptyList()
+
+        // Session: Restart Desktop, End Session (not as the home app, which
+        // can only restart), and Lock Private Profile while the Private Space
+        // is open (its apps keep memory), as on the desktop's Session screen.
+        fun sessionButton(label: String, color: Int, onTap: () -> Unit) = ui.text(label, 12f, color).apply {
+            typeface = P.orbitron(context)
+            letterSpacing = 0.08f
+            gravity = android.view.Gravity.CENTER
+            minHeight = dp(if (land) 40 else 44)
+            setPadding(dp(6), 0, dp(6), 0)
+            background = io.deskdroid.app.ui.ChamferDrawable(dp(12f), stroke = color, strokeWidth = dp(1.5f))
+            setOnClickListener { onTap() }
+        }
+        val session = buildList {
+            add(sessionButton("RESTART DESKTOP", P.YELLOW) { confirmSession(restart = true) })
+            if (!NativeDesk.isHomeApp(this@NativeDeskActivity))
+                add(sessionButton("END SESSION", 0xFFFF6B82.toInt()) { confirmSession(restart = false) })
+            if (NativeDesk.openPrivateProfile(this@NativeDeskActivity) != null)
+                add(sessionButton("🔒 LOCK PRIVATE PROFILE", P.CYAN) {
+                    showMenu(false)
+                    NativeDesk.lockPrivateProfile(this@NativeDeskActivity)
+                })
+        }
+
+        if (land) {
+            fillMenuLandscape(ui, title, dock, items.map { Triple(it.tab, it.label, it.view) }, actions, debug, session)
+            return
+        }
+
+        val sections = items.groupBy { it.section }.map { (name, its) -> section(name, *its.map { it.view }.toTypedArray()) }
         val settings = ui.column(14) {
             setPadding(0, dp(4), 0, dp(8))
-            // Two sections side by side on a wide (landscape) screen.
+            // Two sections side by side on a wide screen.
             sections.chunked(if (wide) 2 else 1).forEach { pair ->
                 addView(ui.row(10) { pair.forEach { addView(ui.weight(it)) } }, LinearLayout.LayoutParams(-1, -2))
             }
@@ -2973,46 +3043,116 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             panel.scroller = this
         }, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        val actions = listOfNotNull(
-            ui.tile("Apps", P.PURPLE) { showAppDrawer(page = 0) }.takeIf { Gestures.switch(Gestures.APP_DRAWER_ON) },
-            ui.tile("Keyboard", P.CYAN) { showMenu(false); toggleKeyboard() },
-            ui.tile("Game controls", P.PINK) { showMenu(false); if (started) { gameOverlay.show(); refreshPadOverlay() } },
-            // Agora, the desktop's own Software app (the phone-side store had fallen behind it).
-            ui.tile("Agora (Software)", P.GREEN) { showMenu(false); NativeDesk.openAgora(this@NativeDeskActivity) },
-        )
         panel.addView(ui.row(6) { actions.forEach { addView(ui.weight(it)) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        // Debug Mode (DD Home › Settings): the log tiles, in a row of their own.
-        if (Prefs.debugMode(this)) {
-            val debug = NativeDesk.debugTiles(this, ui) { showMenu(false) }
+        if (debug.isNotEmpty())
             panel.addView(ui.row(6) { debug.forEach { addView(ui.weight(it)) } },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        }
-
-        // Session: Restart Desktop, End Session (not as the home app, which
-        // can only restart), and Lock Private Profile while the Private Space
-        // is open (its apps keep memory), as on the desktop's Session screen.
-        fun sessionButton(label: String, color: Int, onTap: () -> Unit) = ui.text(label, 12f, color).apply {
-            typeface = P.orbitron(context)
-            letterSpacing = 0.08f
-            gravity = android.view.Gravity.CENTER
-            minHeight = dp(44)
-            setPadding(dp(6), 0, dp(6), 0)
-            background = io.deskdroid.app.ui.ChamferDrawable(dp(12f), stroke = color, strokeWidth = dp(1.5f))
-            setOnClickListener { onTap() }
-        }
-        val session = buildList {
-            add(sessionButton("RESTART DESKTOP", P.YELLOW) { confirmSession(restart = true) })
-            if (!NativeDesk.isHomeApp(this@NativeDeskActivity))
-                add(sessionButton("END SESSION", 0xFFFF6B82.toInt()) { confirmSession(restart = false) })
-            if (NativeDesk.openPrivateProfile(this@NativeDeskActivity) != null)
-                add(sessionButton("\uD83D\uDD12 LOCK PRIVATE PROFILE", P.CYAN) {
-                    showMenu(false)
-                    NativeDesk.lockPrivateProfile(this@NativeDeskActivity)
-                })
-        }
         panel.addView(ui.row(6) { session.forEach { addView(ui.weight(it)) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+    }
+
+    /**
+     * The landscape DD menu (fillMenu): the rail on the left (title, dock,
+     * shortcut and log tiles that scroll if they must, session buttons at
+     * the bottom), and on the right the tabs over the chosen tab's settings
+     * ([items]: tab, row label, control), which scroll.
+     */
+    private fun fillMenuLandscape(
+        ui: io.deskdroid.app.ui.Ui, title: android.view.View, dock: android.view.View?,
+        items: List<Triple<Int, String, android.view.View>>,
+        actions: List<TextView>, debug: List<android.view.View>, session: List<TextView>,
+    ) {
+        val P = io.deskdroid.app.ui.Party
+        fun railHeading(s: String) = ui.text(s, 10f, P.DIM, 700).apply {
+            typeface = P.orbitron(context, 700)
+            letterSpacing = 0.12f
+        }
+        val tiles = ui.column(6) {
+            actions.chunked(2).forEach { pair ->
+                addView(ui.row(6) {
+                    pair.forEach { it.minHeight = dp(46); addView(ui.weight(it)) }
+                    if (pair.size == 1) spacer()
+                }, LinearLayout.LayoutParams(-1, -2))
+            }
+            if (debug.isNotEmpty()) {
+                addView(railHeading("DEBUG LOGS"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+                addView(ui.row(6) {
+                    debug.forEach { v ->
+                        (v as? TextView)?.apply { minHeight = dp(38); textSize = 12f }
+                        addView(ui.weight(v))
+                    }
+                }, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        val rail = ui.column(8) {
+            addView(title, LinearLayout.LayoutParams(-1, -2))
+            if (dock != null) addView(dock, LinearLayout.LayoutParams(-1, -2))
+            addView(android.widget.ScrollView(context).apply {
+                isVerticalScrollBarEnabled = false
+                isVerticalFadingEdgeEnabled = true
+                setFadingEdgeLength(dp(16))
+                overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                addView(tiles, FrameLayout.LayoutParams(-1, -2))
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            session.forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        }
+
+        // The settings of one tab, one line each: the label, then the control.
+        val content = ui.column()
+        val scroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false // no scroll bar, as on the app drawer's page
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(24))
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER // at the top, a pull down closes the sheet instead
+            addView(content, FrameLayout.LayoutParams(-1, -2))
+            panel.scroller = this
+        }
+        val tabs = listOf("INPUT", "DISPLAY", "KEYBOARD", "POWER").map { name ->
+            ui.text(name, 11f, P.DIM, 700).apply {
+                typeface = P.orbitron(context, 700)
+                letterSpacing = 0.12f
+                gravity = android.view.Gravity.CENTER
+                minHeight = dp(44)
+                setPadding(dp(6), 0, dp(6), 0)
+                isClickable = true
+            }
+        }
+        fun showTab(t: Int) {
+            menuTab = t
+            tabs.forEachIndexed { i, v ->
+                val on = i == t
+                v.setTextColor(if (on) P.TEXT else P.DIM)
+                v.background = if (on) io.deskdroid.app.ui.ChamferDrawable(0f, cutTopLeft = false, cutBottomRight = false,
+                    accent = P.PINK, accentEdge = android.view.Gravity.BOTTOM, accentWidth = dp(2f)) else null
+            }
+            content.removeAllViews()
+            items.filter { it.first == t }.forEach { (_, label, control) ->
+                (control.parent as? android.view.ViewGroup)?.removeView(control)
+                content.addView(ui.row(16) {
+                    setPadding(0, dp(6), 0, dp(6))
+                    addView(ui.ellipsize(ui.text(label, 14f, P.TEXT, 600)), LinearLayout.LayoutParams(dp(150), -2))
+                    addView(control, LinearLayout.LayoutParams(0, -2, 1f))
+                }, LinearLayout.LayoutParams(-1, -2))
+                content.addView(android.view.View(this).apply { setBackgroundColor(P.EMPTY) }, LinearLayout.LayoutParams(-1, dp(1)))
+            }
+            scroll.scrollTo(0, 0)
+        }
+        tabs.forEachIndexed { i, v -> v.setOnClickListener { showTab(i) } }
+        val pane = ui.column {
+            addView(ui.row(14) { tabs.forEach { addView(it, LinearLayout.LayoutParams(-2, -2)) } }, LinearLayout.LayoutParams(-1, -2))
+            addView(android.view.View(context).apply { setBackgroundColor(P.EMPTY) }, LinearLayout.LayoutParams(-1, dp(1)))
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        showTab(menuTab.coerceIn(0, tabs.size - 1))
+
+        panel.addView(ui.row {
+            gravity = android.view.Gravity.TOP
+            addView(rail, LinearLayout.LayoutParams(dp(236), -1))
+            addView(android.view.View(context).apply { setBackgroundColor(P.EMPTY) },
+                LinearLayout.LayoutParams(dp(1), -1).apply { marginStart = dp(16); marginEnd = dp(16) })
+            addView(pane, LinearLayout.LayoutParams(0, -1, 1f))
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
     }
 
     /**
@@ -3023,7 +3163,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val i = if (Build.VERSION.SDK_INT >= 30)
             lastInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else null
         val w = resources.displayMetrics.widthPixels
-        val side = maxOf(dp(16), (w - dp(760)) / 2)
+        // A readable width in the middle; the landscape menu's two panes take more.
+        val side = maxOf(dp(16), (w - dp(if (landscapeMenu()) 1000 else 760)) / 2)
         // In the app drawer, room at the bottom for its pager.
         val pager = if (appDrawer != null && Gestures.switch(Gestures.APP_DRAWER_ON)) dp(PhoneAppDrawer.INDICATOR_DP) else 0
         panel.setPadding(side + (i?.left ?: 0), dp(10) + (i?.top ?: 0), side + (i?.right ?: 0), dp(14) + (i?.bottom ?: 0) + pager)
