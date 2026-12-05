@@ -104,19 +104,32 @@ kwin_x() {
     unset XAUTHORITY
     say "using KWin's X server on :$n (Steam's windows are desktop windows)"
     # KWin draws X11 windows at the size they ask for and leaves scaling to
-    # the program: the desktop's scale is [Xwayland] Scale in kwinrc.
-    local xs
+    # the program: the desktop's scale is [Xwayland] Scale in kwinrc, or what
+    # KWin tells X programs (Xft.dpi, 96 a unit) when kwinrc doesn't say.
+    local xs width cap scale
     xs=$(sed -n '/^\[Xwayland\]/,/^\[/{s/^Scale *= *//p}' "${XDG_CONFIG_HOME:-$HOME/.config}/kwinrc" 2>/dev/null | tail -n 1)
-    case "$xs" in '' | 1 | 1.0 | *[!0-9.]*) ;; *)
-      export STEAM_FORCE_DESKTOPUI_SCALING="${STEAM_FORCE_DESKTOPUI_SCALING:-$xs}"
-      # The client's own windows take the scale as an argument too, and its
-      # GTK dialogs (GTK: whole numbers, the rest as text size) from GDK_SCALE.
-      STEAM_ARGS="$STEAM_ARGS -forcedesktopscaling $STEAM_FORCE_DESKTOPUI_SCALING"
-      local whole="${xs%%.*}"; [ "${whole:-0}" -ge 1 ] 2>/dev/null || whole=1
-      export GDK_SCALE="${GDK_SCALE:-$whole}"
-      export GDK_DPI_SCALE="${GDK_DPI_SCALE:-$(awk -v s="$xs" -v w="$whole" 'BEGIN { printf "%.3f", s / w }')}"
-      say "desktop scale $xs (STEAM_FORCE_DESKTOPUI_SCALING, -forcedesktopscaling, GDK_SCALE $GDK_SCALE)" ;;
-    esac
+    case "$xs" in '' | *[!0-9.]*) xs=$(xrdb -query 2>/dev/null | awk '/^Xft\.dpi:/ { printf "%.2f", $2 / 96 }') ;; esac
+    case "$xs" in '' | *[!0-9.]*) xs=1 ;; esac
+    # Steam's main window is at least 1080 wide at 1x and twice that at 2x. A
+    # window wider than the screen froze the whole desktop on the phone
+    # (Plasma 6.8, 2x on a screen 1080 wide), so the scale stops where the
+    # window still fits, in quarter steps, never under 1. It is always given,
+    # 1 too: Steam's own "Scale text and icons to match monitor settings"
+    # would pick the desktop's scale by itself otherwise.
+    width=$(xdpyinfo 2>/dev/null | awk '/dimensions:/ { split($2, d, "x"); print d[1]; exit }')
+    case "$width" in '' | *[!0-9]*) width=0 ;; esac
+    scale=$(awk -v s="$xs" -v w="$width" 'BEGIN {
+      if (w > 0) { cap = int(w / 1080 * 4) / 4; if (s > cap) s = cap }
+      if (s < 1) s = 1
+      printf "%g", s }')
+    export STEAM_FORCE_DESKTOPUI_SCALING="${STEAM_FORCE_DESKTOPUI_SCALING:-$scale}"
+    # The client's own windows take the scale as an argument too, and its
+    # GTK dialogs (GTK: whole numbers, the rest as text size) from GDK_SCALE.
+    STEAM_ARGS="$STEAM_ARGS -forcedesktopscaling $STEAM_FORCE_DESKTOPUI_SCALING"
+    local whole="${scale%%.*}"; [ "${whole:-0}" -ge 1 ] 2>/dev/null || whole=1
+    export GDK_SCALE="${GDK_SCALE:-$whole}"
+    export GDK_DPI_SCALE="${GDK_DPI_SCALE:-$(awk -v s="$scale" -v w="$whole" 'BEGIN { printf "%.3f", s / w }')}"
+    say "desktop scale $xs, screen ${width} wide: Steam at $STEAM_FORCE_DESKTOPUI_SCALING (STEAM_FORCE_DESKTOPUI_SCALING, -forcedesktopscaling, GDK_SCALE $GDK_SCALE)"
     return 0
   done
   return 1
