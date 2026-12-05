@@ -97,6 +97,7 @@ NativeDeskOutput::NativeDeskOutput(NativeDeskBackend *backend, const QSize &pixe
         .modes = {mode},
         .currentMode = mode,
         .enabled = true,
+        .scaleSetting = scale,
     });
 }
 
@@ -159,11 +160,15 @@ void NativeDeskOutput::setUserScale(qreal scale)
     }
     if (Workspace::self()) {
         OutputConfiguration config;
+        // KWin 6.8 takes the scale from scaleSetting (the user's choice; scale
+        // is what mirroring makes of it), so both.
         config.changeSet(this)->scale = scale;
+        config.changeSet(this)->scaleSetting = scale;
         Workspace::self()->applyOutputConfiguration(config);
     } else {
         State next = m_state;
         next.scale = scale;
+        next.scaleSetting = scale;
         setState(next);
     }
     qInfo("nativedesk: scale now %.2f", scale);
