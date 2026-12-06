@@ -9,8 +9,15 @@
 //   MonitorName=...       read only: the monitor in use
 //   RememberedMonitors=2  read only: monitors with a remembered scale (by EDID,
 //                         app/.../MonitorScales.kt)
-//   ResetScaling=<ms>     Reset all scaling: a new value asks the app to forget
-//                         every monitor's scale and the phone's
+//   ResetScaling=<ms>     (older builds) Reset all scaling; now a request
+//
+// A scale picked here applies at once, the way the DD menu's Scale buttons do:
+// the page asks the app with a file in $HOME/open-requests (as android-open
+// and Software do), deskdroid:scale:phone:<s>, deskdroid:scale:monitor:<s> or
+// deskdroid:scale:reset, and the app sets it with the DD menu's own code
+// (NativeDesk.setPhoneScale, setExternalScale). The app then writes the scales
+// in use to [Display], which the page watches, so a scale the DD menu sets
+// while the page is open shows here too.
 //
 //   [Graphics]  written by the page, read by the app's GPU code
 //   Backend=auto|virgl|zink|venus|turnip|software
@@ -26,10 +33,16 @@
 #include <KQuickConfigModule>
 #include <KSharedConfig>
 
-#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
+
+#include <unistd.h>
 
 namespace
 {
@@ -64,6 +77,25 @@ public:
             m_phoneScales << scaleEntry(s, percent(s));
             m_monitorScales << scaleEntry(s, percent(s));
         }
+        // The app writes the scales in use (after the DD menu or this page
+        // changes one): the page follows. KConfig and the app save with a
+        // rename, which drops the file from the watcher, so it's added again.
+        m_rcPath = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/deskdroidrc");
+        m_watcher.addPath(QFileInfo(m_rcPath).absolutePath());
+        if (QFile::exists(m_rcPath)) {
+            m_watcher.addPath(m_rcPath);
+        }
+        auto follow = [this] {
+            if (QFile::exists(m_rcPath) && !m_watcher.files().contains(m_rcPath)) {
+                m_watcher.addPath(m_rcPath);
+            }
+            m_reread.start();
+        };
+        connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, follow);
+        connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, follow);
+        m_reread.setSingleShot(true);
+        m_reread.setInterval(150);
+        connect(&m_reread, &QTimer::timeout, this, &DisplaySettings::followScales);
     }
 
     double phoneScale() const { return m_now.phoneScale; }
@@ -71,8 +103,29 @@ public:
     QString backend() const { return m_now.backend; }
     bool fpsOverlay() const { return m_now.fpsOverlay; }
     bool legacy() const { return m_now.legacy; }
-    void setPhoneScale(double s) { m_now.phoneScale = s; update(); }
-    void setMonitorScale(double s) { m_now.monitorScale = s; update(); }
+    // Applied the moment it's picked, like the DD menu: no Apply needed.
+    void setPhoneScale(double s)
+    {
+        if (s == m_saved.phoneScale) {
+            m_now.phoneScale = s;
+            update();
+            return;
+        }
+        m_now.phoneScale = m_saved.phoneScale = s;
+        request(QStringLiteral("phone:") + QString::number(s));
+        update();
+    }
+    void setMonitorScale(double s)
+    {
+        if (s == m_saved.monitorScale) {
+            m_now.monitorScale = s;
+            update();
+            return;
+        }
+        m_now.monitorScale = m_saved.monitorScale = s;
+        request(QStringLiteral("monitor:") + QString::number(s));
+        update();
+    }
     void setBackend(const QString &b) { m_now.backend = b; update(); }
     void setFpsOverlay(bool on) { m_now.fpsOverlay = on; update(); }
     void setLegacy(bool on) { m_now.legacy = on; update(); }
@@ -82,10 +135,8 @@ public:
     // writes the new scales back for the page.
     Q_INVOKABLE void resetAllScaling()
     {
-        KConfigGroup d = m_config->group(QStringLiteral("Display"));
-        d.writeEntry("ResetScaling", QString::number(QDateTime::currentMSecsSinceEpoch()));
-        m_config->sync();
-        QTimer::singleShot(1000, this, [this] { load(); });
+        request(QStringLiteral("reset"));
+        QTimer::singleShot(1000, this, [this] { followScales(); });
     }
 
     QVariantList backends() const
@@ -135,12 +186,15 @@ public:
 
     void save() override
     {
-        // Only what changed is written, so a scale the DD menu set while the
-        // page was open isn't put back.
-        KConfigGroup d = m_config->group(QStringLiteral("Display"));
+        // Scales go to the app as requests (Defaults, then Apply, lands
+        // here); the app writes [Display] itself. Only what changed is
+        // written, so a setting changed elsewhere while the page was open
+        // isn't put back.
+        if (m_now.phoneScale != m_saved.phoneScale) request(QStringLiteral("phone:") + QString::number(m_now.phoneScale));
+        if (m_now.monitorScale != m_saved.monitorScale) request(QStringLiteral("monitor:") + QString::number(m_now.monitorScale));
+        m_saved.phoneScale = m_now.phoneScale;
+        m_saved.monitorScale = m_now.monitorScale;
         KConfigGroup g = m_config->group(QStringLiteral("Graphics"));
-        if (m_now.phoneScale != m_saved.phoneScale) d.writeEntry("PhoneScale", m_now.phoneScale);
-        if (m_now.monitorScale != m_saved.monitorScale) d.writeEntry("MonitorScale", m_now.monitorScale);
         if (m_now.backend != m_saved.backend) g.writeEntry("Backend", m_now.backend);
         if (m_now.fpsOverlay != m_saved.fpsOverlay) g.writeEntry("FpsOverlay", m_now.fpsOverlay);
         if (m_now.legacy != m_saved.legacy) g.writeEntry("Legacy", m_now.legacy);
@@ -178,6 +232,36 @@ private:
         return QString::number(qRound(s * 100)) + QStringLiteral("%");
     }
 
+    // A request to the app, as android-open.sh and Software do: a file in
+    // $HOME/open-requests, written then renamed (the app watches renames).
+    void request(const QString &what)
+    {
+        const QString dir = QDir::homePath() + QStringLiteral("/open-requests");
+        QDir().mkpath(dir);
+        const QString name = QStringLiteral("display-%1-%2").arg(getpid()).arg(++m_counter);
+        QFile tmp(dir + QStringLiteral("/.") + name);
+        if (tmp.open(QIODevice::WriteOnly)) {
+            tmp.write((QStringLiteral("deskdroid:scale:") + what + QLatin1Char('\n')).toUtf8());
+            tmp.close();
+            QFile::rename(tmp.fileName(), dir + QLatin1Char('/') + name + QStringLiteral(".req"));
+        }
+    }
+
+    // The scales the app wrote last (and what it knows about the screen),
+    // without touching the page's unsaved graphics choices.
+    void followScales()
+    {
+        m_config->reparseConfiguration();
+        const KConfigGroup d = m_config->group(QStringLiteral("Display"));
+        m_now.phoneScale = m_saved.phoneScale = d.readEntry("PhoneScale", 0.0);
+        m_now.monitorScale = m_saved.monitorScale = d.readEntry("MonitorScale", 1.0);
+        m_autoScale = d.readEntry("AutoScale", 0.0);
+        m_onMonitor = d.readEntry("OnMonitor", false);
+        m_monitorName = d.readEntry("MonitorName", QString());
+        m_rememberedMonitors = d.readEntry("RememberedMonitors", 0);
+        update();
+    }
+
     void update()
     {
         setNeedsSave(!(m_now == m_saved));
@@ -186,6 +270,10 @@ private:
     }
 
     KSharedConfigPtr m_config;
+    QString m_rcPath;
+    QFileSystemWatcher m_watcher;
+    QTimer m_reread;
+    int m_counter = 0;
     QVariantList m_phoneScales;
     QVariantList m_monitorScales;
     QStringList m_available;
