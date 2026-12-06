@@ -58,11 +58,13 @@ public:
     std::expected<void, OutputError> testPresentation(const std::shared_ptr<OutputFrame> &frame) override;
     std::expected<void, OutputError> present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame) override;
     void framePresented();
+    void bufferCommitted() { m_committed = true; }
     void setPixelSize(const QSize &pixelSize);
     void setUserScale(qreal scale);
 
 private:
     std::shared_ptr<OutputFrame> m_frame;
+    bool m_committed = false; // a buffer went to the compositor since the last present
 };
 
 class NativeDeskInputDevice : public InputDevice
