@@ -344,6 +344,14 @@ EXPORT int faccessat(int d, const char *p, int m, int f) { char b[PATH_MAX]; REA
 P1(int, mkdir, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
 EXPORT int mkdirat(int d, const char *p, mode_t m) { char b[PATH_MAX]; REAL(int, mkdirat, int, const char *, mode_t); return real(d, map(p, b), m); }
 P1(int, rmdir, (const char *p), (map(p, b)), const char *)
+/* Wine's server and each Windows program change into /tmp/.wine-<uid>/server-...
+ * (which mkdir above made under $DESKDROID_TMP) and use its socket and lock
+ * by their short names: without this, "wineserver: chdir /tmp/.wine-.../
+ * server-...: No such file or directory", and no Proton game starts. */
+P1(int, chdir, (const char *p), (map(p, b)), const char *)
+/* A program kept in /tmp (an installer's unpacked helper). */
+P1(int, execve, (const char *p, char *const a[], char *const e[]), (map(p, b), a, e), const char *, char *const *, char *const *)
+P1(int, execv, (const char *p, char *const a[]), (map(p, b), a), const char *, char *const *)
 P1(int, unlink, (const char *p), (map(p, b)), const char *)
 EXPORT int unlinkat(int d, const char *p, int f) { char b[PATH_MAX]; REAL(int, unlinkat, int, const char *, int); return real(d, map(p, b), f); }
 P1(int, chmod, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
