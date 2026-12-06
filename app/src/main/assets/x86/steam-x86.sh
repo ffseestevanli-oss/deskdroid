@@ -31,12 +31,21 @@ die() { say "$*"; exit 1; }
 clean_env() {
   unset QT_PLUGIN_PATH QML_IMPORT_PATH QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME QT_QPA_FONTDIR \
     QT_QUICK_CONTROLS_STYLE QT_QUICK_BACKEND QT_WAYLAND_CLIENT_BUFFER_INTEGRATION QT_LOGGING_RULES \
-    QT_DISABLE_SHADER_DISK_CACHE QML_XHR_ALLOW_FILE_READ FONTCONFIG_FILE XKB_CONFIG_ROOT XCURSOR_PATH \
+    QT_DISABLE_SHADER_DISK_CACHE QML_XHR_ALLOW_FILE_READ FONTCONFIG_FILE XKB_CONFIG_ROOT \
     GDK_BACKEND GSETTINGS_BACKEND KDE_DEBUG LD_LIBRARY_PATH LD_PRELOAD \
     VK_ICD_FILENAMES VN_DEBUG MESA_LOADER_DRIVER_OVERRIDE
   export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   export XDG_DATA_DIRS=/usr/local/share:/usr/share XDG_CONFIG_DIRS=/etc/xdg SHELL=/bin/bash
   export USER=deskdroid LOGNAME=deskdroid
+  # The desktop's pointer (System Settings, Cursors: kcminputrc; Breeze
+  # unless it says otherwise) for X11 programs too: Steam and games drew X's
+  # own small arrow. XCURSOR_PATH stays the desktop's (cursor themes are
+  # pictures, the same for x86 programs). The size is set where the desktop's
+  # scale is known (kwin_x): X11 windows are in the screen's own pixels.
+  CURSOR_THEME=$(sed -n '/^\[Mouse\]/,/^\[/{s/^cursorTheme *= *//p}' "${XDG_CONFIG_HOME:-$HOME/.config}/kcminputrc" 2>/dev/null | tail -n 1)
+  CURSOR_SIZE=$(sed -n '/^\[Mouse\]/,/^\[/{s/^cursorSize *= *//p}' "${XDG_CONFIG_HOME:-$HOME/.config}/kcminputrc" 2>/dev/null | tail -n 1)
+  case "$CURSOR_SIZE" in '' | *[!0-9]*) CURSOR_SIZE=24 ;; esac
+  export XCURSOR_THEME="${CURSOR_THEME:-breeze_cursors}" XCURSOR_SIZE="$CURSOR_SIZE"
   # FEX's x86 system is read-only for new folders: mkdir and most other
   # changes go to Android's own paths, and Android has no /tmp. Temporary
   # files go to a folder in the app's files instead.
@@ -151,10 +160,17 @@ kwin_x() {
     # would pick the desktop's scale by itself otherwise.
     width=$(xdpyinfo 2>/dev/null | awk '/dimensions:/ { split($2, d, "x"); print d[1]; exit }')
     case "$width" in '' | *[!0-9]*) width=0 ;; esac
-    scale=$(awk -v s="$xs" -v w="$width" 'BEGIN {
-      if (w > 0) { cap = int(w / 1080 * 4) / 4; if (s > cap) s = cap }
-      if (s < 1) s = 1
+    # ~/.config/deskdroid-steam-scale: "desktop" for the desktop's scale as it
+    # is (no stop at the screen's width), or a number of your own.
+    local own=""
+    [ -f "$HOME/.config/deskdroid-steam-scale" ] && own=$(head -n 1 "$HOME/.config/deskdroid-steam-scale" | tr -d ' \t\r')
+    scale=$(awk -v s="$xs" -v w="$width" -v own="$own" 'BEGIN {
+      if (own ~ /^[0-9.]+$/ && own + 0 >= 0.5) s = own
+      else if (own != "desktop" && w > 0) { cap = int(w / 1080 * 4) / 4; if (s > cap) s = cap }
+      if (s < 1 && own !~ /^[0-9.]+$/) s = 1
       printf "%g", s }')
+    # The pointer at the desktop's scale, whatever Steam's own ends up as.
+    export XCURSOR_SIZE=$(awk -v c="${CURSOR_SIZE:-24}" -v s="$xs" 'BEGIN { printf "%d", c * s + 0.5 }')
     export STEAM_FORCE_DESKTOPUI_SCALING="${STEAM_FORCE_DESKTOPUI_SCALING:-$scale}"
     # The client's own windows take the scale as an argument too, and its
     # GTK dialogs (GTK: whole numbers, the rest as text size) from GDK_SCALE.
@@ -162,6 +178,7 @@ kwin_x() {
     local whole="${scale%%.*}"; [ "${whole:-0}" -ge 1 ] 2>/dev/null || whole=1
     export GDK_SCALE="${GDK_SCALE:-$whole}"
     export GDK_DPI_SCALE="${GDK_DPI_SCALE:-$(awk -v s="$scale" -v w="$whole" 'BEGIN { printf "%.3f", s / w }')}"
+    say "pointer $XCURSOR_THEME at $XCURSOR_SIZE"
     say "desktop scale $xs, screen ${width} wide: Steam at $STEAM_FORCE_DESKTOPUI_SCALING (STEAM_FORCE_DESKTOPUI_SCALING, -forcedesktopscaling, GDK_SCALE $GDK_SCALE)"
     return 0
   done
