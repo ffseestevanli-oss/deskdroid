@@ -185,9 +185,14 @@ class TouchpadOverlay(c: Context) : View(c) {
             c.drawRoundRect(rect, mr, mr, fill)
             stroke.color = if (on) P.PINK else 0x66FF4FD8; stroke.strokeWidth = (if (on) 2f else 1.5f) * d
             c.drawRoundRect(rect, mr, mr, stroke)
-            label.color = if (on) P.PINK else 0xCCFFFFFF.toInt()
+            // Quiet text (Steven, build 1153): dim white, smaller and lighter; a latched key's pink, softened.
+            label.textSize = 9.5f * d
+            label.typeface = P.orbitron(context, 500)
+            label.color = if (on) (P.PINK and 0xFFFFFF) or (0xB3 shl 24) else 0x66FFFFFF
             c.drawText(listOf("CTRL", "ALT", "SUPER")[i], rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)
         }
+        label.textSize = 11 * d
+        label.typeface = P.orbitron(context, 700)
         for ((rect, b) in listOf(left to 1, right to 2)) {
             label.color = if (held == b) P.PINK else 0x99FFFFFF.toInt()
             c.drawText(if (b == 1) "L" else "R", rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)
