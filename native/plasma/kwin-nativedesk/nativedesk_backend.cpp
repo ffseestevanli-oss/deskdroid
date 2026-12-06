@@ -108,9 +108,28 @@ std::expected<void, OutputError> NativeDeskOutput::testPresentation(const std::s
     return {};
 }
 
-// The layer's endFrame already handed the frame to the compositor.
+// The layer's endFrame already handed the frame to the compositor, which
+// answers that commit with FRAME. KWin also presents frames with nothing
+// drawn: while a Qt animation runs (the shake-to-find cursor growing or
+// shrinking, any QML animation in KWin) it composites every refresh, and a
+// refresh where nothing moved updates no layer. No commit, so no FRAME ever
+// came, the frame stayed pending and KWin drew nothing again: the desktop
+// froze. A frame with nothing new is done one refresh later, here.
 std::expected<void, OutputError> NativeDeskOutput::present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame)
 {
+    if (!m_committed) {
+        static int logged = 0;
+        if (logged < 3) {
+            logged++;
+            qInfo("nativedesk: a frame with nothing new drawn, done without the compositor's FRAME");
+        }
+        const auto interval = std::chrono::nanoseconds(1'000'000'000'000LL / std::max(refreshRate(), 1u));
+        QTimer::singleShot(std::chrono::duration_cast<std::chrono::milliseconds>(interval), this, [frame] {
+            frame->presented(std::chrono::steady_clock::now().time_since_epoch(), PresentationMode::VSync);
+        });
+        return {};
+    }
+    m_committed = false;
     m_frame = frame;
     return {};
 }
@@ -1815,6 +1834,9 @@ void NativeDeskBackend::commit(int id, int fence)
     m.commit.y_invert = 0;
     send(m, fence);
     m_buffers[id].busy = true;
+    if (m_output) {
+        m_output->bufferCommitted();
+    }
 }
 
 } // namespace KWin
