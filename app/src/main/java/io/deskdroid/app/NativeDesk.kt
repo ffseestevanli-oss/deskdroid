@@ -2446,7 +2446,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         touchpad.release()
         windowDrag.release()
         NativeDesk.releaseAll()
-        padOverlay.held = 0; padOverlay.scrolling = false; padFingers.clear()
+        padOverlay.held = 0; padOverlay.scrolling = false; padButtonFingers.clear()
         refreshPadOverlay()
     }
 
@@ -2455,8 +2455,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     // the left); a touch elsewhere does nothing but the phone's gestures. Off in Direct touch, on a monitor (the phone is all touchpad
     // there), under the game controls, and with DD menu › Touchpad overlay › Hide.
     private val padOverlay by lazy { TouchpadOverlay(this) }
-    private val padFingers = HashMap<Int, android.graphics.PointF>() // fingers on the pad while a pad button is held
-    private var padButtonFinger = -1
+    // Fingers that landed on the overlay's L or R (pointer id -> 1 left, 2 right): each holds its button until it lifts.
+    private val padButtonFingers = HashMap<Int, Int>()
 
     fun refreshPadOverlay() {
         val show = started && !external && Prefs.touchpadOverlay(this) && Prefs.touchMode(this) != "direct" && !gameOverlay.active
@@ -2490,9 +2490,15 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun releasePadButton() {
-        if (padOverlay.held != 0) touchpad.buttons(0)
+        padButtonFingers.clear()
         padOverlay.held = 0
-        padFingers.clear()
+        touchpad.overlayButtons(0)
+    }
+
+    private fun padButtonsChanged() {
+        val held = padButtonFingers.values.fold(0) { m, b -> m or b }
+        padOverlay.held = held
+        touchpad.overlayButtons(held)
     }
 
     /** Where a touch landing at (rawX, rawY) belongs, with the overlay up: the pad, its buttons, or the desktop directly. */
@@ -2501,9 +2507,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val at = IntArray(2); padOverlay.getLocationOnScreen(at)
         val part = padOverlay.at(e.rawX - at[0], e.rawY - at[1])
         return when (part) {
-            TouchpadOverlay.PAD -> mode
-            TouchpadOverlay.LEFT -> "padleft"
-            TouchpadOverlay.RIGHT -> "padright"
+            TouchpadOverlay.PAD, TouchpadOverlay.LEFT, TouchpadOverlay.RIGHT -> "padtouch"
             TouchpadOverlay.SCROLL -> "padscroll"
             TouchpadOverlay.CTRL, TouchpadOverlay.ALT, TouchpadOverlay.SUPER -> { toggleMod(part); "offpad" }
             // Off the pad: nothing for the desktop (Steven, build 1150). The
@@ -2527,29 +2531,55 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    /** A touch that started on one of the pad's buttons: the button held until it lifts; other fingers move the pointer meanwhile (a drag). */
-    private fun padButton(e: MotionEvent, button: Int) {
-        val w = surfaceView.width.toFloat(); val h = surfaceView.height.toFloat()
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { padFingers.clear(); padButtonFinger = e.getPointerId(0); padOverlay.held = button; touchpad.buttons(button) }
-            MotionEvent.ACTION_POINTER_DOWN -> e.actionIndex.let { padFingers[e.getPointerId(it)] = android.graphics.PointF(e.getX(it), e.getY(it)) }
-            MotionEvent.ACTION_MOVE -> for ((id, last) in padFingers) {
-                val i = e.findPointerIndex(id); if (i < 0) continue
-                val dx = e.getX(i) - last.x; val dy = e.getY(i) - last.y
-                last.set(e.getX(i), e.getY(i))
-                val (x, y) = touchpad.position() ?: Pair(w / 2, h / 2)
-                val nx = (x + dx * Touchpad.speed).coerceIn(0f, w - 1); val ny = (y + dy * Touchpad.speed).coerceIn(0f, h - 1)
-                touchpad.moveTo(nx, ny)
-                NativeDesk.nativePointer(nx, ny, padOverlay.held)
+    /**
+     * A touch that started on the overlay's pad or its L or R. Each finger
+     * belongs to where it landed: one landing on L or R (first, second or
+     * third) holds that button until it lifts, even while fingers rest or move
+     * on the pad; one that lands on the pad is the touchpad's, and sliding onto
+     * a button later presses nothing. The touchpad sees only its own fingers
+     * (padOnly), and drags with the held buttons (Touchpad.overlayButtons).
+     */
+    private fun padTouch(e: MotionEvent) {
+        val act = e.actionMasked
+        if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_POINTER_DOWN) {
+            if (act == MotionEvent.ACTION_DOWN) releasePadButton()
+            val i = e.actionIndex
+            val at = IntArray(2); padOverlay.getLocationOnScreen(at)
+            val part = padOverlay.at(e.getRawX(i) - at[0], e.getRawY(i) - at[1])
+            if (part == TouchpadOverlay.LEFT || part == TouchpadOverlay.RIGHT) {
+                padButtonFingers[e.getPointerId(i)] = if (part == TouchpadOverlay.LEFT) 1 else 2
+                padButtonsChanged()
+                padOverlay.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                return
             }
-            MotionEvent.ACTION_POINTER_UP -> {
-                val id = e.getPointerId(e.actionIndex)
-                padFingers.remove(id)
-                // The button's own finger lifted first: let go, the others just stop.
-                if (id == padButtonFinger) releasePadButton()
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> releasePadButton()
         }
+        if (act == MotionEvent.ACTION_POINTER_UP && padButtonFingers.remove(e.getPointerId(e.actionIndex)) != null) {
+            padButtonsChanged(); return
+        }
+        padOnly(e)?.let { touchpad.onTouch(it, surfaceView.width.toFloat(), surfaceView.height.toFloat()); it.recycle() }
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) releasePadButton()
+    }
+
+    /** The touch without the fingers holding L or R, as the touchpad would have seen it alone (null: no pad finger in it). */
+    private fun padOnly(e: MotionEvent): MotionEvent? {
+        val act = e.actionMasked
+        val keep = (0 until e.pointerCount).filter { e.getPointerId(it) !in padButtonFingers }
+        if (keep.isEmpty()) return null
+        if (keep.size == e.pointerCount) return MotionEvent.obtain(e)
+        val props = Array(keep.size) { MotionEvent.PointerProperties().also { p -> e.getPointerProperties(keep[it], p) } }
+        val coords = Array(keep.size) { MotionEvent.PointerCoords().also { c -> e.getPointerCoords(keep[it], c) } }
+        val action = when (act) {
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                val idx = keep.indexOf(e.actionIndex)
+                if (idx < 0) return null
+                val first = keep.size == 1
+                if (act == MotionEvent.ACTION_POINTER_DOWN) (if (first) MotionEvent.ACTION_DOWN else act or (idx shl MotionEvent.ACTION_POINTER_INDEX_SHIFT))
+                else (if (first) MotionEvent.ACTION_UP else act or (idx shl MotionEvent.ACTION_POINTER_INDEX_SHIFT))
+            }
+            else -> act
+        }
+        return MotionEvent.obtain(e.downTime, e.eventTime, action, keep.size, props, coords, e.metaState, e.buttonState,
+            e.xPrecision, e.yPrecision, e.deviceId, e.edgeFlags, e.source, e.flags)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -2565,8 +2595,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) gestureMode = ""
         when {
             e.isFromSource(InputDevice.SOURCE_MOUSE) -> mouse(e)
-            mode == "padleft" -> padButton(e, 1)
-            mode == "padright" -> padButton(e, 2)
+            mode == "padtouch" -> {
+                touchpad.wheel = Prefs.scrollWheel(this)
+                touchpad.enhanced = Gestures.switch(Gestures.ENHANCED_TOUCHPAD)
+                padTouch(e)
+            }
             mode == "padscroll" -> padScroll(e)
             mode == "offpad" -> {}
             // A Move/Resize window gesture's drag (direct touch: where the finger is).
@@ -4164,7 +4197,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         private val buttonHold = Runnable {
             buttonHeld = if (buttonTaps >= 3) 2 else 1 // tap, tap, hold: the right button
             buttonTaps = 0
-            NativeDesk.nativePointer(px, py, hand(buttonHeld))
+            point(px, py, hand(buttonHeld))
         }
         private val buttonClicks = Runnable {
             repeat(buttonTaps) { click(1) }
@@ -4180,6 +4213,15 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
         fun moveTo(x: Float, y: Float) { px = x; py = y }
 
+        /**
+         * The touchpad overlay's L and R held now (bit 1 left, 2 right, before
+         * hand()), by fingers of their own: added to every press and move the
+         * touchpad sends, so the pad's fingers drag with them.
+         */
+        private var overlayHeld = 0
+        private fun point(x: Float, y: Float, b: Int) = NativeDesk.nativePointer(x, y, b or hand(overlayHeld))
+        fun overlayButtons(b: Int) { if (b == overlayHeld) return; overlayHeld = b; if (px >= 0) point(px, py, 0) }
+
         /** A captured mouse's relative movement (each sample's distance since the one before), on a w × h desktop. */
         fun captured(e: MotionEvent, w: Float, h: Float) {
             var dx = e.x; var dy = e.y
@@ -4189,12 +4231,12 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             val (ox, oy) = position() ?: Pair(w / 2, h / 2)
             val x = (ox + dx).coerceIn(0f, w - 1); val y = (oy + dy).coerceIn(0f, h - 1)
             moveTo(x, y)
-            NativeDesk.nativePointer(x, y, hand(e.buttonState))
+            point(x, y, hand(e.buttonState))
         }
         fun position(): Pair<Float, Float>? = if (px < 0) null else Pair(px, py)
 
         /** The buttons held (bit 1 left, 2 right), from on-screen buttons, at the pointer. */
-        fun buttons(b: Int) { if (px >= 0) NativeDesk.nativePointer(px, py, hand(b)) }
+        fun buttons(b: Int) = overlayButtons(b)
 
         fun onTouch(e: MotionEvent, w: Float, h: Float) {
             if (px < 0) { px = w / 2; py = h / 2 }
@@ -4217,10 +4259,10 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     // not a click and then a press (a double click: title bars maximize).
                     dragging = !middle && e.eventTime - lastTapAt < DOUBLE_TAP_MS
                     if (middle) {
-                        NativeDesk.nativePointer(px, py, 4)
+                        point(px, py, 4)
                     } else if (dragging) {
                         handler.removeCallbacks(pendingTap)
-                        NativeDesk.nativePointer(px, py, hand(1))
+                        point(px, py, hand(1))
                     }
                 }
                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> maxFingers = maxOf(maxFingers, n)
@@ -4233,18 +4275,18 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     } else {
                         px = (px + dx * speed).coerceIn(0f, w - 1)
                         py = (py + dy * speed).coerceIn(0f, h - 1)
-                        NativeDesk.nativePointer(px, py, if (middle) 4 else if (dragging) hand(1) else 0)
+                        point(px, py, if (middle) 4 else if (dragging) hand(1) else 0)
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     // A cancel (a three-finger tap took the touch) releases, never clicks.
                     val tap = e.actionMasked == MotionEvent.ACTION_UP && travel < TAP_SLOP && e.eventTime - downAt < TAP_MS
                     when {
-                        middle -> NativeDesk.nativePointer(px, py, 0)
+                        middle -> point(px, py, 0)
                         // Tap, tap: the second touch's press, its release, then one more
                         // click, so apps see a double click. Tap, hold (or move): a drag.
-                        dragging && tap -> { NativeDesk.nativePointer(px, py, 0); click(1) }
-                        dragging -> NativeDesk.nativePointer(px, py, 0)
+                        dragging && tap -> { point(px, py, 0); click(1) }
+                        dragging -> point(px, py, 0)
                         tap && maxFingers >= 2 -> click(2)
                         tap -> handler.postDelayed(pendingTap, DOUBLE_TAP_MS)
                     }
@@ -4268,17 +4310,17 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 windowHeld = windowArmed; windowArmed = 0
                 handler.removeCallbacks(pendingTap)
                 NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, true)
-                NativeDesk.nativePointer(px, py, windowHeld)
+                point(px, py, windowHeld)
             } else if (windowHeld == 0) {
                 return false
             } else when (e.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
                     px = (px + (cx - lastX) * speed).coerceIn(0f, w - 1)
                     py = (py + (cy - lastY) * speed).coerceIn(0f, h - 1)
-                    NativeDesk.nativePointer(px, py, windowHeld)
+                    point(px, py, windowHeld)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    NativeDesk.nativePointer(px, py, 0)
+                    point(px, py, 0)
                     NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
                     windowHeld = 0
                 }
@@ -4332,7 +4374,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                         px = (px + (e.getX(a) - anchorX) * speed).coerceIn(0f, w - 1)
                         py = (py + (e.getY(a) - anchorY) * speed).coerceIn(0f, h - 1)
                         anchorX = e.getX(a); anchorY = e.getY(a)
-                        NativeDesk.nativePointer(px, py, hand(buttonHeld))
+                        point(px, py, hand(buttonHeld))
                     }
                 }
                 MotionEvent.ACTION_POINTER_UP -> {
@@ -4377,14 +4419,14 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             handler.removeCallbacks(pendingTap)
             handler.removeCallbacks(buttonClicks)
             handler.removeCallbacks(buttonHold)
-            if (dragging || middle || buttonHeld != 0) NativeDesk.nativePointer(px.coerceAtLeast(0f), py.coerceAtLeast(0f), 0)
+            if (dragging || middle || buttonHeld != 0) point(px.coerceAtLeast(0f), py.coerceAtLeast(0f), 0)
             dragging = false; middle = false; buttonHeld = 0
             buttonId = -1; buttonTaps = 0; buttonMode = false
         }
 
         private fun releaseButton() {
             if (buttonHeld == 0) return
-            NativeDesk.nativePointer(px, py, 0)
+            point(px, py, 0)
             buttonHeld = 0
         }
 
@@ -4437,8 +4479,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         private val pendingTap = Runnable { click(1) }
 
         private fun click(button: Int) {
-            NativeDesk.nativePointer(px, py, hand(button))
-            NativeDesk.nativePointer(px, py, 0)
+            point(px, py, hand(button))
+            point(px, py, 0)
         }
 
         private inline fun avgWithout(e: MotionEvent, skip: Int, v: (Int) -> Float) =

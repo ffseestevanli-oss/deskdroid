@@ -57,7 +57,7 @@ class TouchpadOverlay(c: Context) : View(c) {
     /** The scroll strip is in use (lit). */
     var scrolling = false
         set(v) { if (field != v) { field = v; invalidate() } }
-    /** The mouse button held from the pad's own buttons (1 left, 2 right), lit while held. */
+    /** The mouse buttons held from the pad's own L and R (bits: 1 left, 2 right), lit while held. */
     var held = 0
         set(v) { if (field != v) { field = v; invalidate() } }
 
@@ -142,14 +142,14 @@ class TouchpadOverlay(c: Context) : View(c) {
                 fill.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, 0x59201A30, 0x6610101A, Shader.TileMode.CLAMP)
                 c.drawRoundRect(rect, r, r, fill)
                 fill.shader = null
-                if (held == b) { fill.color = 0x40FF4FD8; c.drawRoundRect(rect, r, r, fill) }
-                stroke.color = if (held == b) P.PINK else 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
+                if ((held and b) != 0) { fill.color = 0x40FF4FD8; c.drawRoundRect(rect, r, r, fill) }
+                stroke.color = if ((held and b) != 0) P.PINK else 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
                 c.drawRoundRect(rect, r, r, stroke)
             }
         } else {
             // The buttons: lit while held.
             for ((rect, b) in listOf(left to 1, right to 2)) {
-                if (held == b) {
+                if ((held and b) != 0) {
                     fill.color = 0x40FF4FD8
                     c.save(); c.clipRect(rect); c.drawRoundRect(pad, r, r, fill); c.restore()
                 }
@@ -194,7 +194,7 @@ class TouchpadOverlay(c: Context) : View(c) {
         label.textSize = 11 * d
         label.typeface = P.orbitron(context, 700)
         for ((rect, b) in listOf(left to 1, right to 2)) {
-            label.color = if (held == b) P.PINK else 0x99FFFFFF.toInt()
+            label.color = if ((held and b) != 0) P.PINK else 0x99FFFFFF.toInt()
             c.drawText(if (b == 1) "L" else "R", rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)
         }
     }
