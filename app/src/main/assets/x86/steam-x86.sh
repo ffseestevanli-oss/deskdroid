@@ -231,6 +231,43 @@ steamrt_off() {
   fi
 }
 
+# Games start through a Steam Linux Runtime too (Proton through
+# "SteamLinuxRuntime_4" or "_sniper", native games through "_soldier"): each
+# is a folder in a Steam library whose _v2-entry-point makes the same
+# container, and the game ends within a second ("pressure-vessel-wrap: E:
+# opendir(/proc/self/root): Permission denied"). Steam takes that file by its
+# place, so a small script goes there that hands over to DeskDroid's stand-in
+# (steamrt/_v2-entry-point) with that runtime's own libraries; Steam's file
+# stays beside it as _v2-entry-point.steam. Steam puts its own back when it
+# updates a runtime or checks its files: done again at each start, and every
+# half minute while Steam runs (a runtime it has just downloaded).
+# ~/.config/deskdroid-steam-real-rt keeps Steam's own.
+steamrt_games() {
+  [ -e "$HOME/.config/deskdroid-steam-real-rt" ] && return 0
+  local standin lib rt f
+  standin="$(cd "${DESKDROID_X86:-$(dirname "$0")/..}/bin/steamrt" 2>/dev/null && pwd)/_v2-entry-point"
+  [ -f "$standin" ] || return 0
+  {
+    echo "$STEAMDIR"
+    sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$STEAMDIR/steamapps/libraryfolders.vdf" 2>/dev/null
+  } | sort -u | while IFS= read -r lib; do
+    for rt in "$lib"/steamapps/common/SteamLinuxRuntime*; do
+      f="$rt/_v2-entry-point"
+      [ -f "$f" ] || continue
+      grep -q '^# DeskDroid stand-in' "$f" 2>/dev/null && continue
+      mv -f "$f" "$f.steam" || continue
+      {
+        echo '#!/bin/sh'
+        echo '# DeskDroid stand-in (steam-x86.sh steamrt_games): no container on Android.'
+        echo "# Steam's own file is _v2-entry-point.steam."
+        echo 'DESKDROID_STEAMRT_REAL="$(cd "$(dirname "$0")" && pwd)"'
+        echo 'export DESKDROID_STEAMRT_REAL'
+        echo "exec '$standin' \"\$@\""
+      } >"$f" && chmod 755 "$f" && say "games of ${rt##*/} run without its container"
+    done
+  done
+}
+
 run() {
   [ -f "$STEAMDIR/steam.sh" ] || die "Steam isn't set up (run deskdroid-steam in Konsole)"
   local extra=""
@@ -250,10 +287,14 @@ run() {
     set +a
   fi
   cd "$STEAMDIR" || die "no $STEAMDIR"
+  steamrt_games
+  ( while sleep 30; do steamrt_games; done ) &
+  local watch=$!
   say "starting Steam: steam.sh $STEAM_ARGS $extra $*"
   # shellcheck disable=SC2086
   "$STEAMDIR/steam.sh" $STEAM_ARGS $extra "$@"
   local status=$?
+  kill "$watch" 2>/dev/null
   say "Steam exited ($status)"
   [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
   return $status
