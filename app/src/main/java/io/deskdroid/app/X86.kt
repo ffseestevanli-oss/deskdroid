@@ -88,11 +88,14 @@ object X86 {
             // In the menus once Steam is installed (the assistant flips it too,
             // right after an install or uninstall: steamassistant/backend.cpp).
             val steamInstalled = File(c.filesDir, ".local/share/Steam/steam.sh").exists()
+            // Steam's own icon once steam-x86.sh has taken it from Valve's package.
+            val steamIcon = File(c.filesDir, ".local/share/icons/hicolor/256x256/apps/steam.png")
+                .takeIf { it.exists() }?.path ?: "applications-games"
             File(c.filesDir, ".local/share/applications").apply { mkdirs() }
                 .resolve("deskdroid-steam.desktop").writeText(
                     "[Desktop Entry]\n# Written by DeskDroid (X86.kt) at each start.\nType=Application\n" +
                     "Name=Steam\nComment=Valve's x86 Steam client through FEX-Emu\nNoDisplay=${!steamInstalled}\n" +
-                    "Exec=${File(bin, "deskdroid-steam").path} %U\nIcon=applications-games\nTerminal=false\n" +
+                    "Exec=${File(bin, "deskdroid-steam").path} %U\nIcon=$steamIcon\nTerminal=false\n" +
                     "Categories=Game;\nMimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;\n" +
                     "StartupWMClass=steam\nKeywords=games;x86;FEX;\n")
             if (installed(c)) writeEtc(c)

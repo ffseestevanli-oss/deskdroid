@@ -68,6 +68,38 @@ clean_env() {
   export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 }
 
+# Steam's own icon for the menu and the taskbar: Valve's package has it
+# (usr/share/icons/hicolor/<size>/apps/steam.png), the bootstrap doesn't. It
+# goes to ~/.local/share/icons, and the menu entry X86.kt writes names the
+# 256 one by its path (from the next desktop start by itself; here at once).
+ICON_DIR=$HOME/.local/share/icons/hicolor
+STEAM_ICON=$ICON_DIR/256x256/apps/steam.png
+
+steam_icon_from() { # <unpacked package>
+  local f size
+  for f in "$1"/usr/share/icons/hicolor/*/apps/steam.png; do
+    [ -f "$f" ] || continue
+    size=${f%/apps/steam.png}; size=${size##*/}
+    mkdir -p "$ICON_DIR/$size/apps" && cp -f "$f" "$ICON_DIR/$size/apps/steam.png"
+  done
+  [ -f "$STEAM_ICON" ] || return 1
+  local entry="$HOME/.local/share/applications/deskdroid-steam.desktop"
+  [ -f "$entry" ] && sed -i "s|^Icon=.*|Icon=$STEAM_ICON|" "$entry"
+  say "Steam's icon is in $ICON_DIR"
+}
+
+# A Steam set up before DeskDroid kept the icon: Valve's package once more
+# (20 MB), in the background, only for the icon. Nothing depends on it.
+steam_icon() {
+  [ -f "$STEAM_ICON" ] && return 0
+  (
+    tmp=$(mktemp -d) || exit 0
+    curl -fsL --retry 2 --connect-timeout 30 --speed-limit 1024 --speed-time 60 -o "$tmp/steam.deb" "$DEB_URL" \
+      && dpkg-deb -x "$tmp/steam.deb" "$tmp/deb" && steam_icon_from "$tmp/deb"
+    rm -rf "$tmp"
+  ) >/dev/null 2>&1 &
+}
+
 setup() {
   local tmp
   tmp=$(mktemp -d) || die "no temporary folder"
@@ -80,6 +112,7 @@ setup() {
   mkdir -p "$STEAMDIR"
   tar -xJf "$boot" -C "$STEAMDIR" || { rm -rf "$tmp"; die "couldn't unpack Steam"; }
   cp "$boot" "$STEAMDIR/bootstrap.tar.xz"
+  steam_icon_from "$tmp/deb" || say "no icon in Valve's package"
   rm -rf "$tmp"
   [ -f "$STEAMDIR/steam.sh" ] || die "no steam.sh in Valve's bootstrap"
   chmod +x "$STEAMDIR/steam.sh"
@@ -287,6 +320,7 @@ run() {
     set +a
   fi
   cd "$STEAMDIR" || die "no $STEAMDIR"
+  steam_icon
   steamrt_games
   ( while sleep 30; do steamrt_games; done ) &
   local watch=$!
