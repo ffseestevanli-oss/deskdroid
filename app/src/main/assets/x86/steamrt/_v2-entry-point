@@ -115,6 +115,43 @@ case "$1" in
       log "OpenGL on the phone's GPU (virpipe, $sock); Proton with wined3d=$PROTON_USE_WINED3D"
     else
       log "OpenGL on the CPU (llvmpipe): no GPU server at $sock, or deskdroid-steam-software-gl"
-    fi ;;
+    fi
+    game=1 ;;
 esac
-exec "$@"
+[ -n "${game:-}" ] || exec "$@"
+
+# A game: what it and Proton say goes where "Steam logs" (DeskDroid's
+# Settings) collects it, Steam's logs folder, as .txt: a game that ends in
+# its first seconds leaves nothing in Steam's own logs.
+#   deskdroid-game-<app id>.txt   the command, the OpenGL it gets, its output
+#   proton-<app id>.txt           Proton's own log (PROTON_LOG), the last 2 MB
+# Not with ~/.config/deskdroid-steam-quiet.
+if [ -e "$HOME/.config/deskdroid-steam-quiet" ]; then exec "$@"; fi
+logs="$HOME/.local/share/Steam/logs"
+id="${SteamAppId:-${SteamGameId:-game}}"
+out="$logs/deskdroid-game-$id.txt"
+mkdir -p "$logs"
+# The last launches only.
+if [ -f "$out" ] && [ "$(wc -c <"$out" 2>/dev/null || echo 0)" -gt 1000000 ]; then
+  tail -c 300000 "$out" >"$out.new" 2>/dev/null && mv -f "$out.new" "$out"
+fi
+export PROTON_LOG="${PROTON_LOG:-1}" PROTON_LOG_DIR="${PROTON_LOG_DIR:-$logs}"
+{
+  echo "=== $(date) $me[$$]: $*"
+  echo "GALLIUM_DRIVER=${GALLIUM_DRIVER:-} VTEST_SOCKET_NAME=${VTEST_SOCKET_NAME:-} PROTON_USE_WINED3D=${PROTON_USE_WINED3D:-} DISPLAY=${DISPLAY:-}"
+  # Which OpenGL an x86 program gets here, once per launch (the "run" verb
+  # comes first and is short).
+  case " $* " in *" waitforexitandrun "*)
+    if command -v glxinfo >/dev/null 2>&1; then
+      timeout 30 glxinfo -B 2>&1 | grep -v 'LD_PRELOAD cannot' | head -n 30
+    else
+      echo "no glxinfo in the x86 system"
+    fi ;;
+  esac
+} >>"$out" 2>&1
+"$@" >>"$out" 2>&1
+status=$?
+echo "=== exit status $status" >>"$out"
+plog="$PROTON_LOG_DIR/steam-$id.log"
+[ -f "$plog" ] && tail -c 2000000 "$plog" >"$logs/proton-$id.txt" 2>/dev/null
+exit $status
