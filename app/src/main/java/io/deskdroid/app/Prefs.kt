@@ -112,6 +112,9 @@ object Prefs {
     /** The touchpad overlay in Touchpad mode (DD menu › Touchpad overlay, TouchpadOverlay.kt). */
     fun touchpadOverlay(c: Context) = prefs(c).getBoolean("touchpad_overlay", true)
     fun setTouchpadOverlay(c: Context, on: Boolean) = prefs(c).edit().putBoolean("touchpad_overlay", on).apply()
+    /** Ctrl, Alt and Super toggles above the touchpad overlay (DD menu › Touchpad modifier keys). */
+    fun touchpadMods(c: Context) = prefs(c).getBoolean("touchpad_mods", true)
+    fun setTouchpadMods(c: Context, on: Boolean) = prefs(c).edit().putBoolean("touchpad_mods", on).apply()
     fun setMouseCapture(c: Context, on: Boolean) = prefs(c).edit().putBoolean("mouse_capture", on).apply()
 
     /** While the desktop is on a monitor, Android's desktop mode and DeX are kept off it (MonitorGuard, the desktop helper). */

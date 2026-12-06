@@ -14,7 +14,10 @@ import io.deskdroid.app.ui.Party as P
  * see-through pad across the bottom of the phone's screen, like a laptop's,
  * with a left and a right button along its lower edge and a scroll strip on
  * its right (landscape: the pad sits on the right of the screen, and the
- * buttons stand on the left, the left button below the right one). A touch that starts
+ * buttons stand on the left, the left button below the right one), and
+ * above it Ctrl, Alt and Super, which a tap latches down and the next tap
+ * lets go (DD menu › Touchpad modifier keys). In portrait the pad moves up
+ * above the phone's keyboard while it's open. A touch that starts
  * on the pad moves the pointer the way the whole screen does in Touchpad
  * mode (taps click, two fingers scroll); one that starts on a button holds
  * that mouse button while the finger stays (another finger on the pad then
@@ -29,6 +32,10 @@ class TouchpadOverlay(c: Context) : View(c) {
         const val LEFT = 2
         const val RIGHT = 3
         const val SCROLL = 4
+        // The modifier keys above the pad (DD menu › Touchpad modifier keys): tapped on, tapped off.
+        const val CTRL = 5
+        const val ALT = 6
+        const val SUPER = 7
     }
 
     private val d = c.resources.displayMetrics.density
@@ -36,6 +43,17 @@ class TouchpadOverlay(c: Context) : View(c) {
     private val left = RectF()
     private val right = RectF()
     private val strip = RectF()
+    private val modRects = listOf(RectF(), RectF(), RectF()) // Ctrl, Alt, Super
+
+    /** Screen pixels the phone's keyboard covers at the bottom (0: down): in portrait the pad moves above it. */
+    var keyboard = 0f
+        set(v) { if (field != v) { field = v; relayout() } }
+    /** The modifier keys' row is shown. */
+    var mods = true
+        set(v) { if (field != v) { field = v; relayout() } }
+    /** The modifier keys latched now (CTRL, ALT, SUPER), lit. */
+    val latched = HashSet<Int>()
+    private fun relayout() { if (width > 0) onSizeChanged(width, height, width, height); invalidate() }
     /** The scroll strip is in use (lit). */
     var scrolling = false
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -54,13 +72,18 @@ class TouchpadOverlay(c: Context) : View(c) {
         // Portrait: nearly the full width, a third of the height; landscape:
         // on the right, so the left hand has the desktop itself.
         val pw = if (portrait) w - 2 * margin - sw - gap else w * 0.36f
-        val ph = if (portrait) h * 0.30f else h * 0.56f
-        // Clear of the desktop's own panel (the taskbar) along the bottom.
-        val bottom = h - maxOf(56 * d, h * 0.055f)
+        // Clear of the desktop's own panel (the taskbar) along the bottom;
+        // in portrait above the phone's keyboard while it's up, and smaller.
+        val kb = if (portrait && keyboard > 0) keyboard else 0f
+        val ph = if (kb > 0) h * 0.20f else if (portrait) h * 0.30f else h * 0.56f
+        val bottom = if (kb > 0) h - kb - margin else h - maxOf(56 * d, h * 0.055f)
         val right0 = w - margin - sw - gap
         pad.set(right0 - pw, bottom - ph, right0, bottom)
         strip.set(right0 + gap, pad.top, right0 + gap + sw, bottom)
         landscape = !portrait
+        // Ctrl, Alt, Super: a row just above the pad, as wide as it.
+        val mh = 34 * d; val mw = (pad.width() - 2 * gap) / 3
+        modRects.forEachIndexed { i, r -> val l = pad.left + i * (mw + gap); r.set(l, pad.top - gap - mh, l + mw, pad.top - gap) }
         if (portrait) {
             // A row along the pad's bottom: L on the left, R on the right.
             val bh = minOf(52 * d, ph * 0.26f)
@@ -83,6 +106,9 @@ class TouchpadOverlay(c: Context) : View(c) {
 
     /** What (x, y), in this view's pixels, is on: PAD, LEFT, RIGHT, SCROLL, or 0 (elsewhere: nothing). */
     fun at(x: Float, y: Float): Int = when {
+        mods && modRects[0].contains(x, y) -> CTRL
+        mods && modRects[1].contains(x, y) -> ALT
+        mods && modRects[2].contains(x, y) -> SUPER
         strip.contains(x, y) -> SCROLL
         left.contains(x, y) -> LEFT
         right.contains(x, y) -> RIGHT
@@ -152,6 +178,16 @@ class TouchpadOverlay(c: Context) : View(c) {
         c.drawText("▼", strip.centerX(), strip.bottom - 14 * d, label)
         label.textSize = 11 * d
         label.typeface = P.orbitron(context, 700)
+        if (mods) for ((i, rect) in modRects.withIndex()) {
+            val on = (CTRL + i) in latched
+            val mr = rect.height() / 2
+            fill.color = if (on) 0xCC24102A.toInt() else 0x66101018
+            c.drawRoundRect(rect, mr, mr, fill)
+            stroke.color = if (on) P.PINK else 0x66FF4FD8; stroke.strokeWidth = (if (on) 2f else 1.5f) * d
+            c.drawRoundRect(rect, mr, mr, stroke)
+            label.color = if (on) P.PINK else 0xCCFFFFFF.toInt()
+            c.drawText(listOf("CTRL", "ALT", "SUPER")[i], rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)
+        }
         for ((rect, b) in listOf(left to 1, right to 2)) {
             label.color = if (held == b) P.PINK else 0x99FFFFFF.toInt()
             c.drawText(if (b == 1) "L" else "R", rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)

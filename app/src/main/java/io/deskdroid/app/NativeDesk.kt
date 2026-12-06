@@ -873,6 +873,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             h = (insets.getInsets(WindowInsets.Type.ime()).bottom - below).coerceAtLeast(0).toFloat()
         }
         NativeDesk.nativeSetKeyboard(h)
+        // The touchpad overlay covers the whole window: the keyboard's own height, Android's bar included.
+        padOverlay.keyboard = if (h > 0f && Build.VERSION.SDK_INT >= 30) (insets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0).toFloat() else 0f
     }
 
     /** On a monitor (display out): the phone becomes its touchpad and keyboard. */
@@ -2459,10 +2461,32 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     fun refreshPadOverlay() {
         val show = started && !external && Prefs.touchpadOverlay(this) && Prefs.touchMode(this) != "direct" && !gameOverlay.active
         val v = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        padOverlay.mods = Prefs.touchpadMods(this)
+        if (!padOverlay.mods) releaseMods()
         if (padOverlay.visibility == v) return
         padOverlay.visibility = v
-        if (!show) releasePadButton()
+        if (!show) { releasePadButton(); releaseMods() }
         AppLog.i("Touchpad overlay: ${if (show) "shown" else "hidden"}")
+    }
+
+    private fun modKey(part: Int) = when (part) {
+        TouchpadOverlay.CTRL -> KeyEvent.KEYCODE_CTRL_LEFT
+        TouchpadOverlay.ALT -> KeyEvent.KEYCODE_ALT_LEFT
+        else -> KeyEvent.KEYCODE_META_LEFT
+    }
+
+    /** A modifier key above the pad tapped: down until it's tapped again (or the overlay goes, or the screen). */
+    private fun toggleMod(part: Int) {
+        val on = part !in padOverlay.latched
+        if (on) padOverlay.latched += part else padOverlay.latched -= part
+        NativeDesk.nativeKey(modKey(part), 0, on)
+        padOverlay.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        padOverlay.invalidate()
+    }
+
+    private fun releaseMods() {
+        for (part in padOverlay.latched) NativeDesk.nativeKey(modKey(part), 0, false)
+        if (padOverlay.latched.isNotEmpty()) { padOverlay.latched.clear(); padOverlay.invalidate() }
     }
 
     private fun releasePadButton() {
@@ -2475,11 +2499,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private fun padRoute(e: MotionEvent, mode: String): String {
         if (padOverlay.visibility != android.view.View.VISIBLE) return mode
         val at = IntArray(2); padOverlay.getLocationOnScreen(at)
-        return when (padOverlay.at(e.rawX - at[0], e.rawY - at[1])) {
+        val part = padOverlay.at(e.rawX - at[0], e.rawY - at[1])
+        return when (part) {
             TouchpadOverlay.PAD -> mode
             TouchpadOverlay.LEFT -> "padleft"
             TouchpadOverlay.RIGHT -> "padright"
             TouchpadOverlay.SCROLL -> "padscroll"
+            TouchpadOverlay.CTRL, TouchpadOverlay.ALT, TouchpadOverlay.SUPER -> { toggleMod(part); "offpad" }
             // Off the pad: nothing for the desktop (Steven, build 1150). The
             // phone's gestures there (edges, three fingers...) are taken
             // before this, in dispatchTouchEvent, and still work.
@@ -2590,6 +2616,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         super.onWindowFocusChanged(hasFocus)
         // Keys held when the keyboard moves elsewhere would otherwise stay down in the desktop.
         if (!hasFocus) { NativeDesk.releaseKeys(); gameOverlay.releaseAll(); releasePadButton() }
+        // Latched modifiers stay latched while a dialog has the focus, but not once DeskDroid leaves the screen.
         // Android shows its clipboard to focused windows only: a copy made in another app meanwhile.
         if (hasFocus && NativeDesk.running) SharedClipboard.focused()
         // The monitor's window took the focus: the mouse is the desktop's
@@ -2893,6 +2920,12 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 io.deskdroid.app.ui.Segmented(ui, listOf("Show", "Hide"),
                     if (Prefs.touchpadOverlay(this)) 0 else 1) { i ->
                     Prefs.setTouchpadOverlay(this, i == 0)
+                    refreshPadOverlay()
+                }.view,
+                // Ctrl, Alt and Super above the pad, each tapped on and off.
+                io.deskdroid.app.ui.Segmented(ui, listOf("Ctrl Alt Super keys", "No modifier keys"),
+                    if (Prefs.touchpadMods(this)) 0 else 1) { i ->
+                    Prefs.setTouchpadMods(this, i == 0)
                     refreshPadOverlay()
                 }.view),
             section("Scroll behavior",
@@ -3715,7 +3748,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (started) { MonitorOverlay.replaced(); tookSurface(); NativeDesk.nativeResized(); main.post(tick) }
         }
     }
-    override fun onPause() { super.onPause(); inFront = false; main.removeCallbacks(refreshBarGlass); gameOverlay.releaseAll() }
+    override fun onPause() { super.onPause(); releaseMods(); inFront = false; main.removeCallbacks(refreshBarGlass); gameOverlay.releaseAll() }
 
     /** The phone's window while the desktop is on a monitor that's still plugged in. */
     private fun monitorHasDesktop() =
