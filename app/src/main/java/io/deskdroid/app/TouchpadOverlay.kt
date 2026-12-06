@@ -14,7 +14,8 @@ import io.deskdroid.app.ui.Party as P
  * see-through pad across the bottom of the phone's screen, like a laptop's,
  * with a left and a right button along its lower edge and a scroll strip on
  * its right (landscape: the pad sits on the right of the screen, and the
- * buttons stand on the left, the left button below the right one), and
+ * buttons stand on the left, the left button below the right one, and
+ * a second L and R sit under the pad for one hand), and
  * above it Ctrl, Alt and Super, which a tap latches down and the next tap
  * lets go (DD menu › Touchpad modifier keys). In portrait the pad moves up
  * above the phone's keyboard while it's open. A touch that starts
@@ -42,6 +43,9 @@ class TouchpadOverlay(c: Context) : View(c) {
     private val pad = RectF()
     private val left = RectF()
     private val right = RectF()
+    // Landscape only: a second L and R under the pad, for one hand (Steven, build 1155).
+    private val left2 = RectF()
+    private val right2 = RectF()
     private val strip = RectF()
     private val modRects = listOf(RectF(), RectF(), RectF()) // Ctrl, Alt, Super
 
@@ -84,6 +88,7 @@ class TouchpadOverlay(c: Context) : View(c) {
         // Ctrl, Alt, Super: a row just above the pad, as wide as it.
         val mh = 34 * d; val mw = (pad.width() - 2 * gap) / 3
         modRects.forEachIndexed { i, r -> val l = pad.left + i * (mw + gap); r.set(l, pad.top - gap - mh, l + mw, pad.top - gap) }
+        left2.setEmpty(); right2.setEmpty()
         if (portrait) {
             // A row along the pad's bottom: L on the left, R on the right.
             val bh = minOf(52 * d, ph * 0.26f)
@@ -98,9 +103,16 @@ class TouchpadOverlay(c: Context) : View(c) {
             val mid = pad.top + ph * 0.42f
             right.set(margin, pad.top, margin + bw, mid - gap / 2)
             left.set(margin, mid + gap / 2, margin + bw, bottom)
+            // And a row under the pad for the right thumb alone (one-handed),
+            // L on the left, R on the right; the pad gives up that height.
+            val bh = minOf(48 * d, ph * 0.22f)
+            pad.bottom = bottom - bh - gap
+            left2.set(pad.left, bottom - bh, pad.centerX() - gap / 2, bottom)
+            right2.set(pad.centerX() + gap / 2, bottom - bh, pad.right, bottom)
             gridBottom = pad.bottom
         }
     }
+    private fun buttons() = if (landscape) listOf(left to 1, right to 2, left2 to 1, right2 to 2) else listOf(left to 1, right to 2)
     private var landscape = false
     private var gridBottom = 0f
 
@@ -110,8 +122,8 @@ class TouchpadOverlay(c: Context) : View(c) {
         mods && modRects[1].contains(x, y) -> ALT
         mods && modRects[2].contains(x, y) -> SUPER
         strip.contains(x, y) -> SCROLL
-        left.contains(x, y) -> LEFT
-        right.contains(x, y) -> RIGHT
+        left.contains(x, y) || left2.contains(x, y) -> LEFT
+        right.contains(x, y) || right2.contains(x, y) -> RIGHT
         pad.contains(x, y) -> PAD
         else -> 0
     }
@@ -137,8 +149,8 @@ class TouchpadOverlay(c: Context) : View(c) {
         while (y < gridBottom) { c.drawLine(pad.left, y, pad.right, y, grid); y += step }
         c.restore()
         if (landscape) {
-            // Separate buttons on the left: glass, lit while held.
-            for ((rect, b) in listOf(left to 1, right to 2)) {
+            // Separate buttons on the left and under the pad: glass, lit while held.
+            for ((rect, b) in buttons()) {
                 fill.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, 0x59201A30, 0x6610101A, Shader.TileMode.CLAMP)
                 c.drawRoundRect(rect, r, r, fill)
                 fill.shader = null
@@ -193,7 +205,7 @@ class TouchpadOverlay(c: Context) : View(c) {
         }
         label.textSize = 11 * d
         label.typeface = P.orbitron(context, 700)
-        for ((rect, b) in listOf(left to 1, right to 2)) {
+        for ((rect, b) in buttons()) {
             label.color = if ((held and b) != 0) P.PINK else 0x99FFFFFF.toInt()
             c.drawText(if (b == 1) "L" else "R", rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)
         }
