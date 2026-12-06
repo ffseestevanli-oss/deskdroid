@@ -34,6 +34,7 @@
 #include <semaphore.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -352,6 +353,55 @@ P1(int, chdir, (const char *p), (map(p, b)), const char *)
 /* A program kept in /tmp (an installer's unpacked helper). */
 P1(int, execve, (const char *p, char *const a[], char *const e[]), (map(p, b), a, e), const char *, char *const *, char *const *)
 P1(int, execv, (const char *p, char *const a[]), (map(p, b), a), const char *, char *const *)
+
+/*
+ * Code made runnable after it was changed. Wine maps a Windows library from
+ * its file, writes into the copy (relocations, patches), and then asks for
+ * the pages to be executable. Android refuses that for a file in an app's
+ * data ("execmod"; EACCES), Wine says "failed to set ... protection ...,
+ * noexec filesystem?", and the program dies at its first instruction. Memory
+ * that belongs to no file may be made executable, so the pages are replaced
+ * by such memory with the same contents, and asked for again.
+ */
+EXPORT int mprotect(void *addr, size_t len, int prot) {
+    REAL(int, mprotect, void *, size_t, int);
+    int r = real(addr, len, prot);
+    if (r == 0 || !(prot & PROT_EXEC) || (errno != EACCES && errno != EPERM) || !len) return r;
+    int e = errno;
+    long ps = sysconf(_SC_PAGESIZE);
+    if (ps <= 0 || ((uintptr_t)addr & (ps - 1))) { errno = e; return r; }
+    len = (len + ps - 1) & ~(size_t)(ps - 1);
+    /* Only private mappings: a copy of a shared one would no longer be shared. */
+    FILE *(*fo)(const char *, const char *) = (FILE *(*)(const char *, const char *))dlsym(RTLD_NEXT, "fopen");
+    FILE *f = fo ? fo("/proc/self/maps", "r") : NULL;
+    if (f) {
+        char line[512]; uintptr_t at = (uintptr_t)addr, end = at + len; int ok = 1;
+        while (fgets(line, sizeof line, f)) {
+            unsigned long long a, b; char perm[8];
+            if (sscanf(line, "%llx-%llx %7s", &a, &b, perm) != 3) continue;
+            if (b <= at || a >= end) continue;
+            if (perm[3] != 'p') ok = 0;
+            if (a <= at) at = b < end ? b : end; else ok = 0;   /* a hole */
+        }
+        fclose(f);
+        if (!ok || at < end) { errno = e; return r; }
+    }
+    if (real(addr, len, PROT_READ) != 0) { errno = e; return r; }
+    void *copy = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (copy == MAP_FAILED) { errno = e; return r; }
+    memcpy(copy, addr, len);
+    if (mmap(addr, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED) {
+        munmap(copy, len); errno = e; return r;
+    }
+    memcpy(addr, copy, len);
+    munmap(copy, len);
+    r = real(addr, len, prot);
+    e = errno;
+    static int said;
+    if (!said) { said = 1; tlog("mprotect %p+%zu prot %d refused for a file's pages; copied to plain memory: %s (the first like it)", addr, len, prot, r ? strerror(e) : "ok"); }
+    errno = e;
+    return r;
+}
 P1(int, unlink, (const char *p), (map(p, b)), const char *)
 EXPORT int unlinkat(int d, const char *p, int f) { char b[PATH_MAX]; REAL(int, unlinkat, int, const char *, int); return real(d, map(p, b), f); }
 P1(int, chmod, (const char *p, mode_t m), (map(p, b), m), const char *, mode_t)
