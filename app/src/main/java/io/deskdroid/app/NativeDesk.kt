@@ -274,7 +274,11 @@ object NativeDesk {
         return setExternalScale(c, EXTERNAL_SCALES[i])
     }
 
-    private fun setExternalScale(c: android.content.Context, s: Float): Float {
+    /**
+     * The monitor's scale, applied now: the DD menu's Scale buttons and
+     * System Settings › Display Settings both come here.
+     */
+    fun setExternalScale(c: android.content.Context, s: Float): Float {
         Prefs.setExternalScale(c, s)
         if (onMonitor) MonitorScales.remember(c, s) // this monitor keeps it
         if (running && onMonitor) nativeSetScale(desktopScale(c))
@@ -295,19 +299,26 @@ object NativeDesk {
         val next = (if (dir > 0) steps.firstOrNull { it > now + 0.001f } else steps.lastOrNull { it < now - 0.001f })
             ?: return false
         if (onMonitor) { setExternalScale(c, next); return true }
-        Prefs.setNativeScale(c, next)
-        if (running) nativeSetScale(desktopScale(c))
-        AppLog.i("Native desktop: scale ${scaleText(next)}")
-        DisplaySettings.publish(c)
+        setPhoneScale(c, next)
         return true
     }
 
     /** The phone's scale back to automatic (from the screen's density), applied now. */
     fun autoScale(c: android.content.Context) {
         if (onMonitor) return
-        Prefs.setNativeScale(c, 0f)
-        if (running) nativeSetScale(desktopScale(c))
-        AppLog.i("Native desktop: scale automatic (${scaleText(desktopScale(c))})")
+        setPhoneScale(c, 0f)
+    }
+
+    /**
+     * The phone screen's scale (0: automatic), applied now when the desktop is
+     * on the phone: the DD menu's Scale buttons and System Settings › Display
+     * Settings both come here, so the two always do the same thing. On a
+     * monitor it's kept for when the desktop comes back to the phone.
+     */
+    fun setPhoneScale(c: android.content.Context, s: Float) {
+        Prefs.setNativeScale(c, s)
+        if (running && !onMonitor) nativeSetScale(desktopScale(c))
+        AppLog.i("Native desktop: scale " + if (s == 0f) "automatic (${scaleText(autoPhoneScale(c))})" else scaleText(s))
         DisplaySettings.publish(c)
     }
 
@@ -596,6 +607,11 @@ object NativeDesk {
                         Prefs.setTouchMode(c, if (Prefs.touchMode(c) == "direct") "touchpad" else "direct")
                         (activity?.get() as? NativeDeskActivity)?.inputModeChanged()
                     }
+                    return
+                }
+                // System Settings › Display Settings: phone, monitor, reset (DisplaySettings.kt).
+                if (path.startsWith("deskdroid:scale:")) {
+                    Handler(Looper.getMainLooper()).post { DisplaySettings.request(c, path.removePrefix("deskdroid:scale:")) }
                     return
                 }
                 // The Battery item's power profiles (PowerProfile.kt).

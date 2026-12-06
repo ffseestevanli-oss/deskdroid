@@ -1,10 +1,10 @@
 # DeskDroid: System Settings › Display & Monitor › Display Settings, in place
 # of KDE's Display Configuration (kscreen, which needs a Linux PC's outputs).
 # Scaling for the phone's screen and a monitor, the graphics backend Linux
-# apps use, and the Legacy Graphics Compatibility Fall back. The page saves
-# deskdroidrc in XDG_CONFIG_HOME (the app's files/config), which the app
-# watches (app/.../DisplaySettings.kt for [Display], the GPU code for
-# [Graphics]).
+# apps use, and the Legacy Graphics Compatibility Fall back. Scales go to the app at once as
+# open requests (deskdroid:scale:..., app/.../DisplaySettings.kt), set with
+# the DD menu's own code; [Graphics] is saved in deskdroidrc in XDG_CONFIG_HOME
+# (the app's files/config) for the GPU code.
 cmake_minimum_required(VERSION 3.16)
 project(deskdroid-displaysettings)
 
