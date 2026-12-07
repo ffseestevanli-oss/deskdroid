@@ -11,8 +11,8 @@ import io.deskdroid.app.ui.Party as P
 
 /**
  * The touchpad overlay (Touchpad mode, DD menu › Touchpad overlay): a
- * see-through pad across the bottom of the phone's screen, like a laptop's,
- * with a left and a right button under it, reaching the screen's bottom edge, and a scroll strip on
+ * pad across the bottom of the phone's screen, like a laptop's,
+ * with a left and a right button along its lower edge and a scroll strip on
  * its right (landscape: the pad sits on the right of the screen, and the
  * buttons stand on the left, the left button below the right one, and
  * a second L and R sit under the pad for one hand), and
@@ -37,6 +37,21 @@ class TouchpadOverlay(c: Context) : View(c) {
         const val CTRL = 5
         const val ALT = 6
         const val SUPER = 7
+
+        // The overlay's colours, in one place (Sober swaps them for its monochrome ones).
+        // Opaque (Steven, build 1158): DD menu › Touchpad overlay › Opacity makes the whole view see-through, 100% to 25%.
+        const val GLASS_TOP = 0xFF201A30.toInt()
+        const val GLASS_BOTTOM = 0xFF10101A.toInt()
+        const val KEY_FILL = 0xFF101018.toInt()
+        const val KEY_LATCHED = 0xFF24102A.toInt()
+        const val EDGE = 0x66FF4FD8            // outlines at rest
+        const val LIT = 0x40FF4FD8             // a held button's fill
+        const val LIT_STRIP = 0x30FF4FD8       // the strip in use
+        const val GRID = 0x12FFFFFF
+        const val RULE = 0x33FFFFFF            // dividers, grip lines
+        const val TEXT = 0x99FFFFFF.toInt()
+        const val TEXT_QUIET = 0x66FFFFFF      // the modifier keys' labels
+        val ACCENT get() = P.PINK              // held, latched, in use
     }
 
     private val d = c.resources.displayMetrics.density
@@ -82,23 +97,19 @@ class TouchpadOverlay(c: Context) : View(c) {
         val ph = if (kb > 0) h * 0.20f else if (portrait) h * 0.30f else h * 0.56f
         val bottom = if (kb > 0) h - kb - margin else h - maxOf(56 * d, h * 0.055f)
         val right0 = w - margin - sw - gap
-        // The L and R row under the pad reaches the screen's bottom edge, over
-        // the taskbar (Steven, build 1156; in portrait it stops at the phone's
-        // keyboard while that's up); the pad ends just above it.
-        val rowBottom = if (kb > 0) h - kb else h.toFloat()
-        val rowTop = bottom - 28 * d
-        pad.set(right0 - pw, bottom - ph, right0, rowTop - gap)
-        strip.set(right0 + gap, pad.top, right0 + gap + sw, pad.bottom)
+        pad.set(right0 - pw, bottom - ph, right0, bottom)
+        strip.set(right0 + gap, pad.top, right0 + gap + sw, bottom)
         landscape = !portrait
         // Ctrl, Alt, Super: a row just above the pad, as wide as it.
         val mh = 34 * d; val mw = (pad.width() - 2 * gap) / 3
         modRects.forEachIndexed { i, r -> val l = pad.left + i * (mw + gap); r.set(l, pad.top - gap - mh, l + mw, pad.top - gap) }
         left2.setEmpty(); right2.setEmpty()
         if (portrait) {
-            // A row under the pad: L on the left, R on the right.
-            left.set(pad.left, rowTop, pad.centerX() - gap / 2, rowBottom)
-            right.set(pad.centerX() + gap / 2, rowTop, pad.right, rowBottom)
-            gridBottom = pad.bottom
+            // A row along the pad's bottom: L on the left, R on the right.
+            val bh = minOf(52 * d, ph * 0.26f)
+            left.set(pad.left, pad.bottom - bh, pad.centerX(), pad.bottom)
+            right.set(pad.centerX(), pad.bottom - bh, pad.right, pad.bottom)
+            gridBottom = left.top
         } else {
             // Landscape: the buttons on the left of the screen for the left
             // thumb (Steven, build 1150), stacked as tall as the pad: the left
@@ -107,9 +118,12 @@ class TouchpadOverlay(c: Context) : View(c) {
             val mid = pad.top + ph * 0.42f
             right.set(margin, pad.top, margin + bw, mid - gap / 2)
             left.set(margin, mid + gap / 2, margin + bw, bottom)
-            // And the row under the pad for the right thumb alone (one-handed).
-            left2.set(pad.left, rowTop, pad.centerX() - gap / 2, rowBottom)
-            right2.set(pad.centerX() + gap / 2, rowTop, pad.right, rowBottom)
+            // And a row under the pad for the right thumb alone (one-handed),
+            // L on the left, R on the right; the pad gives up that height.
+            val bh = minOf(48 * d, ph * 0.22f)
+            pad.bottom = bottom - bh - gap
+            left2.set(pad.left, bottom - bh, pad.centerX() - gap / 2, bottom)
+            right2.set(pad.centerX() + gap / 2, bottom - bh, pad.right, bottom)
             gridBottom = pad.bottom
         }
     }
@@ -131,14 +145,14 @@ class TouchpadOverlay(c: Context) : View(c) {
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val grid = Paint().apply { color = 0x12FFFFFF; strokeWidth = 1f }
+    private val grid = Paint().apply { color = GRID; strokeWidth = 1f }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
 
     override fun onDraw(c: Canvas) {
         if (pad.isEmpty) return
         val r = 18 * d
         // Dark glass with a faint purple glow, like the phone's touchpad screen.
-        fill.shader = LinearGradient(0f, pad.top, 0f, pad.bottom, 0x59201A30, 0x6610101A, Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(0f, pad.top, 0f, pad.bottom, GLASS_TOP, GLASS_BOTTOM, Shader.TileMode.CLAMP)
         c.drawRoundRect(pad, r, r, fill)
         fill.shader = null
         c.save()
@@ -149,31 +163,44 @@ class TouchpadOverlay(c: Context) : View(c) {
         var y = pad.top + step
         while (y < gridBottom) { c.drawLine(pad.left, y, pad.right, y, grid); y += step }
         c.restore()
-        // Separate buttons (under the pad, and in landscape on the left too): glass, lit while held.
-        for ((rect, b) in buttons()) {
-            fill.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, 0x59201A30, 0x6610101A, Shader.TileMode.CLAMP)
-            c.drawRoundRect(rect, r, r, fill)
-            fill.shader = null
-            if ((held and b) != 0) { fill.color = 0x40FF4FD8; c.drawRoundRect(rect, r, r, fill) }
-            stroke.color = if ((held and b) != 0) P.PINK else 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
-            c.drawRoundRect(rect, r, r, stroke)
+        if (landscape) {
+            // Separate buttons on the left and under the pad: glass, lit while held.
+            for ((rect, b) in buttons()) {
+                fill.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, GLASS_TOP, GLASS_BOTTOM, Shader.TileMode.CLAMP)
+                c.drawRoundRect(rect, r, r, fill)
+                fill.shader = null
+                if ((held and b) != 0) { fill.color = LIT; c.drawRoundRect(rect, r, r, fill) }
+                stroke.color = if ((held and b) != 0) ACCENT else EDGE; stroke.strokeWidth = 1.5f * d
+                c.drawRoundRect(rect, r, r, stroke)
+            }
+        } else {
+            // The buttons: lit while held.
+            for ((rect, b) in listOf(left to 1, right to 2)) {
+                if ((held and b) != 0) {
+                    fill.color = LIT
+                    c.save(); c.clipRect(rect); c.drawRoundRect(pad, r, r, fill); c.restore()
+                }
+            }
+            stroke.color = RULE; stroke.strokeWidth = d
+            c.drawLine(pad.left + r / 2, left.top, pad.right - r / 2, left.top, stroke)
+            c.drawLine(pad.centerX(), left.top + 8 * d, pad.centerX(), left.bottom - 8 * d, stroke)
         }
-        stroke.color = 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
+        stroke.color = EDGE; stroke.strokeWidth = 1.5f * d
         c.drawRoundRect(pad, r, r, stroke)
         // The scroll strip: glass, grip lines, an arrow at each end.
-        fill.shader = LinearGradient(0f, strip.top, 0f, strip.bottom, 0x59201A30, 0x6610101A, Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(0f, strip.top, 0f, strip.bottom, GLASS_TOP, GLASS_BOTTOM, Shader.TileMode.CLAMP)
         val sr = strip.width() / 2
         c.drawRoundRect(strip, sr, sr, fill)
         fill.shader = null
-        if (scrolling) { fill.color = 0x30FF4FD8; c.drawRoundRect(strip, sr, sr, fill) }
-        stroke.color = 0x33FFFFFF; stroke.strokeWidth = d
+        if (scrolling) { fill.color = LIT_STRIP; c.drawRoundRect(strip, sr, sr, fill) }
+        stroke.color = RULE; stroke.strokeWidth = d
         var gy = strip.centerY() - 12 * d
         while (gy <= strip.centerY() + 12 * d) { c.drawLine(strip.left + 12 * d, gy, strip.right - 12 * d, gy, stroke); gy += 6 * d }
-        stroke.color = if (scrolling) P.PINK else 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
+        stroke.color = if (scrolling) ACCENT else EDGE; stroke.strokeWidth = 1.5f * d
         c.drawRoundRect(strip, sr, sr, stroke)
         label.textSize = 10 * d
         label.typeface = P.orbitron(context, 700)
-        label.color = 0x99FFFFFF.toInt()
+        label.color = TEXT
         c.drawText("▲", strip.centerX(), strip.top + 22 * d, label)
         c.drawText("▼", strip.centerX(), strip.bottom - 14 * d, label)
         label.textSize = 11 * d
@@ -181,20 +208,20 @@ class TouchpadOverlay(c: Context) : View(c) {
         if (mods) for ((i, rect) in modRects.withIndex()) {
             val on = (CTRL + i) in latched
             val mr = rect.height() / 2
-            fill.color = if (on) 0xCC24102A.toInt() else 0x66101018
+            fill.color = if (on) KEY_LATCHED else KEY_FILL
             c.drawRoundRect(rect, mr, mr, fill)
-            stroke.color = if (on) P.PINK else 0x66FF4FD8; stroke.strokeWidth = (if (on) 2f else 1.5f) * d
+            stroke.color = if (on) ACCENT else EDGE; stroke.strokeWidth = (if (on) 2f else 1.5f) * d
             c.drawRoundRect(rect, mr, mr, stroke)
             // Quiet text (Steven, build 1153): dim white, smaller and lighter; a latched key's pink, softened.
             label.textSize = 9.5f * d
             label.typeface = P.orbitron(context, 500)
-            label.color = if (on) (P.PINK and 0xFFFFFF) or (0xB3 shl 24) else 0x66FFFFFF
+            label.color = if (on) (ACCENT and 0xFFFFFF) or (0xB3 shl 24) else TEXT_QUIET
             c.drawText(listOf("CTRL", "ALT", "SUPER")[i], rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)
         }
         label.textSize = 11 * d
         label.typeface = P.orbitron(context, 700)
         for ((rect, b) in buttons()) {
-            label.color = if ((held and b) != 0) P.PINK else 0x99FFFFFF.toInt()
+            label.color = if ((held and b) != 0) ACCENT else TEXT
             c.drawText(if (b == 1) "L" else "R", rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)
         }
     }
