@@ -12,7 +12,7 @@ import io.deskdroid.app.ui.Party as P
 /**
  * The touchpad overlay (Touchpad mode, DD menu › Touchpad overlay): a
  * see-through pad across the bottom of the phone's screen, like a laptop's,
- * with a left and a right button along its lower edge and a scroll strip on
+ * with a left and a right button under it, reaching the screen's bottom edge, and a scroll strip on
  * its right (landscape: the pad sits on the right of the screen, and the
  * buttons stand on the left, the left button below the right one, and
  * a second L and R sit under the pad for one hand), and
@@ -82,19 +82,23 @@ class TouchpadOverlay(c: Context) : View(c) {
         val ph = if (kb > 0) h * 0.20f else if (portrait) h * 0.30f else h * 0.56f
         val bottom = if (kb > 0) h - kb - margin else h - maxOf(56 * d, h * 0.055f)
         val right0 = w - margin - sw - gap
-        pad.set(right0 - pw, bottom - ph, right0, bottom)
-        strip.set(right0 + gap, pad.top, right0 + gap + sw, bottom)
+        // The L and R row under the pad reaches the screen's bottom edge, over
+        // the taskbar (Steven, build 1156; in portrait it stops at the phone's
+        // keyboard while that's up); the pad ends just above it.
+        val rowBottom = if (kb > 0) h - kb else h.toFloat()
+        val rowTop = bottom - 28 * d
+        pad.set(right0 - pw, bottom - ph, right0, rowTop - gap)
+        strip.set(right0 + gap, pad.top, right0 + gap + sw, pad.bottom)
         landscape = !portrait
         // Ctrl, Alt, Super: a row just above the pad, as wide as it.
         val mh = 34 * d; val mw = (pad.width() - 2 * gap) / 3
         modRects.forEachIndexed { i, r -> val l = pad.left + i * (mw + gap); r.set(l, pad.top - gap - mh, l + mw, pad.top - gap) }
         left2.setEmpty(); right2.setEmpty()
         if (portrait) {
-            // A row along the pad's bottom: L on the left, R on the right.
-            val bh = minOf(52 * d, ph * 0.26f)
-            left.set(pad.left, pad.bottom - bh, pad.centerX(), pad.bottom)
-            right.set(pad.centerX(), pad.bottom - bh, pad.right, pad.bottom)
-            gridBottom = left.top
+            // A row under the pad: L on the left, R on the right.
+            left.set(pad.left, rowTop, pad.centerX() - gap / 2, rowBottom)
+            right.set(pad.centerX() + gap / 2, rowTop, pad.right, rowBottom)
+            gridBottom = pad.bottom
         } else {
             // Landscape: the buttons on the left of the screen for the left
             // thumb (Steven, build 1150), stacked as tall as the pad: the left
@@ -103,12 +107,9 @@ class TouchpadOverlay(c: Context) : View(c) {
             val mid = pad.top + ph * 0.42f
             right.set(margin, pad.top, margin + bw, mid - gap / 2)
             left.set(margin, mid + gap / 2, margin + bw, bottom)
-            // And a row under the pad for the right thumb alone (one-handed),
-            // L on the left, R on the right; the pad gives up that height.
-            val bh = minOf(48 * d, ph * 0.22f)
-            pad.bottom = bottom - bh - gap
-            left2.set(pad.left, bottom - bh, pad.centerX() - gap / 2, bottom)
-            right2.set(pad.centerX() + gap / 2, bottom - bh, pad.right, bottom)
+            // And the row under the pad for the right thumb alone (one-handed).
+            left2.set(pad.left, rowTop, pad.centerX() - gap / 2, rowBottom)
+            right2.set(pad.centerX() + gap / 2, rowTop, pad.right, rowBottom)
             gridBottom = pad.bottom
         }
     }
@@ -148,27 +149,14 @@ class TouchpadOverlay(c: Context) : View(c) {
         var y = pad.top + step
         while (y < gridBottom) { c.drawLine(pad.left, y, pad.right, y, grid); y += step }
         c.restore()
-        if (landscape) {
-            // Separate buttons on the left and under the pad: glass, lit while held.
-            for ((rect, b) in buttons()) {
-                fill.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, 0x59201A30, 0x6610101A, Shader.TileMode.CLAMP)
-                c.drawRoundRect(rect, r, r, fill)
-                fill.shader = null
-                if ((held and b) != 0) { fill.color = 0x40FF4FD8; c.drawRoundRect(rect, r, r, fill) }
-                stroke.color = if ((held and b) != 0) P.PINK else 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
-                c.drawRoundRect(rect, r, r, stroke)
-            }
-        } else {
-            // The buttons: lit while held.
-            for ((rect, b) in listOf(left to 1, right to 2)) {
-                if ((held and b) != 0) {
-                    fill.color = 0x40FF4FD8
-                    c.save(); c.clipRect(rect); c.drawRoundRect(pad, r, r, fill); c.restore()
-                }
-            }
-            stroke.color = 0x33FFFFFF; stroke.strokeWidth = d
-            c.drawLine(pad.left + r / 2, left.top, pad.right - r / 2, left.top, stroke)
-            c.drawLine(pad.centerX(), left.top + 8 * d, pad.centerX(), left.bottom - 8 * d, stroke)
+        // Separate buttons (under the pad, and in landscape on the left too): glass, lit while held.
+        for ((rect, b) in buttons()) {
+            fill.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, 0x59201A30, 0x6610101A, Shader.TileMode.CLAMP)
+            c.drawRoundRect(rect, r, r, fill)
+            fill.shader = null
+            if ((held and b) != 0) { fill.color = 0x40FF4FD8; c.drawRoundRect(rect, r, r, fill) }
+            stroke.color = if ((held and b) != 0) P.PINK else 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
+            c.drawRoundRect(rect, r, r, stroke)
         }
         stroke.color = 0x66FF4FD8; stroke.strokeWidth = 1.5f * d
         c.drawRoundRect(pad, r, r, stroke)
