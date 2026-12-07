@@ -2,7 +2,7 @@
 
 **A real KDE Plasma desktop on Android.** One app, no root: tap it and your phone becomes a computer, with a panel, windows, a file manager, System Settings and a keyboard and mouse, on the phone screen or an external monitor. It runs KDE apps natively, Flathub apps, and x86-64 Linux software through Box64 and FEX.
 
-Website: **https://ffseestevanli-oss.github.io/deskdroid/** · License: GPL-3.0 · Current build: **1109** (app version 0.1.3)
+Website: **https://ffseestevanli-oss.github.io/deskdroid/** · License: GPL-3.0 · Status: **Beta** · Current build: **1155** (app version 0.1.3)
 
 ## What it is
 
@@ -36,13 +36,13 @@ DeskDroid's own look: near-black surfaces, #990045 magenta, rainbow accents, cha
 
 ## Coming next
 
-- **Steam:** Steam on FEX already starts from the Steam Installation Assistant. Getting games running well on the phone's GPU is the work in progress.
+- **Steam:** Steam on FEX starts from the Steam Installation Assistant, and games draw with OpenGL on the phone's GPU. Wine and Proton games, and Vulkan for x86 games, are the work in progress.
 - **Sober flavor:** a DeskDroid flavor with Sober set up for playing Roblox from the desktop.
 - More Agora apps, a public download host for builds and store packages, and a refreshed website.
 
 ## Downloads
 
-Builds are numbered (currently 1109) and install over each other, since every build is signed with the same key. Public download links are being moved to a new host and will be listed on the [website](https://ffseestevanli-oss.github.io/deskdroid/) when they're ready. The old 0.1.0 alpha on the Releases page predates the native desktop and is out of date.
+DeskDroid is in **beta** as of build 1155: Steam starts, and the desktop runs Plasma 6.8.3 with Qt 6.12 and KDE Frameworks 6.32. Download the newest APK from the [Releases page](https://github.com/ffseestevanli-oss/deskdroid/releases/latest). Builds are numbered and install over each other, since every build is signed with the same key.
 
 ## Repository layout
 
