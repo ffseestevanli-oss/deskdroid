@@ -2478,6 +2478,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val show = started && !external && Prefs.touchpadOverlay(this) && Prefs.touchMode(this) != "direct" && !gameOverlay.active
         val v = if (show) android.view.View.VISIBLE else android.view.View.GONE
         padOverlay.mods = Prefs.touchpadMods(this)
+        padOverlay.alpha = Prefs.touchpadOpacity(this) / 100f
         if (!padOverlay.mods) releaseMods()
         if (padOverlay.visibility == v) return
         padOverlay.visibility = v
@@ -2515,6 +2516,14 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val held = padButtonFingers.values.fold(0) { m, b -> m or b }
         padOverlay.held = held
         touchpad.overlayButtons(held)
+    }
+
+    /** Pointer [i] of [e] is on the overlay's L or R (which reach the screen's bottom edge). */
+    private fun onPadButton(e: MotionEvent, i: Int): Boolean {
+        if (padOverlay.visibility != android.view.View.VISIBLE || Prefs.touchMode(this) == "direct") return false
+        val at = IntArray(2); padOverlay.getLocationOnScreen(at)
+        val part = padOverlay.at(e.getRawX(i) - at[0], e.getRawY(i) - at[1])
+        return part == TouchpadOverlay.LEFT || part == TouchpadOverlay.RIGHT
     }
 
     /** Where a touch landing at (rawX, rawY) belongs, with the overlay up: the pad, its buttons, or the desktop directly. */
@@ -3011,6 +3020,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     Prefs.setTouchpadMods(this, i == 0)
                     refreshPadOverlay()
                 }),
+            // How see-through the whole overlay is (Steven, build 1156).
+            Item(0, "Touchpad overlay", "Opacity",
+                seg(Prefs.TOUCHPAD_OPACITIES.map { "$it%" },
+                    maxOf(0, Prefs.TOUCHPAD_OPACITIES.indexOf(Prefs.touchpadOpacity(this)))) { i ->
+                    Prefs.setTouchpadOpacity(this, Prefs.TOUCHPAD_OPACITIES[i])
+                    refreshPadOverlay()
+                }),
             Item(0, "Scroll behavior", "Scroll behavior",
                 seg(listOf("Wheel", "Touchpad"), if (Prefs.scrollWheel(this)) 0 else 1) { i ->
                     Prefs.setScrollWheel(this, i == 0)
@@ -3492,7 +3508,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             }
             hold = 0
             downX = e.rawX; downY = e.rawY
-            if (started && menu.visibility != android.view.View.VISIBLE && !appDrawerOpen)
+            if (started && menu.visibility != android.view.View.VISIBLE && !appDrawerOpen && !onPadButton(e, 0))
                 gestureZone(e)?.let { holdZone = it; hold = 1; main.postDelayed(releaseHeld, SWIPE_MS) }
             if (hold == 0) return super.dispatchTouchEvent(e)
             held.add(MotionEvent.obtain(e))
@@ -3502,6 +3518,10 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2) seedPinch(e)
         when (hold) {
             0 -> {
+                // A finger on the overlay's L or R: no gesture (swipes up from
+                // the bottom edge included); the touch is the overlay's.
+                if (padButtonFingers.isNotEmpty() || (act == MotionEvent.ACTION_POINTER_DOWN && onPadButton(e, e.actionIndex)))
+                    return super.dispatchTouchEvent(e)
                 if (drawerSwipeAnywhere(e)) return true
                 if (twoFingerPinch(e)) return true
                 if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 3 && !appDrawerOpen && startThreeFingers(e)) return true
