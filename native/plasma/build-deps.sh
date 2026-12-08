@@ -913,6 +913,7 @@ build_kio() {
   python3 "$HERE/patches/kio/diroperator-path.py" "$s"
   python3 "$HERE/patches/kio/file-shared-storage.py" "$s"
   python3 "$HERE/patches/kio/launch-feedback.py" "$s"
+  python3 "$HERE/patches/kio/trash-android.py" "$s"
   unandroid "$s"
   kde_cmake "$s" -DWITH_X11=OFF -DUSE_DBUS=ON -DWITH_WAYLAND=ON
 }
