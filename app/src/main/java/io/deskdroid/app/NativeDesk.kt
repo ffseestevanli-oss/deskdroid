@@ -2489,6 +2489,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private fun modKey(part: Int) = when (part) {
         TouchpadOverlay.CTRL -> KeyEvent.KEYCODE_CTRL_LEFT
         TouchpadOverlay.ALT -> KeyEvent.KEYCODE_ALT_LEFT
+        TouchpadOverlay.SHIFT -> KeyEvent.KEYCODE_SHIFT_LEFT
         else -> KeyEvent.KEYCODE_META_LEFT
     }
 
@@ -2526,7 +2527,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         return when (part) {
             TouchpadOverlay.PAD, TouchpadOverlay.LEFT, TouchpadOverlay.RIGHT -> "padtouch"
             TouchpadOverlay.SCROLL -> "padscroll"
-            TouchpadOverlay.CTRL, TouchpadOverlay.ALT, TouchpadOverlay.SUPER -> { toggleMod(part); "offpad" }
+            TouchpadOverlay.CTRL, TouchpadOverlay.ALT, TouchpadOverlay.SHIFT, TouchpadOverlay.SUPER -> { toggleMod(part); "offpad" }
             // Off the pad: nothing for the desktop (Steven, build 1150). The
             // phone's gestures there (edges, three fingers...) are taken
             // before this, in dispatchTouchEvent, and still work.
@@ -3005,9 +3006,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     Prefs.setTouchpadOverlay(this, i == 0)
                     refreshPadOverlay()
                 }),
-            // Ctrl, Alt and Super above the pad, each tapped on and off.
+            // Ctrl, Alt, Shift and Super above the pad, each tapped on and off.
             Item(0, "Touchpad overlay", "Modifier keys",
-                seg(listOf(say("Ctrl Alt Super keys", "Show"), say("No modifier keys", "Hide")),
+                seg(listOf(say("Ctrl Alt Shift Super keys", "Show"), say("No modifier keys", "Hide")),
                     if (Prefs.touchpadMods(this)) 0 else 1) { i ->
                     Prefs.setTouchpadMods(this, i == 0)
                     refreshPadOverlay()

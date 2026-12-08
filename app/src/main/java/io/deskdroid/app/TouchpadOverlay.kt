@@ -16,7 +16,7 @@ import io.deskdroid.app.ui.Party as P
  * its right (landscape: the pad sits on the right of the screen, and the
  * buttons stand on the left, the left button below the right one, and
  * a second L and R sit under the pad for one hand), and
- * above it Ctrl, Alt and Super, which a tap latches down and the next tap
+ * above it Ctrl, Alt, Shift and Super, which a tap latches down and the next tap
  * lets go (DD menu › Touchpad modifier keys). In portrait the pad moves up
  * above the phone's keyboard while it's open. A touch that starts
  * on the pad moves the pointer the way the whole screen does in Touchpad
@@ -37,6 +37,9 @@ class TouchpadOverlay(c: Context) : View(c) {
         const val CTRL = 5
         const val ALT = 6
         const val SUPER = 7
+        const val SHIFT = 8 // after Alt in the row (Steven, build 1159)
+        /** The modifier row, left to right. */
+        val MOD_KEYS = listOf(CTRL, ALT, SHIFT, SUPER)
 
         // The overlay's colours, in one place (Sober swaps them for its monochrome ones).
         // Opaque (Steven, build 1158): DD menu › Touchpad overlay › Opacity makes the whole view see-through, 100% to 25%.
@@ -62,7 +65,7 @@ class TouchpadOverlay(c: Context) : View(c) {
     private val left2 = RectF()
     private val right2 = RectF()
     private val strip = RectF()
-    private val modRects = listOf(RectF(), RectF(), RectF()) // Ctrl, Alt, Super
+    private val modRects = List(4) { RectF() } // Ctrl, Alt, Shift, Super
 
     /** Screen pixels the phone's keyboard covers at the bottom (0: down): in portrait the pad moves above it. */
     var keyboard = 0f
@@ -70,7 +73,7 @@ class TouchpadOverlay(c: Context) : View(c) {
     /** The modifier keys' row is shown. */
     var mods = true
         set(v) { if (field != v) { field = v; relayout() } }
-    /** The modifier keys latched now (CTRL, ALT, SUPER), lit. */
+    /** The modifier keys latched now (CTRL, ALT, SHIFT, SUPER), lit. */
     val latched = HashSet<Int>()
     private fun relayout() { if (width > 0) onSizeChanged(width, height, width, height); invalidate() }
     /** The scroll strip is in use (lit). */
@@ -100,8 +103,8 @@ class TouchpadOverlay(c: Context) : View(c) {
         pad.set(right0 - pw, bottom - ph, right0, bottom)
         strip.set(right0 + gap, pad.top, right0 + gap + sw, bottom)
         landscape = !portrait
-        // Ctrl, Alt, Super: a row just above the pad, as wide as it.
-        val mh = 34 * d; val mw = (pad.width() - 2 * gap) / 3
+        // Ctrl, Alt, Shift, Super: a row just above the pad, as wide as it.
+        val mh = 34 * d; val mw = (pad.width() - (modRects.size - 1) * gap) / modRects.size
         modRects.forEachIndexed { i, r -> val l = pad.left + i * (mw + gap); r.set(l, pad.top - gap - mh, l + mw, pad.top - gap) }
         left2.setEmpty(); right2.setEmpty()
         if (portrait) {
@@ -133,9 +136,7 @@ class TouchpadOverlay(c: Context) : View(c) {
 
     /** What (x, y), in this view's pixels, is on: PAD, LEFT, RIGHT, SCROLL, or 0 (elsewhere: nothing). */
     fun at(x: Float, y: Float): Int = when {
-        mods && modRects[0].contains(x, y) -> CTRL
-        mods && modRects[1].contains(x, y) -> ALT
-        mods && modRects[2].contains(x, y) -> SUPER
+        mods && modRects.any { it.contains(x, y) } -> MOD_KEYS[modRects.indexOfFirst { it.contains(x, y) }]
         strip.contains(x, y) -> SCROLL
         left.contains(x, y) || left2.contains(x, y) -> LEFT
         right.contains(x, y) || right2.contains(x, y) -> RIGHT
@@ -206,7 +207,7 @@ class TouchpadOverlay(c: Context) : View(c) {
         label.textSize = 11 * d
         label.typeface = P.orbitron(context, 700)
         if (mods) for ((i, rect) in modRects.withIndex()) {
-            val on = (CTRL + i) in latched
+            val on = MOD_KEYS[i] in latched
             val mr = rect.height() / 2
             fill.color = if (on) KEY_LATCHED else KEY_FILL
             c.drawRoundRect(rect, mr, mr, fill)
@@ -216,7 +217,7 @@ class TouchpadOverlay(c: Context) : View(c) {
             label.textSize = 9.5f * d
             label.typeface = P.orbitron(context, 500)
             label.color = if (on) (ACCENT and 0xFFFFFF) or (0xB3 shl 24) else TEXT_QUIET
-            c.drawText(listOf("CTRL", "ALT", "SUPER")[i], rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)
+            c.drawText(listOf("CTRL", "ALT", "SHIFT", "SUPER")[i], rect.centerX(), rect.centerY() - (label.descent() + label.ascent()) / 2, label)
         }
         label.textSize = 11 * d
         label.typeface = P.orbitron(context, 700)
