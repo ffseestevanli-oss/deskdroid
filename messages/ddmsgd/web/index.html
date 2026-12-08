@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Messages</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" class="show-list">
+  <aside id="list-pane">
+    <header class="bar">
+      <h1>Messages</h1>
+      <span id="conn" class="pill" title="Connection to your phone">…</span>
+    </header>
+    <input id="search" type="search" placeholder="Search conversations" aria-label="Search conversations">
+    <ul id="convs" role="list"></ul>
+  </aside>
+  <main id="chat-pane">
+    <header class="bar">
+      <button id="back" class="icon" aria-label="Back to conversations">&#8592;</button>
+      <div class="who">
+        <h2 id="chat-name">Pick a conversation</h2>
+        <span id="chat-kind" class="sub"></span>
+      </div>
+    </header>
+    <div id="msgs" aria-live="polite"></div>
+    <div id="typing" class="sub" hidden>typing…</div>
+    <form id="composer" hidden>
+      <textarea id="text" rows="1" placeholder="Text message" aria-label="Message"></textarea>
+      <button id="send" type="submit" aria-label="Send">Send</button>
+    </form>
+  </main>
+  <section id="pair" hidden>
+    <div class="card">
+      <h2>Connect to Google Messages</h2>
+      <p>DeskDroid Messages works alongside Google Messages, which stays your phone's texting app and handles RCS. Pair once and your chats show up here and on the desktop.</p>
+      <button id="pair-google" class="primary">Pair with my Google account</button>
+      <p id="pair-google-hint" class="sub" hidden>Open DeskDroid on the phone to sign in with Google; this window updates when you're paired.</p>
+      <div id="emoji-box" hidden>
+        <p>On your phone, Google Messages asks you to confirm. Tap this emoji:</p>
+        <div id="emoji"></div>
+      </div>
+      <button id="pair-qr">Show a QR code instead</button>
+      <div id="qr-box" hidden>
+        <p>In Google Messages, open <b>Device pairing</b> and scan this. Works when the desktop is on an external monitor.</p>
+        <img id="qr" alt="Pairing QR code" width="264" height="264">
+      </div>
+      <p id="pair-error" class="error" hidden></p>
+    </div>
+  </section>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
