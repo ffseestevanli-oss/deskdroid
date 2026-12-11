@@ -3,13 +3,18 @@
 # Run by build-apps.sh (see ../README.md).
 #
 # Built like Sasha: Cargo's program becomes a Rust static library (no crate
-# dependencies, so plain rustc does), and the Qt host (cpp/host.cpp) plus
-# QtHost's entry point become libbonk.so. Three things change for the phone:
+# dependencies, so plain rustc does), and the Qt hosts plus QtHost's entry
+# point become libbonk.so. Since 1.0 Beta 9 Bonk has two modes (File > Mode),
+# each its own interface: cpp/host.cpp (Propper) and cpp/tc/host.cpp (Towns &
+# Cities), with cpp/mode.cpp picking one, like upstream's build.rs. Four things
+# change for the phone:
 #   - OpenGL ES 3.0 instead of desktop OpenGL 3.3 core: the shaders' header
 #     becomes "#version 300 es" with default precision (the shaders and the GL
 #     calls Bonk makes are otherwise valid ES 3.0), and Qt is asked for ES.
 #   - Bonk finds its icons next to its binary, which here is app_process in
 #     /system/bin, so they are read from share/bonk instead.
+#   - Switching modes starts Bonk again: by its command, bin/bonk on PATH,
+#     not by its binary (app_process).
 #   - Compiling a model with studiomdl needs Proton, which the phone doesn't
 #     have; modeling, saving and exporting work, compiling reports the error.
 
@@ -33,11 +38,14 @@ def patch(path, old, new, count=1):
 
 # GLSL ES 3.00 shaders.
 patch('src/render.rs', '#version 330 core\n', '#version 300 es\nprecision highp float;\nprecision highp int;\n', 4)
-# An OpenGL ES 3.0 context.
-patch('cpp/host.cpp', '    fmt.setVersion(3, 3);\n    fmt.setProfile(QSurfaceFormat::CoreProfile);\n',
-      '    fmt.setRenderableType(QSurfaceFormat::OpenGLES);\n    fmt.setVersion(3, 0);\n')
-# Icons from share/bonk (bonk_store.h).
-patch('cpp/host.cpp', 'QCoreApplication::applicationDirPath()', 'bonkStoreDir()', 2)
+for host in ('cpp/host.cpp', 'cpp/tc/host.cpp'):
+    # An OpenGL ES 3.0 context.
+    patch(host, '    fmt.setVersion(3, 3);\n    fmt.setProfile(QSurfaceFormat::CoreProfile);\n',
+          '    fmt.setRenderableType(QSurfaceFormat::OpenGLES);\n    fmt.setVersion(3, 0);\n')
+    # Icons from share/bonk (bonk_store.h).
+    patch(host, 'QCoreApplication::applicationDirPath()', 'bonkStoreDir()', 2)
+# File > Mode starts Bonk again through its command.
+patch('cpp/mode.cpp', 'program = QCoreApplication::applicationFilePath();', 'program = QStringLiteral("bonk");')
 # An entry point taking argc/argv from QtHost: Rust's std::env::args() is
 # empty in a library on Android. Same panic hook as main().
 p = f'{src}/src/main.rs'
@@ -90,7 +98,7 @@ cmake_minimum_required(VERSION 3.21)
 project(bonk LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
-add_library(bonk SHARED "$src/cpp/host.cpp" entry.cpp)
+add_library(bonk SHARED "$src/cpp/host.cpp" "$src/cpp/tc/host.cpp" "$src/cpp/mode.cpp" entry.cpp)
 set_target_properties(bonk PROPERTIES CXX_VISIBILITY_PRESET default SUFFIX ".so")
 # 16 KB pages (newer phones) need 16 KB-aligned segments, like the APK's libraries.
 target_link_options(bonk PRIVATE "-Wl,-z,max-page-size=16384")
@@ -111,9 +119,10 @@ cmake --build "$w/build" -j "$(nproc)"
 cmake --install "$w/build"
 
 # Tool icons and window icon, menu entry, app icons and version.
-mkdir -p "$PREFIX/share/bonk/icons" "$PREFIX/share/applications" "$PREFIX/share/icons/hicolor/scalable/apps" \
+mkdir -p "$PREFIX/share/bonk/icons/tc" "$PREFIX/share/applications" "$PREFIX/share/icons/hicolor/scalable/apps" \
   "$PREFIX/share/icons/hicolor/128x128/apps" "$PREFIX/share/metainfo"
 install -m 644 "$src"/assets/tools/*.svg "$PREFIX/share/bonk/icons/"
+install -m 644 "$src"/assets/tools/tc/*.svg "$PREFIX/share/bonk/icons/tc/"
 install -m 644 "$src/assets/bonk.svg" "$PREFIX/share/bonk/bonk.svg"
 install -m 644 "$src/assets/bonk.svg" "$PREFIX/share/icons/hicolor/scalable/apps/bonk.svg"
 rsvg-convert -w 128 -h 128 "$src/assets/bonk.svg" -o "$PREFIX/share/icons/hicolor/128x128/apps/bonk.png"
