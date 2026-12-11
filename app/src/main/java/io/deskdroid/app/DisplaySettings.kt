@@ -13,6 +13,8 @@ import java.util.Locale
  * use back, so the page always opens on what the desktop shows:
  *   PhoneScale    the phone's scale, 0 = automatic (Prefs.nativeScale)
  *   MonitorScale  a monitor's own scale (Prefs.externalScale)
+ *   AspectRatio   the phone screen's forced aspect ratio, native or 16:9 and
+ *                 the rest of Prefs.ASPECT_RATIOS (Prefs.aspectRatio)
  *   AutoScale     what automatic works out to on this phone (read only)
  *   OnMonitor     whether the desktop is on a monitor now (read only)
  *   MonitorName   the monitor in use or last used (read only)
@@ -23,6 +25,7 @@ import java.util.Locale
  *
  * The page applies a scale the moment it's picked, as an open request
  * (deskdroid:scale:phone:<s>, deskdroid:scale:monitor:<s>, deskdroid:scale:reset,
+ * deskdroid:scale:aspect:<ratio>,
  * the same channel as android-open), handled by request() with the DD menu's
  * own setters. Watching deskdroidrc stays as a second way in: build 1153's
  * log showed no change from the page ever reaching the app through it.
@@ -39,6 +42,7 @@ object DisplaySettings {
             DeskdroidRc.set(c, GROUP, linkedMapOf(
                 "PhoneScale" to num(Prefs.nativeScale(c)),
                 "MonitorScale" to num(Prefs.externalScale(c).takeIf { it > 0f } ?: 1f),
+                "AspectRatio" to Prefs.aspectRatio(c),
                 "AutoScale" to num(NativeDesk.autoPhoneScale(c)),
                 "OnMonitor" to NativeDesk.onMonitor.toString(),
                 "MonitorName" to (MonitorScales.current(c)?.name ?: "").replace('\n', ' '),
@@ -75,12 +79,13 @@ object DisplaySettings {
 
     private var resetSeen: String? = null
 
-    /** An open request from the page: phone:<s>, monitor:<s> or reset. On the main thread. */
+    /** An open request from the page: phone:<s>, monitor:<s>, aspect:<ratio> or reset. On the main thread. */
     fun request(c: Context, what: String) {
         when {
             what == "reset" -> resetAll(c)
             what.startsWith("phone:") -> setPhone(c, what.removePrefix("phone:").toFloatOrNull())
             what.startsWith("monitor:") -> setMonitor(c, what.removePrefix("monitor:").toFloatOrNull())
+            what.startsWith("aspect:") -> NativeDesk.setAspectRatio(c, what.removePrefix("aspect:"))
             else -> AppLog.i("Display Settings: unknown request $what")
         }
     }
@@ -114,5 +119,6 @@ object DisplaySettings {
         }
         setPhone(c, d["PhoneScale"]?.toFloatOrNull())
         setMonitor(c, d["MonitorScale"]?.toFloatOrNull())
+        d["AspectRatio"]?.let { NativeDesk.setAspectRatio(c, it) }
     }
 }

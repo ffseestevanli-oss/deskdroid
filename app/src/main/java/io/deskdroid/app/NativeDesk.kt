@@ -322,6 +322,23 @@ object NativeDesk {
         DisplaySettings.publish(c)
     }
 
+    /**
+     * The phone screen's forced aspect ratio ("native" or one of
+     * Prefs.ASPECT_RATIOS), applied now: the DD menu and System Settings ›
+     * Display Settings both come here. The phone's window puts the desktop in
+     * a box of that shape (NativeDeskActivity.fitBox) and KWin gets the box's
+     * size, as after a rotation. Kept while the desktop is on a monitor, which
+     * always uses its whole screen.
+     */
+    fun setAspectRatio(c: android.content.Context, r: String): Boolean {
+        if (r !in Prefs.ASPECT_RATIOS || r == Prefs.aspectRatio(c)) return false
+        Prefs.setAspectRatio(c, r)
+        AppLog.i("Native desktop: aspect ratio ${Prefs.aspectLabel(r)}")
+        (activity?.get() as? NativeDeskActivity)?.let { a -> a.runOnUiThread { a.aspectChanged() } }
+        DisplaySettings.publish(c)
+        return true
+    }
+
     fun scaleText(s: Float) = "%.2f".format(java.util.Locale.ROOT, s).trimEnd('0').trimEnd('.') + "×"
 
     /** From the compositor: the focused desktop text field's text around the cursor (UTF-8; UTF-16 indices). */
@@ -852,7 +869,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             e[0] = side; e[2] = side
         }
         val bars = keptBars()
-        NativeDesk.nativeSetSafeArea(e[0], bars.top.toFloat(), e[2], bars.bottom.toFloat(), bars.left.toFloat(), bars.right.toFloat())
+        // In a forced aspect ratio's box, only what reaches into the box.
+        val g = gap
+        NativeDesk.nativeSetSafeArea((e[0] - g.left).coerceAtLeast(0f), (bars.top - g.top).coerceAtLeast(0).toFloat(),
+            (e[2] - g.right).coerceAtLeast(0f), (bars.bottom - g.bottom).coerceAtLeast(0).toFloat(),
+            (bars.left - g.left).coerceAtLeast(0).toFloat(), (bars.right - g.right).coerceAtLeast(0).toFloat())
     }
 
     /**
@@ -884,8 +905,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val insets = lastInsets
         if (Build.VERSION.SDK_INT >= 30 && insets != null && !external && !NativeDesk.onMonitor &&
                 insets.isVisible(WindowInsets.Type.ime()) && ::surfaceView.isInitialized) {
-            // The desktop may end above Android's navigation bar ("Show Android bars").
-            val below = (surfaceView.layoutParams as? FrameLayout.LayoutParams)?.bottomMargin ?: 0
+            // The desktop may end above the screen's bottom (a forced aspect ratio's box).
+            val below = gap.bottom
             h = (insets.getInsets(WindowInsets.Type.ime()).bottom - below).coerceAtLeast(0).toFloat()
         }
         NativeDesk.nativeSetKeyboard(h)
@@ -942,6 +963,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             visibility = android.view.View.GONE // only for a failed start
         }
         setContentView(FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK) // around a forced aspect ratio's box
             addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
             addView(stats, FrameLayout.LayoutParams(-2, -2))
             buildBarGlass().forEach { addView(it) }
@@ -983,7 +1005,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         NativeDesk.privateInDrawer = Gestures.privateSpaceInDrawer()
         Prefs.writeTouchMode(this) // the system tray's touch mode item
         Gestures.changed = onGesturesChanged
-        window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> claimSideEdges() }
+        window.decorView.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or_, ob ->
+            claimSideEdges()
+            // A new window size (a rotation): the aspect ratio's box again, after this layout.
+            if (r - l != or_ - ol || b - t != ob - ot) main.post { fitSurface() }
+        }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -2608,6 +2634,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (lastGestureMode.isNotEmpty() && lastGestureMode != gestureMode) inputModeChanged()
             lastGestureMode = gestureMode
             if (e.actionMasked == MotionEvent.ACTION_DOWN && gestureMode != "direct") gestureMode = padRoute(e, gestureMode)
+            // A finger on the black around a forced aspect ratio's box touches nothing.
+            if (e.actionMasked == MotionEvent.ACTION_DOWN && gestureMode == "direct" && !e.isFromSource(InputDevice.SOURCE_MOUSE) && offBox(e))
+                gestureMode = "offpad"
         }
         val mode = gestureMode
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) gestureMode = ""
@@ -2649,6 +2678,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     /** A real mouse: absolute position, its own buttons (bit 1 left, 2 right, 4 middle). */
     private fun mouse(e: MotionEvent) {
+        // Kept on the desktop's box (a forced aspect ratio leaves black around it).
+        if (offBox(e) && surfaceView.width > 0 && surfaceView.height > 0)
+            e.setLocation(e.x.coerceIn(0f, surfaceView.width - 1f), e.y.coerceIn(0f, surfaceView.height - 1f))
         touchpad.moveTo(e.x, e.y)
         NativeDesk.nativePointer(e.x, e.y, Touchpad.hand(e.buttonState))
         // On a monitor, Android's cursor over the desktop while another window
@@ -2991,6 +3023,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         // own scale). Applied now: KWin lays the desktop out again, and the
         // glass takes a new picture of it. A tap on the value goes back to Auto.
         val scaleTile = scaleStepper(ui)
+        // [‹] 16:9 [›]: the phone screen's forced aspect ratio, a step through
+        // Prefs.ASPECT_RATIOS; a tap on the value goes back to Native.
+        val aspectTile = aspectStepper(ui)
         // Each setting: its landscape tab (0 Input, 1 Display, 2 Keyboard,
         // 3 Power), its section heading in the one column, its row label in
         // landscape, and its control. In the one column's order.
@@ -3066,6 +3101,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     SleepMode.prefChanged()
                 }),
             Item(1, "Display options", "Scale", scaleTile),
+            Item(1, "Display options", "Aspect ratio", aspectTile),
             // Power Save, Balanced, Performance: the desktop's CPU and frame rate (PowerProfile).
             Item(3, "Power profile", "Power profile",
                 seg(listOf("Power Save", "Balanced", "Performance"),
@@ -3260,6 +3296,44 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         // In the app drawer, room at the bottom for its pager.
         val pager = if (appDrawer != null && Gestures.switch(Gestures.APP_DRAWER_ON)) dp(PhoneAppDrawer.INDICATOR_DP) else 0
         panel.setPadding(side + (i?.left ?: 0), dp(10) + (i?.top ?: 0), side + (i?.right ?: 0), dp(14) + (i?.bottom ?: 0) + pager)
+    }
+
+    /**
+     * The phone screen's aspect ratio: ‹ and › step through Prefs.ASPECT_RATIOS
+     * (Native first), a tap on the value goes back to Native. Applied now
+     * (NativeDesk.setAspectRatio). On a monitor it's kept for the phone.
+     */
+    private fun aspectStepper(ui: io.deskdroid.app.ui.Ui): android.view.View {
+        val P = io.deskdroid.app.ui.Party
+        val all = Prefs.ASPECT_RATIOS
+        lateinit var prev: android.widget.TextView
+        lateinit var next: android.widget.TextView
+        lateinit var value: android.widget.TextView
+        fun refresh() {
+            val now = Prefs.aspectRatio(this)
+            val i = all.indexOf(now)
+            value.text = Prefs.aspectLabel(now) + if (NativeDesk.onMonitor) " (phone screen)" else ""
+            prev.alpha = if (i > 0) 1f else 0.35f
+            next.alpha = if (i < all.size - 1) 1f else 0.35f
+        }
+        fun step(dir: Int) {
+            val i = all.indexOf(Prefs.aspectRatio(this)) + dir
+            if (i in all.indices && NativeDesk.setAspectRatio(this, all[i])) refresh()
+        }
+        prev = ui.outlineButton("‹", P.YELLOW, P.YELLOW) { step(-1) }
+        next = ui.outlineButton("›", P.YELLOW, P.YELLOW) { step(+1) }
+        value = ui.text("", 14f, P.TEXT, 700).apply {
+            gravity = android.view.Gravity.CENTER
+            minHeight = dp(44)
+            setOnClickListener { if (NativeDesk.setAspectRatio(context, "native")) refresh() }
+        }
+        listOf(prev, next).forEach { it.textSize = 20f }
+        refresh()
+        return ui.row(8) {
+            addView(prev, LinearLayout.LayoutParams(dp(56), dp(44)))
+            addView(value, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(next, LinearLayout.LayoutParams(dp(56), dp(44)))
+        }
     }
 
     private fun scaleStepper(ui: io.deskdroid.app.ui.Ui): android.view.View {
@@ -4030,9 +4104,66 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      */
     private fun fitSurface() {
         if (!::surfaceView.isInitialized) return
+        fitBox()
         sendSafeArea()
         layoutBarGlass()
     }
+
+    /**
+     * Space between the desktop and the window's edges (left, top, right,
+     * bottom), black: all 0 unless the phone's screen has a forced aspect
+     * ratio (Prefs.aspectRatio), whose box sits in the middle.
+     */
+    private val gap = android.graphics.Rect()
+
+    /**
+     * The desktop's box on the phone's screen: the whole window, or the
+     * biggest box of the forced aspect ratio in its middle, the ratio's long
+     * side along the screen's long side. The SurfaceView takes the box's size,
+     * so the compositor and KWin see a screen of that size (surfaceChanged, as
+     * after a rotation), and toSurface takes the box's corner off every touch.
+     * A monitor's window always fills its screen.
+     */
+    private fun fitBox() {
+        val (W, H) = windowSize()
+        if (W <= 0 || H <= 0) return
+        val sides = if (external) null else Prefs.aspectSides(Prefs.aspectRatio(this))
+        var w = W; var h = H
+        if (sides != null) {
+            val (aw, ah) = if (W >= H) sides else sides.second to sides.first
+            h = (W.toLong() * ah / aw).toInt()
+            if (h > H) { h = H; w = (H.toLong() * aw / ah).toInt() }
+            w = w and 1.inv(); h = h and 1.inv() // even, for the GPU's buffers
+            // Within a few pixels of the screen's own shape: the whole screen.
+            if (W - w <= 4 && H - h <= 4) { w = W; h = H }
+        }
+        val full = w == W && h == H
+        gap.set((W - w) / 2, (H - h) / 2, W - w - (W - w) / 2, H - h - (H - h) / 2)
+        val lp = surfaceView.layoutParams as? FrameLayout.LayoutParams ?: return
+        val want = if (full) Triple(-1, -1, -1) else Triple(w, h, android.view.Gravity.CENTER)
+        if (lp.width == want.first && lp.height == want.second && lp.gravity == want.third) return
+        lp.width = want.first; lp.height = want.second; lp.gravity = want.third
+        surfaceView.layoutParams = lp
+        AppLog.i("Native desktop: " + if (full) "the whole screen (${W}x$H)" else "aspect ratio ${Prefs.aspectRatio(this)}, ${w}x$h in ${W}x$H")
+    }
+
+    /** The window's size now, rotation included (the decor view's can lag behind it). */
+    private fun windowSize(): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= 30) windowManager.currentWindowMetrics.bounds.let { return it.width() to it.height() }
+        val v = window.decorView
+        return v.width to v.height
+    }
+
+    /** The forced aspect ratio changed (NativeDesk.setAspectRatio): the box again, and the glass. */
+    fun aspectChanged() {
+        fitSurface()
+        if (::menu.isInitialized && menu.visibility == android.view.View.VISIBLE)
+            main.postDelayed({ if (menu.visibility == android.view.View.VISIBLE) glass.capture() }, 500)
+    }
+
+    /** Whether a touch (in the desktop's pixels, after toSurface) is off the desktop's box. */
+    private fun offBox(e: MotionEvent) =
+        e.x < 0f || e.y < 0f || e.x >= surfaceView.width || e.y >= surfaceView.height
 
     // ---- Frosted glass behind Android's kept bars: what's under them is the
     // desktop's wallpaper (panels and windows keep clear), blurred. The
