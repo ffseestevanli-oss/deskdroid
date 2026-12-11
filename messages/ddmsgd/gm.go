@@ -119,7 +119,9 @@ func (g *gm) onEvent(raw any) {
 		g.setStatus(func(s *Status) { s.Connected = true })
 	case *gmproto.RevokePairData, *events.GaiaLoggedOut:
 		_ = os.Remove(g.path)
-		g.setStatus(func(s *Status) { *s = Status{Backend: "gmessages", Error: "Google Messages unpaired this device"} })
+		g.setStatus(func(s *Status) {
+			*s = Status{Backend: "gmessages", Mode: s.Mode, Error: "Google Messages unpaired this device"}
+		})
 	case *gmproto.Conversation:
 		c := g.remember(evt)
 		g.emit(Event{Type: "conversation", Conv: &c})
@@ -349,7 +351,7 @@ func (g *gm) Unpair(ctx context.Context) error {
 		cli.Disconnect()
 	}
 	_ = os.Remove(g.path)
-	g.setStatus(func(s *Status) { *s = Status{Backend: "gmessages"} })
+	g.setStatus(func(s *Status) { *s = Status{Backend: "gmessages", Mode: s.Mode} })
 	return nil
 }
 
@@ -360,4 +362,13 @@ func firstNonEmpty(s ...string) string {
 		}
 	}
 	return ""
+}
+
+func (g *gm) Stop() {
+	g.mu.Lock()
+	cli := g.cli
+	g.mu.Unlock()
+	if cli != nil {
+		cli.Disconnect()
+	}
 }

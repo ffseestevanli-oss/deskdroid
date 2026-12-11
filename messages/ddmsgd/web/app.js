@@ -2,11 +2,14 @@
 // Shared UI for the phone (WebView) and the desktop (.adpk window). Talks only to ddmsgd.
 
 const $ = (id) => document.getElementById(id);
+const hashConv = (location.hash.match(/conv=([^&]+)/) || [])[1];
 const token = (() => {
   const m = location.hash.match(/token=([0-9a-f]+)/);
   if (m) { localStorage.setItem('ddmsg-token', m[1]); history.replaceState(null, '', location.pathname); }
   return localStorage.getItem('ddmsg-token') || '';
 })();
+// window.DeskDroidMessages exists only in the phone app's WebView.
+const phone = window.DeskDroidMessages || null;
 
 const state = { convs: new Map(), open: null, msgs: [], status: {}, typingTimer: 0 };
 
@@ -51,9 +54,13 @@ function renderConvs() {
 
 async function loadConvs() {
   const list = await api('/api/conversations');
-  state.convs = new Map(list.map((c) => [c.id, c]));
+  state.convs = new Map((list || []).map((c) => [c.id, c]));
   renderConvs();
+  const want = state.wantConv || hashConv;
+  if (want && state.convs.has(want) && state.open !== want) { state.wantConv = null; openConv(want); }
 }
+// The phone app calls this when Android asks to open a chat (notification, sms: link).
+window.ddOpenConv = (id) => { if (state.convs.has(id)) openConv(id); else { state.wantConv = id; loadConvs().catch(() => {}); } };
 
 // ---------- messages ----------
 function renderMsgs() {
@@ -143,15 +150,29 @@ function applyStatus(s) {
   state.status = s;
   const pill = $('conn');
   pill.className = 'pill ' + (s.connected && s.phoneOnline ? 'ok' : s.paired ? 'bad' : '');
-  pill.textContent = s.backend === 'demo' ? 'demo' : !s.paired ? 'not paired' : !s.connected ? 'offline' : s.phoneOnline ? 'connected' : 'phone asleep';
-  $('pair').hidden = s.paired;
+  pill.textContent = s.backend === 'demo' ? 'demo' : s.mode === 'sms' ? (s.connected ? 'SMS' : 'SMS offline')
+    : !s.paired ? 'not paired' : !s.connected ? 'offline' : s.phoneOnline ? 'connected' : 'phone asleep';
+  $('mode-row').hidden = s.mode === 'demo';
+  $('mode').value = s.mode;
+  const sms = s.mode === 'sms';
+  $('pair').hidden = sms || s.paired;
+  $('sms-setup').hidden = !sms || !(s.needsSetup === 'bridge' || s.needsSetup === 'permission');
+  $('sms-bridge-hint').hidden = !!phone && s.needsSetup !== 'bridge';
+  $('sms-phone-actions').hidden = !phone || s.needsSetup === 'bridge';
+  $('default-banner').hidden = !(sms && s.needsSetup === 'default' && phone);
+  $('sms-error').hidden = !(sms && s.error && s.needsSetup !== 'bridge');
+  $('sms-error').textContent = s.error || '';
   $('emoji-box').hidden = !s.pairEmoji;
   $('emoji').textContent = s.pairEmoji || '';
   $('qr-box').hidden = !s.pairQR;
   if (s.pairQR && s.pairQR !== was.pairQR) $('qr').src = '/api/pair/qr.png?token=' + token + '&t=' + Date.now();
   $('pair-error').hidden = !s.error;
   $('pair-error').textContent = s.error || '';
-  if (s.paired && s.connected && !(was.paired && was.connected)) loadConvs().catch(showErr);
+  if (s.paired && s.connected && (!(was.paired && was.connected) || was.mode !== s.mode)) {
+    if (was.mode && was.mode !== s.mode) { state.open = null; state.msgs = []; $('app').className = 'show-list'; $('composer').hidden = true; $('chat-name').textContent = 'Pick a conversation'; $('chat-kind').textContent = ''; renderMsgs(); }
+    loadConvs().catch(showErr);
+  }
+  if (!s.paired) { state.convs = new Map(); renderConvs(); }
 }
 
 $('pair-google').onclick = () => {
@@ -159,6 +180,13 @@ $('pair-google').onclick = () => {
   if (window.DeskDroidMessages && window.DeskDroidMessages.signInWithGoogle) window.DeskDroidMessages.signInWithGoogle();
   else $('pair-google-hint').hidden = false;
 };
+// The new status arrives over /api/events; applying this reply too could undo a newer one.
+function setMode(mode) { return api('/api/mode', { method: 'POST', body: JSON.stringify({ mode }) }).catch(showErr); }
+$('use-sms').onclick = () => setMode('sms');
+$('back-to-google').onclick = () => setMode('google');
+$('mode').onchange = (e) => setMode(e.target.value);
+$('make-default').onclick = $('make-default-2').onclick = () => phone && phone.requestSmsRole();
+$('sms-perms').onclick = () => phone && phone.requestSmsPermissions();
 $('pair-qr').onclick = () => api('/api/pair/qr', { method: 'POST' }).then(applyStatus).catch(showErr);
 
 function showErr(err) { $('pair-error').hidden = false; $('pair-error').textContent = err.message; }
@@ -171,6 +199,7 @@ function listen() {
     if (e.type === 'status') applyStatus(e.status);
     else if (e.type === 'conversation') { state.convs.set(e.conv.id, e.conv); renderConvs(); if (e.conv.id === state.open) markRead(); }
     else if (e.type === 'message' && e.msg.conv === state.open) { upsertMsg(e.msg); renderMsgs(); }
+    else if (e.type === 'refresh') { loadConvs().catch(() => {}); if (state.open) api(`/api/conversations/${encodeURIComponent(state.open)}/messages`).then((r) => { state.msgs = r.messages; renderMsgs(); }).catch(() => {}); }
     else if (e.type === 'typing' && e.convId === state.open) {
       $('typing').hidden = !e.typing;
       clearTimeout(state.typingTimer);

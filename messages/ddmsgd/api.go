@@ -53,7 +53,7 @@ func (h *hub) unsub(c chan Event) {
 }
 
 type server struct {
-	be    Backend
+	be    *switcher
 	hub   *hub
 	token string
 	port  string
@@ -109,6 +109,20 @@ func (s *server) routes() http.Handler {
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(png)
+	})
+	api.HandleFunc("POST /api/mode", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Mode string `json:"mode"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "mode required", http.StatusBadRequest)
+			return
+		}
+		if err := s.be.SetMode(body.Mode); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, s.be.Status())
 	})
 	api.HandleFunc("POST /api/unpair", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.be.Unpair(r.Context()); err != nil {

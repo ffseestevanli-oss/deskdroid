@@ -143,3 +143,5 @@ func (d *demo) MarkRead(ctx context.Context, convID, msgID string) error {
 func (d *demo) PairGoogle(ctx context.Context, cookies map[string]string) error { return nil }
 func (d *demo) PairQR(ctx context.Context) error                                { return nil }
 func (d *demo) Unpair(ctx context.Context) error                                { return nil }
+
+func (d *demo) Stop() {}

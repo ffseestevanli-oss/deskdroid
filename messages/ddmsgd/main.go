@@ -25,6 +25,8 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:7342", "address to serve the API and UI on (keep it loopback)")
 	data := flag.String("data", defaultDataDir(), "directory for the session and token")
 	demo := flag.Bool("demo", false, "serve made-up conversations instead of pairing with Google Messages")
+	mode := flag.String("mode", ModeGoogle, "starting mode until the user picks one: google (RCS via Google Messages) or sms (phone's own SMS, no Google)")
+	smsAddr := flag.String("sms-socket", smsSocket, "unix socket of the Android app's SMS bridge (@ = abstract namespace)")
 	tokenOut := flag.String("token-out", "", "extra comma-separated paths to copy the API token to (e.g. the desktop user's ~/.config/deskdroid/messages.token)")
 	flag.Parse()
 
@@ -44,12 +46,20 @@ func main() {
 		}
 	}
 
-	var be Backend
+	fallback := *mode
 	if *demo {
-		be = newDemo()
-	} else {
-		be = newGM(filepath.Join(*data, "session.json"))
+		fallback = ModeDemo
 	}
+	be := newSwitcher(filepath.Join(*data, "mode"), fallback, func(m string) Backend {
+		switch m {
+		case ModeDemo:
+			return newDemo()
+		case ModeSMS:
+			return newSMS(*smsAddr)
+		default:
+			return newGM(filepath.Join(*data, "session.json"))
+		}
+	})
 	h := newHub()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

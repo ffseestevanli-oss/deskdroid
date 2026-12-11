@@ -36,13 +36,18 @@ type Media struct {
 
 // Status is what /api/status reports.
 type Status struct {
-	Backend     string `json:"backend"` // "demo" or "gmessages"
+	Backend     string `json:"backend"` // "demo", "gmessages" or "sms"
+	Mode        string `json:"mode"`    // the mode the user picked: "google" or "sms" ("demo" with -demo)
 	Paired      bool   `json:"paired"`
 	Connected   bool   `json:"connected"`
 	PhoneOnline bool   `json:"phoneOnline"`
 	PairEmoji   string `json:"pairEmoji,omitempty"`
 	PairQR      string `json:"pairQR,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// SMS mode only: whether DeskDroid is the phone's default SMS app, and what setup is still
+	// missing ("bridge" = the DeskDroid app isn't running its SMS bridge, "permission", "default").
+	DefaultApp bool   `json:"defaultApp,omitempty"`
+	NeedsSetup string `json:"needsSetup,omitempty"`
 }
 
 // Event is pushed to every UI over /api/events.
@@ -66,4 +71,5 @@ type Backend interface {
 	PairGoogle(ctx context.Context, cookies map[string]string) error
 	PairQR(ctx context.Context) error
 	Unpair(ctx context.Context) error
+	Stop()
 }

@@ -71,6 +71,7 @@ android {
     // The X server finds the extracted libXlorie.so via SessionService's class path.
     packaging { jniLibs { useLegacyPackaging = true } }
     sourceSets.getByName("main").jniLibs.srcDir("build/generated/nativeTools/lib")
+    sourceSets.getByName("main").jniLibs.srcDir("build/generated/ddmsgd/lib")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -112,3 +113,19 @@ val buildNativeTools by tasks.registering(Exec::class) {
     }
 }
 tasks.named("preBuild") { dependsOn(buildNativeTools) }
+
+// Messages service (messages/ddmsgd), packed as libddmsgd.so so Android extracts it to
+// nativeLibraryDir where it may run. Needs Go 1.26+ (GOTOOLCHAIN=auto fetches it); without
+// Go the APK simply has no Messages and MessagesActivity says so.
+val buildDdmsgd by tasks.registering(Exec::class) {
+    val src = rootProject.file("messages/ddmsgd")
+    val out = layout.buildDirectory.file("generated/ddmsgd/lib/arm64-v8a/libddmsgd.so")
+    inputs.dir(src)
+    outputs.file(out)
+    workingDir = src
+    environment("GOOS", "android"); environment("GOARCH", "arm64"); environment("CGO_ENABLED", "0")
+    environment("GOTOOLCHAIN", "auto")
+    commandLine("go", "build", "-trimpath", "-ldflags=-s -w", "-o", out.get().asFile.path, ".")
+    onlyIf { runCatching { ProcessBuilder("go", "version").start().waitFor() == 0 }.getOrDefault(false) }
+}
+tasks.named("preBuild") { dependsOn(buildDdmsgd) }

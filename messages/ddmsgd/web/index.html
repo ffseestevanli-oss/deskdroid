@@ -14,7 +14,18 @@
       <span id="conn" class="pill" title="Connection to your phone">…</span>
     </header>
     <input id="search" type="search" placeholder="Search conversations" aria-label="Search conversations">
+    <div id="default-banner" class="banner" hidden>
+      Another app is your default SMS app, so it stores incoming texts.
+      <button id="make-default-2" class="link">Make DeskDroid the default</button>
+    </div>
     <ul id="convs" role="list"></ul>
+    <footer id="mode-row">
+      <label for="mode">Messages through</label>
+      <select id="mode">
+        <option value="google">Google Messages (RCS + SMS)</option>
+        <option value="sms">This phone only (SMS, no Google)</option>
+      </select>
+    </footer>
   </aside>
   <main id="chat-pane">
     <header class="bar">
@@ -46,7 +57,25 @@
         <p>In Google Messages, open <b>Device pairing</b> and scan this. Works when the desktop is on an external monitor.</p>
         <img id="qr" alt="Pairing QR code" width="264" height="264">
       </div>
+      <hr>
+      <button id="use-sms">Use SMS only, without Google</button>
+      <p class="sub">For phones without Google services. Texts go through your carrier directly; RCS isn't available.</p>
       <p id="pair-error" class="error" hidden></p>
+    </div>
+  </section>
+  <section id="sms-setup" hidden>
+    <div class="card">
+      <h2>Set up SMS mode</h2>
+      <p>SMS mode uses your phone's own texting, with no Google account or app involved. Messages stay in Android's SMS storage, so any other SMS app sees the same history.</p>
+      <p id="sms-bridge-hint" class="sub" hidden>Open DeskDroid Messages on the phone to finish setting up. This window updates by itself.</p>
+      <div id="sms-phone-actions">
+        <button id="make-default" class="primary">Make DeskDroid my SMS app</button>
+        <p class="sub">Recommended. DeskDroid receives and stores texts and shows notifications.</p>
+        <button id="sms-perms">Only allow reading and sending</button>
+        <p class="sub">Keeps your current SMS app as the default.</p>
+      </div>
+      <button id="back-to-google" class="link">Use Google Messages instead</button>
+      <p id="sms-error" class="error" hidden></p>
     </div>
   </section>
 </div>
