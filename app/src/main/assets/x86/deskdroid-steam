@@ -280,6 +280,25 @@ if ! ready || ! steam_ready; then
     exec konsole --hide-menubar -p tabtitle="Setting up Steam" -e "$0" --setup "$@"
   fi
 fi
+# A splash while Steam starts: Steam's icon and what is happening, from the
+# moment its menu entry is tapped until Steam's first window shows (its
+# update dialog or the Steam window). Under FEX, Steam takes a minute or more
+# before it draws anything. steam-assistant --splash reads the last line of
+# $SPLASH (this script and steam-x86.sh write it) and closes at "done", at
+# "failed ...", when the file goes, or after 5 minutes.
+# ~/.config/deskdroid-steam-no-splash turns it off.
+# Where the time goes, for Save log: steam-x86.sh notes the seconds since
+# this point at each step ("+12s").
+export DESKDROID_STEAM_T0=$(date +%s)
+SPLASH="$RUN/steam-splash"
+export DESKDROID_STEAM_SPLASH=""
+if [ ! -t 1 ] && [ ! -e "$HOME/.config/deskdroid-steam-no-splash" ] && command -v steam-assistant >/dev/null; then
+  mkdir -p "$RUN"
+  echo "Starting FEX-Emu" >"$SPLASH"
+  DESKDROID_STEAM_SPLASH="$SPLASH"
+  steam-assistant --splash "$SPLASH" </dev/null >/dev/null 2>&1 &
+  trap 'echo done >>"$SPLASH"' EXIT
+fi
 echo "=== $(date) deskdroid-steam: $(uname -srm), FEX $(cat "$X86/fex/share/deskdroid-fex/version" 2>/dev/null)" >>"$LOG"
 # Xwayland compiles the keyboard layout into /var/lib/xkb when it can write
 # there, else into $XDG_RUNTIME_DIR. In the x86 system that folder would be
@@ -310,8 +329,27 @@ if [ -d "$X86/rootfs/usr/bin" ] && [ -f "$X86/bin/lsof" ]; then
   fi
 fi
 start=$(wc -l <"$LOG")
+# FEX's code cache (FEX 2609 on): the x86 code FEX translates is kept in
+# ~/.cache/fex-emu and used again at the next start, instead of translating
+# Steam's client, its runtime's tools and every shell command again each
+# time. ~/.config/deskdroid-steam-no-diskcache turns it off (and empties it).
+if [ -e "$HOME/.config/deskdroid-steam-no-diskcache" ]; then
+  rm -rf "$HOME/.cache/fex-emu"
+else
+  export FEX_DISKCACHE=1
+  # FEX may not notice a program that changed in place, so the cache starts
+  # over whenever Steam has updated its client or web helper.
+  sig=$(stat -c '%s %Y' "$STEAMDIR/ubuntu12_32/steamclient.so" "$STEAMDIR/ubuntu12_32/steam" \
+    "$STEAMDIR/steamrt64/steamwebhelper" 2>/dev/null | tr '\n' ' ')
+  if [ "$sig" != "$(cat "$RUN/fex-diskcache.steam" 2>/dev/null)" ]; then
+    [ -d "$HOME/.cache/fex-emu" ] && echo "deskdroid-steam: Steam changed since the last start: FEX's code cache starts over" >>"$LOG"
+    rm -rf "$HOME/.cache/fex-emu"
+    echo "$sig" >"$RUN/fex-diskcache.steam"
+  fi
+fi
 x86 run "$@" >>"$LOG" 2>&1
 status=$?
+[ -n "$DESKDROID_STEAM_SPLASH" ] && echo done >>"$SPLASH"
 [ $status -eq 0 ] && exit 0
 # Steam didn't start or stopped with an error: show why, instead of nothing.
 if [ -t 1 ]; then

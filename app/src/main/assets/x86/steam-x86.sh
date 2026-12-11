@@ -24,7 +24,46 @@ STEAM_ARGS="-no-cef-sandbox -cef-disable-gpu -cef-disable-gpu-compositing"
 DISPLAY_NUM=7
 
 say() { echo "steam-x86: $*" >&2; }
-die() { say "$*"; exit 1; }
+die() { splash "failed: $*"; say "$*"; exit 1; }
+
+# The launch splash (deskdroid-steam, steam-assistant --splash): a new line
+# in its file is what it shows; "done" closes it. Each step also goes to the
+# log with the seconds since the menu entry was tapped, to see where the
+# time goes.
+splash() {
+  if [ -n "${DESKDROID_STEAM_T0:-}" ]; then
+    say "+$(($(date +%s) - DESKDROID_STEAM_T0))s: $*"
+  fi
+  [ -n "${DESKDROID_STEAM_SPLASH:-}" ] && echo "$*" >>"$DESKDROID_STEAM_SPLASH"
+  return 0
+}
+
+# Closes the splash when Steam's first window shows on KWin's X server (its
+# update dialog, the sign-in or the Steam window): one xprop watching the
+# list of windows KWin keeps (_NET_CLIENT_LIST), each new window's class
+# checked once. Windows already there (another X11 program's) don't count.
+splash_watch() {
+  [ -n "${DESKDROID_STEAM_SPLASH:-}" ] || return 0
+  (
+    seen=" $(xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -o '0x[0-9a-f]*' | tr '\n' ' ') "
+    coproc SPY { exec xprop -root -spy _NET_CLIENT_LIST 2>/dev/null; }
+    trap 'kill "$SPY_PID" 2>/dev/null; exit 0' TERM
+    while IFS= read -r line <&"${SPY[0]}"; do
+      for id in $(echo "$line" | grep -o '0x[0-9a-f]*'); do
+        case "$seen" in *" $id "*) continue ;; esac
+        seen="$seen$id "
+        case "$(xprop -id "$id" WM_CLASS 2>/dev/null)" in
+          *[Ss][Tt][Ee][Aa][Mm]*)
+            splash "Steam's first window is up"
+            splash done
+            kill "$SPY_PID" 2>/dev/null
+            exit 0 ;;
+        esac
+      done
+    done
+  ) &
+  SPLASH_WATCH=$!
+}
 
 # The desktop's settings are for Android's Qt and KDE; x86 programs get the
 # x86 system's.
@@ -231,7 +270,7 @@ start_x() {
   # connect, if they can't.
   local deadline=$(($(date +%s) + 120)) err="" tries=0
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    err=$(xdpyinfo 2>&1 >/dev/null) && { say "X display :$DISPLAY_NUM is ready"; return 0; }
+    err=$(xdpyinfo 2>&1 >/dev/null) && { say "X display :$DISPLAY_NUM is ready"; OWN_X=1; return 0; }
     tries=$((tries + 1))
     kill -0 $XPID 2>/dev/null || die "Xwayland exited (see above); X clients said: $err"
     sleep 1
@@ -322,10 +361,12 @@ run() {
   [ -f "$STEAMDIR/steam.sh" ] || die "Steam isn't set up (run deskdroid-steam in Konsole)"
   local extra=""
   [ -f "$HOME/.config/deskdroid-steam-args" ] && extra=$(head -n 1 "$HOME/.config/deskdroid-steam-args")
-  XPID=""
+  XPID="" OWN_X=""
+  splash "Preparing Steam"
   stale_pid
   steamrt_off
   start_x
+  splash "Connected to the desktop's X server"
   # Steam's windows go to Xwayland, not straight to the desktop's Wayland.
   unset WAYLAND_DISPLAY
   export SDL_VIDEODRIVER=x11 SDL_VIDEO_DRIVER=x11
@@ -338,14 +379,23 @@ run() {
   fi
   cd "$STEAMDIR" || die "no $STEAMDIR"
   steam_icon
-  steamrt_games
-  ( while sleep 30; do steamrt_games; done ) &
+  # Games' runtimes (steamrt_games) are looked at in the background: no game
+  # starts before Steam's window is up, and it is a dozen x86 programs less
+  # before Steam itself starts.
+  ( steamrt_games; while sleep 30; do steamrt_games; done ) &
   local watch=$!
+  splash "Starting Steam (it checks for updates first)"
+  # Rootful Xwayland: its window is what shows first, and Steam draws in it.
+  SPLASH_WATCH=""
+  if [ -n "$OWN_X" ]; then splash done; else splash_watch; fi
   say "starting Steam: steam.sh $STEAM_ARGS $extra $*"
   # shellcheck disable=SC2086
   "$STEAMDIR/steam.sh" $STEAM_ARGS $extra "$@"
   local status=$?
   kill "$watch" 2>/dev/null
+  [ -n "$SPLASH_WATCH" ] && kill "$SPLASH_WATCH" 2>/dev/null
+  splash "Steam exited ($status)"
+  splash done
   say "Steam exited ($status)"
   [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
   return $status

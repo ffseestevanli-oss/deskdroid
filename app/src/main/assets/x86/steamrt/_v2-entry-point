@@ -115,6 +115,14 @@ case "$1" in
       log "OpenGL on the phone's GPU (virpipe, $sock); Proton with wined3d=$PROTON_USE_WINED3D"
     else
       log "OpenGL on the CPU (llvmpipe): no GPU server at $sock, or deskdroid-steam-software-gl"
+      # Why there's no socket (the GPU server not running, or another folder):
+      # what the runtime folder holds, for Save log.
+      log "runtime folder: XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-unset}: $(ls -la "${XDG_RUNTIME_DIR:-/nonexistent}" 2>&1 | grep -i 'virgl\|venus\|gpu\|No such' | tr '\n' ';')"
+      # On the CPU too, Direct3D goes to OpenGL (wined3d, on llvmpipe) rather
+      # than to Vulkan (DXVK on lavapipe): under FEX, DXVK on lavapipe got to
+      # "Found device: llvmpipe" and Garry's Mod had no window after a minute.
+      # PROTON_USE_WINED3D=0 in ~/.config/deskdroid-steam-env keeps DXVK.
+      export PROTON_USE_WINED3D="${PROTON_USE_WINED3D:-1}"
     fi
     game=1 ;;
 esac
