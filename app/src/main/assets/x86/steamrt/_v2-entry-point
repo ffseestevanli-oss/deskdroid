@@ -109,7 +109,11 @@ case "$1" in
     # OpenGL (wined3d) rather than Vulkan (DXVK).
     # ~/.config/deskdroid-steam-software-gl keeps games on the CPU.
     sock="${XDG_RUNTIME_DIR:-/nonexistent}/virgl.sock"
-    if [ -S "$sock" ] && [ ! -e "$HOME/.config/deskdroid-steam-software-gl" ]; then
+    # [ -S ] alone missed the socket here: with the GPU server up and
+    # virgl.sock listed by ls as a socket ("srwx------"), games still got
+    # "no GPU server" and drew on the CPU. ls's own answer counts too.
+    is_sock() { [ -S "$1" ] && return 0; case "$(ls -ld "$1" 2>/dev/null)" in s*) return 0 ;; esac; return 1; }
+    if is_sock "$sock" && [ ! -e "$HOME/.config/deskdroid-steam-software-gl" ]; then
       export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=virpipe VTEST_SOCKET_NAME="$sock"
       export PROTON_USE_WINED3D="${PROTON_USE_WINED3D:-1}"
       log "OpenGL on the phone's GPU (virpipe, $sock); Proton with wined3d=$PROTON_USE_WINED3D"
@@ -157,9 +161,15 @@ export PROTON_LOG="${PROTON_LOG:-1}" PROTON_LOG_DIR="${PROTON_LOG_DIR:-$logs}"
     fi ;;
   esac
 } >>"$out" 2>&1
+plog="$PROTON_LOG_DIR/steam-$id.log"
+# Proton's log as proton-<id>.txt every half minute while the game runs,
+# not only at its end: Steam logs taken while a game shows "Running" with no
+# window then hold what Wine was doing.
+( while sleep 30; do [ -f "$plog" ] && tail -c 2000000 "$plog" >"$logs/proton-$id.txt" 2>/dev/null; done ) &
+copier=$!
 "$@" >>"$out" 2>&1
 status=$?
+kill "$copier" 2>/dev/null
 echo "=== exit status $status" >>"$out"
-plog="$PROTON_LOG_DIR/steam-$id.log"
 [ -f "$plog" ] && tail -c 2000000 "$plog" >"$logs/proton-$id.txt" 2>/dev/null
 exit $status
