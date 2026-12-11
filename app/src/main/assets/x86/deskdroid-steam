@@ -329,23 +329,24 @@ if [ -d "$X86/rootfs/usr/bin" ] && [ -f "$X86/bin/lsof" ]; then
   fi
 fi
 start=$(wc -l <"$LOG")
-# FEX's code cache (FEX 2609 on): the x86 code FEX translates is kept in
-# ~/.cache/fex-emu and used again at the next start, instead of translating
-# Steam's client, its runtime's tools and every shell command again each
-# time. ~/.config/deskdroid-steam-no-diskcache turns it off (and empties it).
-if [ -e "$HOME/.config/deskdroid-steam-no-diskcache" ]; then
-  rm -rf "$HOME/.cache/fex-emu"
-else
+# FEX's code cache (FEX_DISKCACHE, FEX 2609 on) keeps the x86 code FEX
+# translates for the next start. Off: in build 1160 (on for everything Steam
+# started) Steam's web helper ended a few seconds in ("GPU process launch
+# failed: error_code=1002", "GPU process isn't usable. Goodbye.", its
+# zygote's children ending with SIGTRAP), so Steam never showed a window.
+# ~/.config/deskdroid-steam-diskcache turns it on to try again; the cache
+# starts over whenever Steam's client changes.
+if [ -e "$HOME/.config/deskdroid-steam-diskcache" ]; then
   export FEX_DISKCACHE=1
-  # FEX may not notice a program that changed in place, so the cache starts
-  # over whenever Steam has updated its client or web helper.
   sig=$(stat -c '%s %Y' "$STEAMDIR/ubuntu12_32/steamclient.so" "$STEAMDIR/ubuntu12_32/steam" \
     "$STEAMDIR/steamrt64/steamwebhelper" 2>/dev/null | tr '\n' ' ')
   if [ "$sig" != "$(cat "$RUN/fex-diskcache.steam" 2>/dev/null)" ]; then
-    [ -d "$HOME/.cache/fex-emu" ] && echo "deskdroid-steam: Steam changed since the last start: FEX's code cache starts over" >>"$LOG"
     rm -rf "$HOME/.cache/fex-emu"
     echo "$sig" >"$RUN/fex-diskcache.steam"
   fi
+else
+  unset FEX_DISKCACHE
+  rm -rf "$HOME/.cache/fex-emu"
 fi
 x86 run "$@" >>"$LOG" 2>&1
 status=$?
