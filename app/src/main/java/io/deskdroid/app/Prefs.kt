@@ -63,6 +63,24 @@ object Prefs {
     fun nativeScale(c: Context) = prefs(c).getFloat("native_scale", 0f)
     fun setNativeScale(c: Context, s: Float) = prefs(c).edit().putFloat("native_scale", s).apply()
 
+    /**
+     * The phone screen's forced aspect ratio (DD menu › Aspect ratio, System
+     * Settings › Display Settings): "native" fills the screen; "16:9" and the
+     * rest are the long side to the short, and the desktop is the biggest box
+     * of that shape in the middle of the screen, black around it. It follows
+     * the phone: 16:9 is 16 wide sideways and 9 wide upright. Not on a monitor.
+     */
+    fun aspectRatio(c: Context) = prefs(c).getString("aspect_ratio", "native")!!.takeIf { it in ASPECT_RATIOS } ?: "native"
+    fun setAspectRatio(c: Context, r: String) = prefs(c).edit().putString("aspect_ratio", r).apply()
+    val ASPECT_RATIOS = listOf("native", "1:1", "5:4", "4:3", "3:2", "16:10", "16:9", "18:9", "20:9", "21:9", "32:9")
+    /** An aspect ratio's long and short sides, or null for native (or one not in the list). */
+    fun aspectSides(r: String): Pair<Int, Int>? {
+        if (r == "native") return null
+        val (a, b) = r.split(':').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 && it[0] > 0 && it[1] > 0 } ?: return null
+        return maxOf(a, b) to minOf(a, b)
+    }
+    fun aspectLabel(r: String) = if (r == "native") "Native" else r
+
     /** The native desktop's scale on a monitor, apart from the phone's; back to 1 (100%) each time a monitor connects. */
     fun externalScale(c: Context) = prefs(c).getFloat("external_scale", 1f)
     fun setExternalScale(c: Context, s: Float) = prefs(c).edit().putFloat("external_scale", s).apply()

@@ -4,6 +4,9 @@
 //   [Display]   written by the page and by the app (DisplaySettings.kt)
 //   PhoneScale=1.5        the phone screen's desktop scale; 0 = automatic
 //   MonitorScale=1        a monitor's own scale (back to 1 when one connects)
+//   AspectRatio=native    the phone screen's forced aspect ratio: native, or
+//                         16:9 and the rest of kAspectRatios (Prefs.ASPECT_RATIOS);
+//                         the desktop is a box of that shape, black around it
 //   AutoScale=1.75        read only: what automatic works out to on this phone
 //   OnMonitor=false       read only: the desktop is on a monitor now
 //   MonitorName=...       read only: the monitor in use
@@ -14,7 +17,7 @@
 // A scale picked here applies at once, the way the DD menu's Scale buttons do:
 // the page asks the app with a file in $HOME/open-requests (as android-open
 // and Software do), deskdroid:scale:phone:<s>, deskdroid:scale:monitor:<s> or
-// deskdroid:scale:reset, and the app sets it with the DD menu's own code
+// deskdroid:scale:reset, or deskdroid:scale:aspect:<ratio>, and the app sets it with the DD menu's own code
 // (NativeDesk.setPhoneScale, setExternalScale). The app then writes the scales
 // in use to [Display], which the page watches, so a scale the DD menu sets
 // while the page is open shows here too.
@@ -46,6 +49,11 @@
 
 namespace
 {
+// Prefs.ASPECT_RATIOS, in the same order: long side to short, following the
+// phone (16:9 is 16 wide sideways, 9 wide upright).
+const QStringList kAspectRatios = {QStringLiteral("native"), QStringLiteral("1:1"), QStringLiteral("5:4"), QStringLiteral("4:3"),
+                                   QStringLiteral("3:2"), QStringLiteral("16:10"), QStringLiteral("16:9"), QStringLiteral("18:9"),
+                                   QStringLiteral("20:9"), QStringLiteral("21:9"), QStringLiteral("32:9")};
 const QStringList kBackends = {QStringLiteral("auto"), QStringLiteral("virgl"), QStringLiteral("zink"), QStringLiteral("venus"), QStringLiteral("turnip"), QStringLiteral("software")};
 }
 
@@ -54,6 +62,8 @@ class DisplaySettings : public KQuickConfigModule
     Q_OBJECT
     Q_PROPERTY(QVariantList phoneScales MEMBER m_phoneScales CONSTANT)
     Q_PROPERTY(QVariantList monitorScales MEMBER m_monitorScales CONSTANT)
+    Q_PROPERTY(QVariantList aspectRatios MEMBER m_aspectRatios CONSTANT)
+    Q_PROPERTY(QString aspectRatio READ aspectRatio WRITE setAspectRatio NOTIFY changed)
     Q_PROPERTY(QVariantList backends READ backends NOTIFY changed)
     Q_PROPERTY(double phoneScale READ phoneScale WRITE setPhoneScale NOTIFY changed)
     Q_PROPERTY(double monitorScale READ monitorScale WRITE setMonitorScale NOTIFY changed)
@@ -76,6 +86,9 @@ public:
         for (double s : {1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0}) {
             m_phoneScales << scaleEntry(s, percent(s));
             m_monitorScales << scaleEntry(s, percent(s));
+        }
+        for (const QString &r : kAspectRatios) {
+            m_aspectRatios << QVariantMap{{QStringLiteral("value"), r}, {QStringLiteral("label"), aspectLabel(r)}};
         }
         // The app writes the scales in use (after the DD menu or this page
         // changes one): the page follows. KConfig and the app save with a
@@ -100,6 +113,7 @@ public:
 
     double phoneScale() const { return m_now.phoneScale; }
     double monitorScale() const { return m_now.monitorScale; }
+    QString aspectRatio() const { return m_now.aspectRatio; }
     QString backend() const { return m_now.backend; }
     bool fpsOverlay() const { return m_now.fpsOverlay; }
     bool legacy() const { return m_now.legacy; }
@@ -124,6 +138,21 @@ public:
         }
         m_now.monitorScale = m_saved.monitorScale = s;
         request(QStringLiteral("monitor:") + QString::number(s));
+        update();
+    }
+    // Applied the moment it's picked too, through the app.
+    void setAspectRatio(const QString &r)
+    {
+        if (!kAspectRatios.contains(r)) {
+            return;
+        }
+        if (r == m_saved.aspectRatio) {
+            m_now.aspectRatio = r;
+            update();
+            return;
+        }
+        m_now.aspectRatio = m_saved.aspectRatio = r;
+        request(QStringLiteral("aspect:") + r);
         update();
     }
     void setBackend(const QString &b) { m_now.backend = b; update(); }
@@ -166,6 +195,7 @@ public:
         const KConfigGroup g = m_config->group(QStringLiteral("Graphics"));
         m_now.phoneScale = d.readEntry("PhoneScale", 0.0);
         m_now.monitorScale = d.readEntry("MonitorScale", 1.0);
+        m_now.aspectRatio = readAspect(d);
         m_autoScale = d.readEntry("AutoScale", 0.0);
         m_onMonitor = d.readEntry("OnMonitor", false);
         m_monitorName = d.readEntry("MonitorName", QString());
@@ -192,8 +222,10 @@ public:
         // isn't put back.
         if (m_now.phoneScale != m_saved.phoneScale) request(QStringLiteral("phone:") + QString::number(m_now.phoneScale));
         if (m_now.monitorScale != m_saved.monitorScale) request(QStringLiteral("monitor:") + QString::number(m_now.monitorScale));
+        if (m_now.aspectRatio != m_saved.aspectRatio) request(QStringLiteral("aspect:") + m_now.aspectRatio);
         m_saved.phoneScale = m_now.phoneScale;
         m_saved.monitorScale = m_now.monitorScale;
+        m_saved.aspectRatio = m_now.aspectRatio;
         KConfigGroup g = m_config->group(QStringLiteral("Graphics"));
         if (m_now.backend != m_saved.backend) g.writeEntry("Backend", m_now.backend);
         if (m_now.fpsOverlay != m_saved.fpsOverlay) g.writeEntry("FpsOverlay", m_now.fpsOverlay);
@@ -217,6 +249,7 @@ private:
     struct State {
         double phoneScale = 0;
         double monitorScale = 1;
+        QString aspectRatio = QStringLiteral("native");
         QString backend = QStringLiteral("auto");
         bool fpsOverlay = false;
         bool legacy = false;
@@ -226,6 +259,15 @@ private:
     static QVariantMap scaleEntry(double s, const QString &label)
     {
         return {{QStringLiteral("value"), s}, {QStringLiteral("label"), label}};
+    }
+    static QString aspectLabel(const QString &r)
+    {
+        return r == QLatin1String("native") ? QStringLiteral("Native (whole screen)") : r;
+    }
+    static QString readAspect(const KConfigGroup &d)
+    {
+        const QString r = d.readEntry("AspectRatio", QStringLiteral("native"));
+        return kAspectRatios.contains(r) ? r : QStringLiteral("native");
     }
     static QString percent(double s)
     {
@@ -255,6 +297,7 @@ private:
         const KConfigGroup d = m_config->group(QStringLiteral("Display"));
         m_now.phoneScale = m_saved.phoneScale = d.readEntry("PhoneScale", 0.0);
         m_now.monitorScale = m_saved.monitorScale = d.readEntry("MonitorScale", 1.0);
+        m_now.aspectRatio = m_saved.aspectRatio = readAspect(d);
         m_autoScale = d.readEntry("AutoScale", 0.0);
         m_onMonitor = d.readEntry("OnMonitor", false);
         m_monitorName = d.readEntry("MonitorName", QString());
@@ -276,6 +319,7 @@ private:
     int m_counter = 0;
     QVariantList m_phoneScales;
     QVariantList m_monitorScales;
+    QVariantList m_aspectRatios;
     QStringList m_available;
     double m_autoScale = 0;
     bool m_onMonitor = false;

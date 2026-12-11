@@ -59,6 +59,25 @@ KCM.SimpleKCM {
             font: Kirigami.Theme.smallFont
         }
 
+        QQC2.ComboBox {
+            id: aspectRatio
+            Kirigami.FormData.label: i18nc("@label:listbox", "Phone aspect ratio:")
+            model: kcm.aspectRatios
+            textRole: "label"
+            valueRole: "value"
+            onActivated: kcm.aspectRatio = currentValue
+            function sync() { currentIndex = indexOfValue(kcm.aspectRatio) }
+            Component.onCompleted: sync()
+            Connections { target: kcm; function onChanged() { aspectRatio.sync() } }
+        }
+        QQC2.Label {
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+            text: i18n("Fits the desktop to this shape on the phone's screen, with black bars around it. It turns with the phone: 16:9 is wide when the phone is sideways and tall when it's upright. A monitor always uses its whole screen.")
+            wrapMode: Text.WordWrap
+            opacity: 0.7
+            font: Kirigami.Theme.smallFont
+        }
+
         Kirigami.Separator {
             Kirigami.FormData.isSection: true
             Kirigami.FormData.label: i18nc("@title:group", "Graphics")
