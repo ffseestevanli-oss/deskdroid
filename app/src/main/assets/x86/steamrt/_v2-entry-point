@@ -119,6 +119,11 @@ case "$1" in
       log "OpenGL on the phone's GPU (virpipe, $sock); Proton with wined3d=$PROTON_USE_WINED3D"
     else
       log "OpenGL on the CPU (llvmpipe): no GPU server at $sock, or deskdroid-steam-software-gl"
+      # Each check on its own, to see which one said no.
+      t_s=no; [ -S "$sock" ] && t_s=yes
+      t_e=no; [ -e "$sock" ] && t_e=yes
+      t_off=no; [ -e "$HOME/.config/deskdroid-steam-software-gl" ] && t_off=yes
+      log "checks: -S $t_s, -e $t_e, ls -ld: $(ls -ld "$sock" 2>&1 | head -n 1), software-gl file: $t_off (HOME=$HOME)"
       # Why there's no socket (the GPU server not running, or another folder):
       # what the runtime folder holds, for Save log.
       log "runtime folder: XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-unset}: $(ls -la "${XDG_RUNTIME_DIR:-/nonexistent}" 2>&1 | grep -i 'virgl\|venus\|gpu\|No such' | tr '\n' ';')"
