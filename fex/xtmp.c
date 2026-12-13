@@ -1414,7 +1414,7 @@ static void fatal_arm(void) {
     for (size_t i = 0; i < sizeof fatal_sigs / sizeof *fatal_sigs; i++) fatal_watch[fatal_sigs[i]] = 1;
 }
 
-static void stack_arm(void) {
+static void stack_arm(int timer) {
     void *warm[2];
     backtrace(warm, 2);   /* loads the unwinder now, not in the signal handler */
     stacks_on = 1;
@@ -1428,6 +1428,7 @@ static void stack_arm(void) {
     sa.sa_handler = stack_ask;
     sa.sa_flags = SA_RESTART;
     sigaction(STACK_ASK, &sa, NULL);
+    if (!timer) return;
     struct sigevent ev;
     memset(&ev, 0, sizeof ev);
     ev.sigev_notify = SIGEV_SIGNAL;
@@ -1460,7 +1461,24 @@ __attribute__((constructor)) static void xtmp_hello(void) {
             for (size_t i = 0; i + 7 < k; i++) if (i == 0 || !cmd[i - 1]) if (!strncmp(cmd + i, "--type=", 7)) type = cmd + i;
         }
         tlog("start %d-bit %s %s%s", (int)sizeof(void *) * 8, exe, type, getenv("DESKDROID_TMP") ? "" : " (environment without DESKDROID_TMP)");
-        if (getenv("DESKDROID_STEAM_STACKS") && strcmp(base, "steamwebhelper") == 0) stack_arm();
+        if (getenv("DESKDROID_STEAM_STACKS") && strcmp(base, "steamwebhelper") == 0) stack_arm(1);
+    } else if (t && getenv("DESKDROID_GAME_STACKS") && strcmp(base, "FEXInterpreter") != 0) {
+        /* A Linux game (the entry point stand-in sets this for games that
+         * aren't Proton's: Wine has its own use for these signals). Garry's
+         * Mod ended half a minute in with "pure virtual method called" and
+         * nothing about where. The same notes as for Steam's web helper on how
+         * the program ends (abort, _exit, a fatal signal: the callers, as
+         * library+offset), without the look at every thread 6 s in. Only the
+         * game's own programs, not the shells and tools that start it. */
+        static const char *const skip[] = { "sh", "dash", "bash", "env", "sed", "grep", "cat", "ls", "tail", "head", "sleep", "timeout", "uname", "dirname", "basename", "readlink", "ldd", "glxinfo", "xwininfo", "python3", "date", "tr", "wc", "mkdir", "mv", "rm", "cp", "ln", "id", "which", "getconf", "cut", "sort", "awk", "find", "xdg-user-dir", "steam-runtime-launcher-interface-0", NULL };
+        int tool = 0;
+        for (int i = 0; skip[i]; i++) if (!strcmp(base, skip[i])) tool = 1;
+        if (!tool) {
+            trace_on = 1;
+            trace_start = (long)time(NULL);
+            tlog("start %d-bit game program %s", (int)sizeof(void *) * 8, exe);
+            stack_arm(0);
+        }
     }
 }
 

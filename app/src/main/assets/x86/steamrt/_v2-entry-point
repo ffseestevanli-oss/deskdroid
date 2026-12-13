@@ -165,6 +165,16 @@ export PROTON_LOG="${PROTON_LOG:-1}" PROTON_LOG_DIR="${PROTON_LOG_DIR:-$logs}"
 # Wine's Mono): under FEX it was busy for the whole of the game's start, and
 # it asks every other window what it holds. PROTON_USE_XALIA=1 brings it back.
 export PROTON_USE_XALIA="${PROTON_USE_XALIA:-0}"
+# A Linux game (not Proton's: Wine has its own use for the signals): how it
+# ends. Garry's Mod's Linux version ran half a minute, then "pure virtual
+# method called" and nothing about where. DeskDroid's /tmp library (fex/xtmp.c)
+# notes the callers at abort, _exit and a fatal signal, as library+offset, in
+# deskdroid-tmp-steam.log; the last of those notes are copied below the
+# game's output when it ends.
+case " $* " in
+  *"/proton "*) ;;
+  *) export DESKDROID_GAME_STACKS=1 ;;
+esac
 {
   echo "=== $(date) $me[$$]: $*"
   echo "GALLIUM_DRIVER=${GALLIUM_DRIVER:-} VTEST_SOCKET_NAME=${VTEST_SOCKET_NAME:-} PROTON_USE_WINED3D=${PROTON_USE_WINED3D:-} DISPLAY=${DISPLAY:-}"
@@ -273,5 +283,11 @@ copier=$!
 status=$?
 kill "$copier" 2>/dev/null
 echo "=== exit status $status" >>"$out"
+if [ -n "${DESKDROID_GAME_STACKS:-}" ] && [ "$status" -ne 0 ] && [ -f "${DESKDROID_TMP:-/nonexistent}/deskdroid-tmp-steam.log" ]; then
+  {
+    echo "--- how its programs ended (deskdroid-tmp-steam.log, the last notes)"
+    grep -E ': (start [0-9]+-bit game program|abort\(\)|_exit\(|_Exit\(|quick_exit\(|exit_group\(|signal [0-9]+ |registers:|stack, )' "$DESKDROID_TMP/deskdroid-tmp-steam.log" 2>/dev/null | tail -n 40
+  } >>"$out" 2>&1
+fi
 [ -f "$plog" ] && tail -c 4000000 "$plog" >"$logs/proton-$id.txt" 2>/dev/null
 exit $status
