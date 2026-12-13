@@ -92,6 +92,7 @@ System Settings is Plasma's own settings app, with DeskDroid's own pages added:
 - **Gestures › Edge Swipes** and **Taps & Pinches**: what each gesture does.
 - **Input & Output › Mouse & Touchpad › Touchpad**: Enhanced Touchpad Mode.
 - **Input & Output › Mouse & Touchpad › Mouse**: touchpad and mouse pointer speed, scrolling speed, natural scrolling, double-click time, and left-handed buttons (from build 1149).
+- **System › Autostart**: apps and scripts that start with the desktop. **Add New › Application…** starts an app each time the desktop is up; **Login Script…** runs a script then, and **Logout Script…** runs one when the desktop ends (End Session, Restart Desktop or Stop). Scripts run with Android's shell unless their first line names a program the phone has. If an autostarted app keeps the desktop from working, an empty file named `deskdroid-no-autostart` in the desktop's config folder (`~/config`) skips Autostart at the next start.
 - Appearance, Wallpaper, Cursors, System Sounds, Splash Screen, Shortcuts and Accessibility work as on any Plasma desktop.
 
 ### The terminal

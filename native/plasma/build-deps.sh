@@ -1199,8 +1199,8 @@ build_union() {
   test -e "$PREFIX/lib/cmake/Union/UnionConfig.cmake"
 }
 # Appearance & Style: plasma-workspace's Colors, Icons, Plasma Style,
-# Application Style, Fonts, Cursors, Wallpaper, System Sounds and Global Theme pages
-# (workspacekcms/).
+# Application Style, Fonts, Cursors, Wallpaper, System Sounds and Global Theme pages,
+# and System › Autostart (workspacekcms/).
 build_kcms_workspace() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-workspace-$PLASMA_VERSION.tar.xz" "plasma-workspace-$PLASMA_VERSION.tar.xz")"
   unandroid "$s"
@@ -1218,7 +1218,7 @@ build_kcms_workspace() {
   KEEP_GOING=1 kde_cmake "$s/_kcms" -DWORKSPACE_SRC="$s" -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__"
   # No kcminit here (it applies the style at login on Linux).
   rm -f "$PREFIX/plugins/plasma/kcminit/kcm_style_init.so"
-  for k in colors icons desktoptheme style fonts lookandfeel cursortheme wallpaper soundtheme; do
+  for k in colors icons desktoptheme style fonts lookandfeel cursortheme wallpaper soundtheme autostart; do
     find "$PREFIX/plugins/plasma/kcms/systemsettings" -name "*kcm_$k.so" | grep -q .
   done
   # Breeze and Breeze Dark (global themes, plasmashell's) use the Breeze

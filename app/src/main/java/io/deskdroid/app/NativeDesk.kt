@@ -811,6 +811,8 @@ object NativeDesk {
 
     /** Ends the desktop: its processes, the compositor, the service and the window. */
     fun stop(c: android.content.Context, why: String) {
+        // System Settings › Autostart's logout scripts, while the desktop is still up.
+        if (running) Autostart.logoutScripts(File(c.filesDir, "config"), desktopEnv)
         // Apps the CPU cap paused can't act on being told to quit: they go again first.
         PowerProfile.stop()
         PowerLog.stop()
@@ -1524,8 +1526,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             sessionBus?.let { put("DBUS_SESSION_BUS_ADDRESS", it) }
             ddmaskHostEnv(this)
         }
+        // System Settings › Autostart's pre-startup scripts (Autostart.kt): what
+        // they set reaches plasmashell and the apps started from the desktop.
+        val fromScripts = Autostart.envScripts(config, HashMap(System.getenv()).apply(shellEnv))
+        val desktopEnv: MutableMap<String, String>.() -> Unit =
+            if (fromScripts.isEmpty()) shellEnv else ({ shellEnv(); putAll(fromScripts) })
         NativeDesk.desktopBin = bin
-        NativeDesk.desktopEnv = shellEnv
+        NativeDesk.desktopEnv = desktopEnv
         // Plasma's splash screen (System Settings › Splash Screen), up until
         // plasmashell says the desktop is ready.
         if (File(libs, "libdd_ksplashqml.so").exists() && splashEnabled(config)) startSplash(libs, shellEnv)
@@ -1534,7 +1541,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 "/system/bin/app_process", "-Xnoimage-dex2oat", "/",
                 QtHost::class.java.name, libs, "libplasmashell.so",
                 "--no-respawn", "-p", "org.deskdroid.desktop"
-            ).redirectErrorStream(true).also { pb -> pb.environment().apply(shellEnv) }.start()
+            ).redirectErrorStream(true).also { pb -> pb.environment().apply(desktopEnv) }.start()
             apps += p
             Thread {
                 p.inputStream.bufferedReader().outputLines {

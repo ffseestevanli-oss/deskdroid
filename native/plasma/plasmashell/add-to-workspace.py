@@ -109,6 +109,22 @@ edit("components/shellprivate/widgetexplorer.cpp",
 # MPRIS for the task manager, without its KDED module (no kded here).
 edit("libkmpris/CMakeLists.txt", "add_subdirectory(kded)", "# add_subdirectory(kded)")
 
+# System Settings › Autostart: with no plasma-session here, plasmashell starts
+# the autostart entries once the desktop is drawn (autostart-deskdroid.cpp),
+# with plasma-session's own list (phases, StartAfter, conditions).
+(ws / "shell/deskdroid-autostart.cpp").write_text((here / "autostart-deskdroid.cpp").read_text())
+edit("shell/CMakeLists.txt", "target_sources(plasmashell PRIVATE ${plasma_shell_SRCS})",
+     "target_sources(plasmashell PRIVATE ${plasma_shell_SRCS}\n"
+     "    deskdroid-autostart.cpp # DeskDroid\n"
+     "    ${CMAKE_SOURCE_DIR}/startkde/plasma-session/autostart.cpp\n"
+     "    ${CMAKE_SOURCE_DIR}/startkde/plasmaautostart/plasmaautostart.cpp)\n"
+     "target_link_libraries(plasmashell PRIVATE KF6::KIOGui KF6::JobWidgets) # DeskDroid: autostart")
+edit("shell/shellcorona.cpp", '#include "shellcorona.h"\n',
+     '#include "shellcorona.h"\n\nvoid deskdroidAutostart(); // DeskDroid (deskdroid-autostart.cpp)\n')
+edit("shell/shellcorona.cpp", "    QDBusConnection::sessionBus().asyncCall(ksplashProgressMessage);\n",
+     "    QDBusConnection::sessionBus().asyncCall(ksplashProgressMessage);\n"
+     "    deskdroidAutostart(); // DeskDroid: System Settings › Autostart, once\n")
+
 entry = (here.parent / "kwin-nativedesk" / "qthost_entry.cpp").read_text()
 entry = entry.replace("KWin's main_wayland.cpp: on Android kwin_wayland", "plasmashell's main.cpp: on Android plasmashell")
 entry = entry.replace('args.push_back("kwin_wayland")', 'args.push_back("plasmashell")')

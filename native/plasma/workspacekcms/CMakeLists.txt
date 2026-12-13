@@ -1,6 +1,7 @@
 # DeskDroid: plasma-workspace's settings pages for System Settings ›
 # Appearance & Style: Colors, Icons, Plasma Style, Application Style,
-# Fonts, Cursors, Wallpaper, System Sounds and Global Theme.
+# Fonts, Cursors, Wallpaper, System Sounds and Global Theme; and System ›
+# Autostart.
 # WORKSPACE_SRC is plasma-workspace's source. There's no X11 here: the pages' X11 code is
 # behind HAVE_X11, and X11::X11 is an empty target for the few that link it
 # unconditionally.
@@ -80,3 +81,8 @@ target_link_libraries(plasma_defaultwallpaper PUBLIC KF6::Package PRIVATE KF6::C
 add_subdirectory(${WORKSPACE_SRC}/kcms/wallpaper wallpaper)
 # System Sounds: the sound theme for notifications (libcanberra, as KNotifications).
 add_subdirectory(${WORKSPACE_SRC}/kcms/soundtheme soundtheme)
+# System › Autostart: apps and login, logout and pre-startup scripts. No
+# systemd here (HAVE_SYSTEMD 0): the page shows no unit state. plasmashell
+# starts the entries (plasmashell/autostart-deskdroid.cpp), the app the
+# pre-startup and logout scripts (Autostart.kt).
+add_subdirectory(${WORKSPACE_SRC}/kcms/autostart autostart)
