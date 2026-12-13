@@ -191,6 +191,33 @@ esac
 } >>"$out" 2>&1
 plog="$PROTON_LOG_DIR/steam-$id.log"
 
+# This launch's processes, in $mine (with $top, the process they are all
+# under, and this script and what is above it in $above): everything Steam's reaper holds (Wine's
+# processes and a game's helpers leave their parents), else what this script
+# started.
+launch_pids() {
+  # Steam's reaper above this script, else this script.
+  top=$$ r=$$ topname="" above=" "
+  for up in 1 2 3 4 5 6 7 8; do
+    read -r st <"/proc/$r/stat" 2>/dev/null || break
+    above="$above$r "
+    nm=${st#*\(}; nm=${nm%\)*}
+    [ "$nm" = reaper ] && { top=$r topname=$nm; break; }
+    set -- ${st##*\) }
+    r=$2
+    [ "${r:-0}" -gt 1 ] 2>/dev/null || break
+  done
+  mine=" $top "
+  for pass in 1 2 3 4 5 6; do
+    for p in /proc/[0-9]*; do
+      case "$mine" in *" ${p#/proc/} "*) continue ;; esac
+      read -r st <"$p/stat" 2>/dev/null || continue
+      set -- ${st##*\) }
+      case "$mine" in *" $2 "*) mine="$mine${p#/proc/} " ;; esac
+    done
+  done
+}
+
 # Where a game with no window is. There is no debugger for a program under
 # FEX on a phone, so, from /proc: every process of this launch (all that
 # Steam's reaper holds: Wine's processes leave their parents), and for each
@@ -203,28 +230,10 @@ where() {
   at=$1
   echo "--- ${at}s in: this launch's processes (state, ticks user+system, threads); per thread: state, ticks, system call"
   echo "    (ARM numbers: 98 futex, 73 ppoll, 72 pselect6, 22 epoll_pwait, 63 read, 64 write, 212 recvmsg, 207 recvfrom, 211 sendmsg, 115 clock_nanosleep, 101 nanosleep, 260 wait4, 95 waitid; \"running\" or -1: not in one)"
-  # Steam's reaper above this script, else this script.
-  top=$$ r=$$
-  for up in 1 2 3 4 5 6 7 8; do
-    read -r st <"/proc/$r/stat" 2>/dev/null || break
-    nm=${st#*\(}; nm=${nm%\)*}
-    [ "$nm" = reaper ] && { top=$r; break; }
-    set -- ${st##*\) }
-    r=$2
-    [ "${r:-0}" -gt 1 ] 2>/dev/null || break
-  done
+  launch_pids
   own=""
   read -r own <"/proc/$$/comm" 2>/dev/null || :
-  echo "    all under process $top${nm:+ ($nm)}"
-  mine=" $top "
-  for pass in 1 2 3 4 5 6; do
-    for p in /proc/[0-9]*; do
-      case "$mine" in *" ${p#/proc/} "*) continue ;; esac
-      read -r st <"$p/stat" 2>/dev/null || continue
-      set -- ${st##*\) }
-      case "$mine" in *" $2 "*) mine="$mine${p#/proc/} " ;; esac
-    done
-  done
+  echo "    all under process $top${topname:+ ($topname)}"
   np=0
   for pid in $mine; do
     [ "$pid" = "$$" ] && continue
@@ -283,6 +292,25 @@ copier=$!
 status=$?
 kill "$copier" 2>/dev/null
 echo "=== exit status $status" >>"$out"
+# A game that ended on a signal can leave helpers behind: Garry's Mod's Linux
+# version aborted and its two browser processes stayed, so Steam kept showing
+# the game as running and wouldn't update it (a change of beta waited). They
+# are ended here; a game that ends by itself keeps what it started.
+if [ "$status" -ge 128 ]; then
+  sleep 2
+  launch_pids
+  for pid in $mine; do
+    case "$above" in *" $pid "*) continue ;; esac
+    read -r st <"/proc/$pid/stat" 2>/dev/null || continue
+    nm=${st#*\(}; nm=${nm%\)*}
+    set -- ${st##*\) }
+    # Not what is above this script (Steam's wrappers, the shells between).
+    case "$nm" in sh|dash|bash|reaper|steam-launch-wr*|_v2-entry-point|sleep|gameoverlayui) continue ;; esac
+    [ "$1" = Z ] && continue
+    echo "left behind: process $pid ($nm), ended now" >>"$out"
+    kill "$pid" 2>/dev/null
+  done
+fi
 if [ -n "${DESKDROID_GAME_STACKS:-}" ] && [ "$status" -ne 0 ] && [ -f "${DESKDROID_TMP:-/nonexistent}/deskdroid-tmp-steam.log" ]; then
   {
     echo "--- how its programs ended (deskdroid-tmp-steam.log, the last notes)"
