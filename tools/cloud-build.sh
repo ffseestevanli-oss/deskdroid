@@ -82,6 +82,15 @@ if [ ! -d "$PREFIX" ] && [ -s "$CACHE_TAR" ]; then
 fi
 QT_HOST_PATH="$QT_HOST" "$HERE/native/plasma/build-deps.sh" "$PREFIX" "$NDK"
 
+echo "== Go (Messages service, messages/ddmsgd)"
+if ! command -v go >/dev/null; then
+  GO_VERSION=1.26.0
+  mkdir -p "$HOME/.local"
+  curl -sSfL "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz" | tar -xz -C "$HOME/.local"
+  export PATH="$HOME/.local/go/bin:$PATH"
+fi
+export GOTOOLCHAIN=auto
+
 echo "== APK (build $BUILD)"
 rm -rf "$HERE/app/build"   # buildNativeTools doesn't notice a new Qt prefix
 cd "$HERE"

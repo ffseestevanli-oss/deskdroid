@@ -175,10 +175,11 @@ function applyStatus(s) {
   if (!s.paired) { state.convs = new Map(); renderConvs(); }
 }
 
-$('pair-google').onclick = () => {
-  // On the phone, the Android app provides Google sign-in and posts the cookies to ddmsgd itself.
-  if (window.DeskDroidMessages && window.DeskDroidMessages.signInWithGoogle) window.DeskDroidMessages.signInWithGoogle();
-  else $('pair-google-hint').hidden = false;
+$('pair-google').onclick = () => { $('pair-google-steps').hidden = false; $('pair-google').hidden = true; };
+// ddmsgd reads the Google sign-in from Etherium's profile; the phone then asks to confirm an emoji.
+$('pair-etherium').onclick = () => {
+  $('pair-error').hidden = true;
+  api('/api/pair/etherium', { method: 'POST' }).catch(showErr);
 };
 // The new status arrives over /api/events; applying this reply too could undo a newer one.
 function setMode(mode) { return api('/api/mode', { method: 'POST', body: JSON.stringify({ mode }) }).catch(showErr); }

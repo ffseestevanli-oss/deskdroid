@@ -53,6 +53,7 @@ func (h *hub) unsub(c chan Event) {
 }
 
 type server struct {
+	home  string // where Etherium's profile is, for Google pairing
 	be    *switcher
 	hub   *hub
 	token string
@@ -81,6 +82,23 @@ func (s *server) routes() http.Handler {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			if err := s.be.PairGoogle(ctx, body.Cookies); err != nil {
+				st := s.be.Status()
+				st.Error = err.Error()
+				s.hub.emit(Event{Type: "status", Status: &st})
+			}
+		}()
+		w.WriteHeader(http.StatusAccepted)
+	})
+	api.HandleFunc("POST /api/pair/etherium", func(w http.ResponseWriter, r *http.Request) {
+		cookies, err := googleCookiesFromFirefox(s.home)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			if err := s.be.PairGoogle(ctx, cookies); err != nil {
 				st := s.be.Status()
 				st.Error = err.Error()
 				s.hub.emit(Event{Type: "status", Status: &st})

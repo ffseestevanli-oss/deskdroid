@@ -47,7 +47,14 @@
       <h2>Connect to Google Messages</h2>
       <p>DeskDroid Messages works alongside Google Messages, which stays your phone's texting app and handles RCS. Pair once and your chats show up here and on the desktop.</p>
       <button id="pair-google" class="primary">Pair with my Google account</button>
-      <p id="pair-google-hint" class="sub" hidden>Open DeskDroid on the phone to sign in with Google; this window updates when you're paired.</p>
+      <div id="pair-google-steps" hidden>
+        <ol>
+          <li>On the DeskDroid desktop, open <b>Etherium</b> and go to <b>messages.google.com</b>.</li>
+          <li>Sign in to the same Google account as the phone. (Google doesn't allow signing in from inside other apps, so it has to be a real browser.)</li>
+          <li>Come back here and press Continue.</li>
+        </ol>
+        <button id="pair-etherium" class="primary">Continue</button>
+      </div>
       <div id="emoji-box" hidden>
         <p>On your phone, Google Messages asks you to confirm. Tap this emoji:</p>
         <div id="emoji"></div>

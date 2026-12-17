@@ -580,6 +580,13 @@ object NativeDesk {
                 if (SoftwareBridge.handle(c, path)) return
                 // Software (the app store) in Plasma's menu, when the desktop's
                 // own Software app isn't in this build: the phone's.
+                if (path == "deskdroid:messages") {
+                    Handler(Looper.getMainLooper()).post {
+                        val a = activity?.get() ?: c
+                        a.startActivity(android.content.Intent(a, io.deskdroid.app.messages.MessagesActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    return
+                }
                 if (path == "deskdroid:store") {
                     Handler(Looper.getMainLooper()).post {
                         val a = activity?.get() ?: c
@@ -1307,6 +1314,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                         "[Mapping]\nfirefox-default=org.deskdroid.firefox\nfirefox=org.deskdroid.firefox\n")
                     else text + "\n[Mapping]\nfirefox-default=org.deskdroid.firefox\nfirefox=org.deskdroid.firefox\n")
             }
+            // Messages (messages/ddmsgd): its service runs with the desktop, so the desktop's
+            // window and the phone's share one set of chats; the menu entry opens it.
+            io.deskdroid.app.messages.MessagesDaemon.startInBackground(applicationContext)
+            File(filesDir, ".local/share/applications/org.deskdroid.messages.desktop").writeText(
+                "[Desktop Entry]\nType=Application\nName=Messages\nGenericName=Text messages\n" +
+                "Comment=Your phone's texts (RCS through Google Messages, or SMS only)\n" +
+                "Icon=dialog-messages\nExec=android-open deskdroid:messages\nCategories=Network;Chat;\nKeywords=SMS;RCS;text;\n")
             // The panel's keyboard button (an Icon widget on this file).
             File(filesDir, ".local/share/applications/org.deskdroid.keyboard.desktop").writeText(
                 "[Desktop Entry]\nType=Application\nName=Keyboard\nGenericName=Show or hide the phone's keyboard\n" +

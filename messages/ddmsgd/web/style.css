@@ -64,3 +64,6 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; tex
 #mode-row[hidden] { display: none; }
 #mode { font: inherit; font-size: 13px; padding: 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .card hr { border: 0; border-top: 1px solid var(--line); width: 100%; margin: 4px 0; }
+#pair-google-steps { display: flex; flex-direction: column; gap: 8px; }
+#pair-google-steps[hidden] { display: none; }
+#pair-google-steps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }

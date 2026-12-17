@@ -46,6 +46,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Messages' service (messages/ddmsgd), packed as libddmsgd.so by app/build.gradle.kts.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: messages/ddmsgd/go.mod
+          cache-dependency-path: messages/ddmsgd/go.sum
       # The runner image ships the Android SDK; add the pinned NDK and platform.
       - name: Install the pinned NDK
         run: >

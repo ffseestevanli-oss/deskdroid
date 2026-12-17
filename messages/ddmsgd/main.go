@@ -27,6 +27,7 @@ func main() {
 	demo := flag.Bool("demo", false, "serve made-up conversations instead of pairing with Google Messages")
 	mode := flag.String("mode", ModeGoogle, "starting mode until the user picks one: google (RCS via Google Messages) or sms (phone's own SMS, no Google)")
 	smsAddr := flag.String("sms-socket", smsSocket, "unix socket of the Android app's SMS bridge (@ = abstract namespace)")
+	home := flag.String("home", os.Getenv("HOME"), "the desktop's home folder, where Etherium keeps its profile (for Google pairing)")
 	tokenOut := flag.String("token-out", "", "extra comma-separated paths to copy the API token to (e.g. the desktop user's ~/.config/deskdroid/messages.token)")
 	flag.Parse()
 
@@ -72,7 +73,7 @@ func main() {
 		log.Fatal(err)
 	}
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
-	s := &server{be: be, hub: h, token: token, port: port}
+	s := &server{home: *home, be: be, hub: h, token: token, port: port}
 	srv := &http.Server{Handler: s.routes()}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	log.Printf("ddmsgd on http://%s/#token=%s", ln.Addr(), token)

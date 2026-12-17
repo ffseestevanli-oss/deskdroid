@@ -11,7 +11,6 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Toast
 
 /**
  * The phone face of DeskDroid Messages: the shared web UI that ddmsgd serves, in a WebView.
@@ -93,11 +92,6 @@ class MessagesActivity : Activity() {
         fun requestSmsPermissions() = runOnUiThread {
             requestPermissions(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS,
                 Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_CONTACTS), REQ_PERMS)
-        }
-
-        @JavascriptInterface
-        fun signInWithGoogle() = runOnUiThread {
-            Toast.makeText(this@MessagesActivity, "Google sign-in isn't built yet. Use the QR code, or SMS mode.", Toast.LENGTH_LONG).show()
         }
 
         @JavascriptInterface
