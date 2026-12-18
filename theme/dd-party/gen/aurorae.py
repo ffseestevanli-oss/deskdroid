@@ -41,7 +41,12 @@ def maximized(active, y):
     band = (f'<rect x="0" y="{y}" width="40" height="3" fill="url(#rbh)"/>' if active
             else f'<rect x="0" y="{y}" width="40" height="2" fill="#3A1D40"/>')
     pid = "decoration-maximized" + ("" if active else "-inactive")
-    return (f'<g id="{pid}-center"><rect x="0" y="{y}" width="40" height="{h}" fill="{glass(HEADER, MAGENTA if active else "#2A1030")}" fill-opacity="{glass(1.0, 0.30 if active else 0.24)}"/>{band}</g>', h)
+    # Glass: a maximized window's title bar sits on the screen's top edge,
+    # where the blur repeats the top rows of what's behind it (another
+    # maximized window's rainbow line), so the bar lit up as a full rainbow.
+    # A dark base keeps it the colour of the tint.
+    base = f'<rect x="0" y="{y}" width="40" height="{h}" fill="{HEADER}" fill-opacity="0.85"/>' if GLASS else ""
+    return (f'<g id="{pid}-center">{base}<rect x="0" y="{y}" width="40" height="{h}" fill="{glass(HEADER, MAGENTA if active else "#2A1030")}" fill-opacity="{glass(1.0, 0.30 if active else 0.24)}"/>{band}</g>', h)
 
 
 def decoration_svg():

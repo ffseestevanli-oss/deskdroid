@@ -470,6 +470,11 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
       # theme/dd-party/gen/native.sh). The flat DD Party is in the store (above).
       cp -r "$HERE/../plasma/shell/ddparty/." "$WORK/shell/share/"
       test -e "$WORK/shell/share/color-schemes/DDParty.colors"
+      # Every icon a real SVG: a symlink checked out without symlink support
+      # (core.symlinks=false) is a text file naming its target, which the
+      # desktop draws as a blank icon.
+      bad="$(find "$WORK/shell/share/icons" -name '*.svg' \( -type l -o -size -100c \) | head -5)"
+      [ -z "$bad" ] || { echo "   ! icons that aren't SVGs (symlinks or their stand-ins):"; echo "$bad"; exit 1; }
       # Wallpapers: DeskDroid's own (the Debian desktop's), the default, and a
       # few of Plasma's (breeze's Next, plasma-workspace-wallpapers), shrunk to
       # 4K and phone sizes (native/plasma/shell/images/README.md).

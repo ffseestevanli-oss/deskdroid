@@ -30,7 +30,7 @@
 <g id="mask-bottomleft"><rect x="0" y="206" width="32" height="38" fill="#000000" fill-opacity="0"/><path d="M20,206 L32,206 L32,218 L20,218 Z" fill="#000000" fill-opacity="1.0"/></g>
 <g id="mask-bottom"><rect x="32" y="206" width="8" height="38" fill="#000000" fill-opacity="0"/><path d="M32,206 L40,206 L40,218 L32,218 Z" fill="#000000" fill-opacity="1.0"/></g>
 <g id="mask-bottomright"><rect x="40" y="206" width="32" height="38" fill="#000000" fill-opacity="0"/><path d="M40,206 L52,206 L52,218 L40,218 Z" fill="#000000" fill-opacity="1.0"/></g>
-<g id="decoration-maximized-center"><rect x="0" y="252" width="40" height="40" fill="#990045" fill-opacity="0.3"/><rect x="0" y="252" width="40" height="3" fill="url(#rbh)"/></g>
-<g id="decoration-maximized-inactive-center"><rect x="0" y="300" width="40" height="40" fill="#2A1030" fill-opacity="0.24"/><rect x="0" y="300" width="40" height="2" fill="#3A1D40"/></g>
+<g id="decoration-maximized-center"><rect x="0" y="252" width="40" height="40" fill="#0C0C16" fill-opacity="0.85"/><rect x="0" y="252" width="40" height="40" fill="#990045" fill-opacity="0.3"/><rect x="0" y="252" width="40" height="3" fill="url(#rbh)"/></g>
+<g id="decoration-maximized-inactive-center"><rect x="0" y="300" width="40" height="40" fill="#0C0C16" fill-opacity="0.85"/><rect x="0" y="300" width="40" height="40" fill="#2A1030" fill-opacity="0.24"/><rect x="0" y="300" width="40" height="2" fill="#3A1D40"/></g>
 <rect id="hint-stretch-borders" x="0" y="348" width="2" height="2" fill="#000000" fill-opacity="0.004"/>
 </svg>
