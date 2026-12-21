@@ -6,7 +6,14 @@ from ninepatch import Frame, chamfer_poly, hint, svg, fmt
 
 P, PT, PB = 20, 14, 26       # shadow padding: sides, top, bottom
 CUT = 12                     # top-left chamfer
-TITLE = 40                   # TitleEdgeTop + TitleHeight + TitleEdgeBottom
+TITLE = 29                   # TitleEdgeTop + TitleHeight + TitleEdgeBottom
+# Title bar buttons, Windows 7 style: wide and short, side by side with no
+# gaps, hanging from just under the rainbow line; close is the widest. The
+# group keeps DD Party's chamfers: minimize's bottom-left corner and close's
+# bottom-right are cut.
+BTN_H = 20
+BTN_W = {"close": 46, "minimize": 28, "maximize": 28, "restore": 28}
+BTN_CUT = 6
 
 
 def deco_frame(active):
@@ -89,6 +96,11 @@ GLYPH = {
 
 def button_svg(kind):
     close = kind == "close"
+    w, h = BTN_W.get(kind, 28), BTN_H
+    # Where it sits in the group: minimize leads it, close ends it, and the
+    # rest share their left edge with the button before them.
+    first, last = kind == "minimize", close
+    lone = kind not in BTN_W  # the extra buttons (help, keep above...) stand alone
     states = {
         "active": (BUTTON, BORDER_SOFT, SOFT, 1.0),
         "hover": (CARD_ON, MAGENTA_TEXT, TEXT, 1.0),
@@ -110,15 +122,22 @@ def button_svg(kind):
         })
     parts, y = [], 0
     for st, (fill, stroke, glyph, op) in states.items():
-        outer = chamfer_poly(0.5, 0.5, 27.5, 23.5, tl=6, br=6)
+        bl = BTN_CUT if first or lone else 0
+        br = BTN_CUT if last or lone else 0
+        outer = chamfer_poly(0.5, 0, w - 0.5, h - 0.5, bl=bl, br=br)
         d = "M" + " L".join(f"{fmt(x)},{fmt(yy)}" for x, yy in outer) + " Z"
+        # The outline without its left side where the previous button's right
+        # side already draws it, so the seams stay 1 px.
+        # (chamfer_poly starts at the top-left corner and ends at the bottom-left.)
+        e = d if first or lone else d[:-2]
         fop = glass(1.0, 0.30) if fill in (BUTTON, "#2A0F18", "#1A0D14") else 1.0
         parts.append(f'<g id="{st}-center" opacity="{op}" transform="translate(0,{y})">'
-                     f'<rect width="28" height="24" fill="#000" fill-opacity="0.004"/>'
-                     f'<path d="{d}" fill="{fill}" fill-opacity="{fop}" stroke="{stroke}" stroke-width="1"/>'
-                     f'<g transform="translate(0,0)">{GLYPH[kind](glyph)}</g></g>')
-        y += 30
-    return svg("\n".join(parts), 28, y)
+                     f'<rect width="{w}" height="{h}" fill="#000" fill-opacity="0.004"/>'
+                     f'<path d="{d}" fill="{fill}" fill-opacity="{fop}"/>'
+                     f'<path d="{e}" fill="none" stroke="{stroke}" stroke-width="1"/>'
+                     f'<g transform="translate({fmt((w - 28) / 2)},-2)">{GLYPH[kind](glyph)}</g></g>')
+        y += h + 6
+    return svg("\n".join(parts), w, y)
 
 
 RC = """[General]
@@ -134,23 +153,26 @@ Shadow=true
 BorderLeft=1
 BorderRight=1
 BorderBottom=1
-TitleEdgeTop=8
-TitleEdgeBottom=8
+TitleEdgeTop=3
+TitleEdgeBottom=4
 TitleEdgeLeft=12
-TitleEdgeRight=10
-TitleEdgeTopMaximized=8
-TitleEdgeBottomMaximized=8
+TitleEdgeRight=8
+TitleEdgeTopMaximized=3
+TitleEdgeBottomMaximized=4
 TitleEdgeLeftMaximized=10
-TitleEdgeRightMaximized=8
-TitleBorderLeft=10
+TitleEdgeRightMaximized=6
+TitleBorderLeft=8
 TitleBorderRight=10
-TitleHeight=24
+TitleHeight=22
 ButtonWidth=28
-ButtonHeight=24
-ButtonSpacing=6
+ButtonWidthMinimize=%d
+ButtonWidthMaximizeRestore=%d
+ButtonWidthClose=%d
+ButtonHeight=%d
+ButtonSpacing=0
 ButtonMarginTop=0
 ButtonMarginTopMaximized=0
-ExplicitButtonSpacer=10
+ExplicitButtonSpacer=8
 PaddingTop=%d
 PaddingBottom=%d
 PaddingLeft=%d
@@ -160,7 +182,8 @@ PaddingRight=%d
     # unfocused frame and buttons) can stop at the start there, leaving the
     # focused window's title bar without its frame and buttons; with 0 the
     # new state shows at once.
-    0 if os.environ.get("DDP_NATIVE") else 150, PT, PB, P, P)
+    0 if os.environ.get("DDP_NATIVE") else 150,
+    BTN_W["minimize"], BTN_W["maximize"], BTN_W["close"], BTN_H, PT, PB, P, P)
 
 
 if __name__ == "__main__":
