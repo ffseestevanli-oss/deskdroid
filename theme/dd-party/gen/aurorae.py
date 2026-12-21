@@ -113,11 +113,12 @@ def button_svg(kind):
     }
     if close:
         states.update({
-            "active": ("#2A0F18", RED, "#FF6B82", 1.0),
-            "hover": (RED, RED, "#FFFFFF", 1.0),
+            # Always filled red, as Windows 7's close button is; lighter on hover.
+            "active": (RED, RED, "#FFFFFF", 1.0),
+            "hover": ("#FF6B82", "#FF8A9C", "#FFFFFF", 1.0),
             "pressed": ("#B3203D", RED, "#FFFFFF", 1.0),
-            "inactive": ("#1A0D14", "#5A2A36", "#A05060", 0.7),
-            "hover-inactive": (RED, RED, "#FFFFFF", 1.0),
+            "inactive": ("#7A1F33", "#7A1F33", "#F2C4CC", 0.8),
+            "hover-inactive": ("#FF6B82", "#FF8A9C", "#FFFFFF", 1.0),
             "pressed-inactive": ("#B3203D", RED, "#FFFFFF", 1.0),
         })
     parts, y = [], 0
@@ -197,8 +198,8 @@ if __name__ == "__main__":
     open(out + f"/{CAMEL}rc", "w").write(RC)
     open(out + "/metadata.desktop", "w").write(
         f"[Desktop Entry]\nName={NAME}\nComment=Chamfered, rainbow-lit title bars from DeskDroid\n"
-        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.1\n"
+        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.2\n"
         "X-KDE-PluginInfo-License=GPL-2.0-or-later\nX-Plasma-API=declarativeappletscript\n")
     json.dump({"KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Description": "Chamfered, rainbow-lit title bars from DeskDroid",
-                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.1"},
+                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.2"},
                "X-Plasma-API": "declarativeappletscript"}, open(out + "/metadata.json", "w"), indent=2)
