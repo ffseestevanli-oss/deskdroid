@@ -5,9 +5,10 @@ Qt's default font) never follows kdeglobals' activeFont: with a DD Party
 theme (DDParty, DDPartyGlass) the caption asks for Orbitron by name instead
 (shipped in the desktop's data, share/fonts, which fonts.conf lists).
 Usage: dd-party-title-font.py <aurorae source folder>"""
-import sys
+import os, sys
 
-p = sys.argv[1] + "/src/qml/aurorae.qml"
+# Plasma 6.6 on: the QML Aurorae is in v1/ (before: src/).
+p = next(f for f in (sys.argv[1] + "/v1/qml/aurorae.qml", sys.argv[1] + "/src/qml/aurorae.qml") if os.path.exists(f))
 s = open(p).read()
 a = "        font: options.titleFont\n"
 assert s.count(a) == 1, a
