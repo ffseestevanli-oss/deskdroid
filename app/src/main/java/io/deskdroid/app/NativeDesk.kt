@@ -1974,7 +1974,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             switched.writeText("")
         }
         // DD Party Glass replaced the flat DD Party as the default (the flat one
-        // is a download in Software now): a desktop on the flat one moves to
+        // was a download in Software, and is discontinued since DD Party 1.5): a desktop on the flat one moves to
         // Glass once, as it isn't in the APK any more. Installing the flat one
         // and picking it in Global Theme afterwards sticks.
         val glassed = File(config, "deskdroid-ddparty-glass")

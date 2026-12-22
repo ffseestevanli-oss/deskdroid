@@ -6,19 +6,33 @@ and Chakra Petch for body text.
 
 ## What's inside
 
+Since 1.5 there is one variant, DD Party Glass. The flat DD Party is
+discontinued, and installing 1.5 removes an earlier copy of it.
+
 | Part | Name | Where it shows |
 |---|---|---|
-| Global theme | DD Party (`org.deskdroid.ddparty`) | System Settings > Colors & Themes > Global Theme |
+| Global theme | DD Party Glass (`org.deskdroid.ddparty.glass`) | System Settings > Colors & Themes > Global Theme |
 | Colour scheme | DDParty | all KDE/Qt apps, plus GTK apps through Breeze GTK |
-| Plasma style | dd-party | panel, Kickoff, popups, notifications, tooltips, task highlights |
-| Window decoration | DDParty (Aurorae) | title bars: chamfered corners, rainbow top line on the active window |
-| App style | DDParty (Kvantum) | buttons, tabs, menus, rainbow progress bars and sliders, magenta selection |
+| Plasma style | dd-party-glass | panel, Kickoff, popups, notifications, tooltips, task highlights |
+| Window decoration | DDPartyGlass (Aurorae) | title bars: chamfered corners, rainbow top line, Windows 7 style buttons |
+| App style | DDPartyGlass (Kvantum) | buttons, tabs, menus, rainbow progress bars and sliders, magenta selection |
 | Icons | DD-Party | folders, file types, apps, devices; anything missing falls back to Breeze Dark |
-| Wallpaper | DDParty | 1080p up to 4K, ultrawide and phone sizes |
+| Wallpaper | DDPartyGlass | 1080p up to 4K, ultrawide and phone sizes |
 | Splash | DD Party | DeskDroid logo with the 20-segment rainbow bar |
-| Konsole | DDParty colours and profile | translucent terminal with rainbow ANSI colours |
+| Konsole | DDPartyGlass colours and profile | translucent terminal with rainbow ANSI colours |
 | Kate / KWrite / KDevelop | "DD Party" editor theme | syntax colours |
 | Fonts | Orbitron, Chakra Petch (SIL OFL) | UI and title bar fonts |
+
+The panel, menus, popups, title bars, app windows and Konsole are see-through,
+with KWin's blur behind them, so Glass needs a compositor with blur (every
+Plasma 6 Wayland or X11 session has one by default).
+
+## Accent colour
+
+Like Aero, the title bars' tint, the window border and the panel's tint follow
+the accent colour in System Settings > Colors & Themes > Colors (and the
+highlights in the panel and its popups with it). With no accent picked they are
+DD Party's #990045. App widgets (Kvantum) keep the theme's magenta.
 
 ## Install
 
@@ -32,31 +46,15 @@ and Ubuntu, `kvantum` on Arch and Fedora, and `kvantum-qt6` on openSUSE.
 sudo ./install.sh --system      # install for every user in /usr/share (then pick it per user)
 ```
 
-Plain `./install.sh` only installs the theme. You can then pick "DD Party" in
+Plain `./install.sh` only installs the theme. You can then pick "DD Party Glass" in
 System Settings > Colors & Themes > Global Theme. That route doesn't set
-Kvantum or the fonts, so use `--apply` to get those, or set them yourself in
-Kvantum Manager and in Text & Fonts. Log out and back in once so every app
-picks up the style and fonts.
+Kvantum, the fonts or KWin's blur, so use `--apply` to get those. Log out and
+back in once so every app picks up the style and fonts.
 
 To remove the theme, first switch back with
 `plasma-apply-lookandfeel -a org.kde.breezedark.desktop`, then run `./uninstall.sh`
 (add `--system` if you installed it that way). Kvantum and the fonts revert
 when you choose another theme or font.
-
-## DD Party Glass
-
-A second variant of the same theme that leans on blur and transparency. The
-panel, menus, popups, title bars, app windows and Konsole are see-through
-over a brighter wallpaper, with KWin's blur behind them. It installs alongside
-DD Party and shows up as "DD Party Glass" in Global Theme.
-
-```sh
-./install.sh --apply --glass    # switch to Glass (also turns on KWin blur and contrast)
-./install.sh --apply            # switch back to the flat DD Party
-```
-
-Glass needs a compositor with blur, which every Plasma 6 Wayland or X11 session
-has by default. On a very slow GPU the flat variant will feel lighter.
 
 ## Known limits
 
@@ -76,15 +74,16 @@ Pillow and numpy. The palette lives in `gen/palette.py`. After changing it:
 - `KVARC=/usr/share/Kvantum/KvArcDark gen/build.sh` makes the full desktop
   package above in `out/` (KvArcDark comes with `qt-style-kvantum-themes`).
 - `gen/native.sh` makes the files DeskDroid's own desktop ships
-  (`native/plasma/shell/ddparty` and the DDParty wallpaper); commit those.
+  (`native/plasma/shell/ddparty` and the DDPartyGlass wallpaper); commit those.
 
 ## In DeskDroid
 
-DD Party is DeskDroid's default look. The native desktop has no Kvantum,
+DD Party Glass is DeskDroid's look. The native desktop has no Kvantum,
 so apps there are Breeze in DD Party's colours; window borders are DD
 Party's Aurorae theme (Aurorae is built for Android in build-deps.sh, and
 KWin keeps Breeze in a build without it). The Plasma style, icons, colours,
-editor and terminal colours are the same.
+editor and terminal colours are the same. The accent colour isn't followed
+there: DeskDroid's KWin has no KDE colour settings, so its files keep #990045.
 NativeDesk.kt sets it for new users and, once, for users still on the old
 Breeze Dark default.
 

@@ -50,16 +50,23 @@ def deco_frame(active):
     return f
 
 
+# A maximized window's bar: no edge above it, so the buttons sit on the
+# screen's top edge (no gap to aim past) and the icon and title are centred in
+# the whole bar.
+MAX_TITLE = TITLE - 3
+
+
 def maximized(active, y):
-    h = TITLE
+    h = MAX_TITLE
     band = (f'<rect x="0" y="{y}" width="40" height="3" fill="url(#rbh)"/>' if active
             else f'<rect x="0" y="{y}" width="40" height="2" fill="#3A1D40"/>')
     pid = "decoration-maximized" + ("" if active else "-inactive")
     # Glass: a maximized window's title bar sits on the screen's top edge,
     # where the blur repeats the top rows of what's behind it (another
     # maximized window's rainbow line), so the bar lit up as a full rainbow.
-    # A dark base keeps it the colour of the tint.
-    base = f'<rect x="0" y="{y}" width="40" height="{h}" fill="{HEADER}" fill-opacity="0.85"/>' if GLASS else ""
+    # A see-through bar there shows nothing useful anyway, so it is solid: the
+    # tint's colour over the dark base, with nothing showing through.
+    base = f'<rect x="0" y="{y}" width="40" height="{h}" fill="{HEADER}"/>' if GLASS else ""
     return (f'<g id="{pid}-center">{base}<rect x="0" y="{y}" width="40" height="{h}" fill="{glass(HEADER, MAGENTA if active else "#2A1030")}" fill-opacity="{glass(1.0, 0.30 if active else 0.24)}"/>{band}</g>', h)
 
 
@@ -90,8 +97,14 @@ def decoration_svg():
 
 GLYPH = {
     "minimize": lambda c: f'<path d="M9,16 H19" stroke="{c}" stroke-width="1.8" fill="none"/>',
-    "maximize": lambda c: f'<path d="M9.5,7.5 H18.5 V16.5 H9.5 Z" stroke="{c}" stroke-width="1.6" fill="none"/>',
-    "restore": lambda c: f'<path d="M8.5,10 H16 V17 H8.5 Z M11.5,10 V7.5 H19.5 V14 H16" stroke="{c}" stroke-width="1.5" fill="none"/>',
+    # Maximize and restore as Windows 7 draws them: boxes with a thick top
+    # edge, a little window's title bar.
+    "maximize": lambda c: (f'<path d="M9.5,8.5 H18.5 V16.5 H9.5 Z" stroke="{c}" stroke-width="1.3" fill="none"/>'
+                           f'<rect x="8.85" y="7.5" width="10.3" height="2.6" fill="{c}"/>'),
+    "restore": lambda c: (f'<path d="M12,9.5 V6.5 H19.5 V13.5 H16.5" stroke="{c}" stroke-width="1.2" fill="none"/>'
+                          f'<rect x="11.4" y="5.9" width="8.7" height="2.2" fill="{c}"/>'
+                          f'<path d="M8.5,11.5 H16 V17.5 H8.5 Z" stroke="{c}" stroke-width="1.2" fill="none"/>'
+                          f'<rect x="7.9" y="10.9" width="8.7" height="2.2" fill="{c}"/>'),
     "close": lambda c: f'<path d="M9.5,7.5 L18.5,16.5 M18.5,7.5 L9.5,16.5" stroke="{c}" stroke-width="1.9" fill="none"/>',
     "alldesktops": lambda c: f'<path d="M10,8 H18 V10 L15.5,12 V15 H12.5 V12 L10,10 Z M14,15 V18" stroke="{c}" stroke-width="1.4" fill="none"/>',
     "keepabove": lambda c: f'<path d="M9,15 L14,10 L19,15" stroke="{c}" stroke-width="1.8" fill="none"/>',
@@ -165,10 +178,10 @@ TitleEdgeTop=3
 TitleEdgeBottom=0
 TitleEdgeLeft=12
 TitleEdgeRight=8
-TitleEdgeTopMaximized=3
+TitleEdgeTopMaximized=0
 TitleEdgeBottomMaximized=0
 TitleEdgeLeftMaximized=10
-TitleEdgeRightMaximized=6
+TitleEdgeRightMaximized=0
 TitleBorderLeft=8
 TitleBorderRight=10
 TitleHeight=26
@@ -206,8 +219,8 @@ if __name__ == "__main__":
     open(out + f"/{CAMEL}rc", "w").write(RC)
     open(out + "/metadata.desktop", "w").write(
         f"[Desktop Entry]\nName={NAME}\nComment=Chamfered, rainbow-lit title bars from DeskDroid\n"
-        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.4\n"
+        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.5\n"
         "X-KDE-PluginInfo-License=GPL-2.0-or-later\nX-Plasma-API=declarativeappletscript\n")
     json.dump({"KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Description": "Chamfered, rainbow-lit title bars from DeskDroid",
-                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.4"},
+                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5"},
                "X-Plasma-API": "declarativeappletscript"}, open(out + "/metadata.json", "w"), indent=2)
