@@ -13,6 +13,12 @@ TITLE = 29                   # TitleEdgeTop + TitleHeight + TitleEdgeBottom
 # group keeps DD Party's chamfers: minimize's bottom-left corner and close's
 # bottom-right are cut.
 BTN_H = 20
+# Each button's box runs the whole bar under the rainbow line (BTN_BOX), its
+# shape drawn in the top BTN_H: so the window icon (the menu button, whose
+# icon fills its box) is centred like the title text, and the buttons' click
+# area reaches the bar's bottom, as on Windows 7.
+BTN_BOX = TITLE - 3
+MENU_W = 18                  # the window icon's size
 BTN_W = {"close": 46, "minimize": 28, "maximize": 28, "restore": 28}
 BTN_CUT = 6
 
@@ -134,11 +140,11 @@ def button_svg(kind):
         e = d if first or lone else d[:-2]
         fop = glass(1.0, 0.30) if fill in (BUTTON, "#2A0F18", "#1A0D14") else 1.0
         parts.append(f'<g id="{st}-center" opacity="{op}" transform="translate(0,{y})">'
-                     f'<rect width="{w}" height="{h}" fill="#000" fill-opacity="0.004"/>'
+                     f'<rect width="{w}" height="{BTN_BOX}" fill="#000" fill-opacity="0.004"/>'
                      f'<path d="{d}" fill="{fill}" fill-opacity="{fop}"/>'
                      f'<path d="{e}" fill="none" stroke="{stroke}" stroke-width="1"/>'
                      f'<g transform="translate({fmt((w - 28) / 2)},-2)">{GLYPH[kind](glyph)}</g></g>')
-        y += h + 6
+        y += BTN_BOX + 6
     return svg("\n".join(parts), w, y)
 
 
@@ -170,6 +176,7 @@ ButtonWidth=28
 ButtonWidthMinimize=%d
 ButtonWidthMaximizeRestore=%d
 ButtonWidthClose=%d
+ButtonWidthMenu=%d
 ButtonHeight=%d
 ButtonSpacing=0
 ButtonMarginTop=0
@@ -185,7 +192,7 @@ PaddingRight=%d
     # focused window's title bar without its frame and buttons; with 0 the
     # new state shows at once.
     0 if os.environ.get("DDP_NATIVE") else 150,
-    BTN_W["minimize"], BTN_W["maximize"], BTN_W["close"], BTN_H, PT, PB, P, P)
+    BTN_W["minimize"], BTN_W["maximize"], BTN_W["close"], MENU_W, BTN_BOX, PT, PB, P, P)
 
 
 if __name__ == "__main__":
@@ -199,8 +206,8 @@ if __name__ == "__main__":
     open(out + f"/{CAMEL}rc", "w").write(RC)
     open(out + "/metadata.desktop", "w").write(
         f"[Desktop Entry]\nName={NAME}\nComment=Chamfered, rainbow-lit title bars from DeskDroid\n"
-        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.3\n"
+        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.4\n"
         "X-KDE-PluginInfo-License=GPL-2.0-or-later\nX-Plasma-API=declarativeappletscript\n")
     json.dump({"KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Description": "Chamfered, rainbow-lit title bars from DeskDroid",
-                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.3"},
+                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.4"},
                "X-Plasma-API": "declarativeappletscript"}, open(out + "/metadata.json", "w"), indent=2)

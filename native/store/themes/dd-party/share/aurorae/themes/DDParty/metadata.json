@@ -9,7 +9,7 @@
     "Id": "DDParty",
     "License": "GPL-2.0-or-later",
     "Name": "DD Party",
-    "Version": "1.3"
+    "Version": "1.4"
   },
   "X-Plasma-API": "declarativeappletscript"
 }
