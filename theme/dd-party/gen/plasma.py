@@ -49,11 +49,13 @@ def prefixed(m, p):
 
 
 # ---------------------------------------------------------------- frames
-def panel():
+def panel(solid=False):
+    """solid: the panel's opaque look (Plasma's Opaque, or Adaptive with a
+    maximized window)."""
     s = Sheet()
     for loc, accent in [("", "top"), ("south", "top"), ("north", "bottom"), ("west", "right"), ("east", "left")]:
         f = Frame((12, 12, 12, 12), cuts=(10, 0, 10, 0))
-        f.bordered(HEADER, BORDER, 1, fill_opacity=glass(0.93, 0.30))
+        f.bordered(HEADER, BORDER, 1, fill_opacity=1.0 if solid else glass(0.93, 0.30))
         if GLASS:
             # Tinted like the focused title bar (the accent colour with ACCENT),
             # as Aero tints its taskbar.
@@ -232,8 +234,15 @@ if __name__ == "__main__":
     if os.path.exists(out):
         shutil.rmtree(out)
     os.makedirs(out + "/widgets"); os.makedirs(out + "/dialogs")
+    os.makedirs(out + "/solid/widgets"); os.makedirs(out + "/solid/dialogs")
     w = {
         "widgets/panel-background": panel(),
+        # Plasma's solid backgrounds (without them Breeze's plain ones showed):
+        # the panel opaque in DD Party's colours; popups stay see-through, as
+        # Plasma makes a panel's popups solid whenever the panel is.
+        "solid/widgets/panel-background": panel(solid=True),
+        "solid/dialogs/background": dialog(),
+        "solid/widgets/tooltip": tooltip(),
         "dialogs/background": dialog(),
         "widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.38), shadow=16, accent_w=2),
         "widgets/translucentbackground": dialog(cut=12, fill=CARD, op=glass(0.72, 0.28), shadow=16, accent_w=2),
@@ -259,7 +268,7 @@ if __name__ == "__main__":
     json.dump({
         "KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Category": "",
                     "Description": "Near-black, #990045 magenta and rainbow accents, chamfered corners",
-                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.1"},
+                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.2"},
         "X-Plasma-API": "5.0",
     }, open(out + "/metadata.json", "w"), indent=2)
     open(out + "/plasmarc", "w").write(
@@ -267,4 +276,4 @@ if __name__ == "__main__":
          # Glass: no contrast effect (it darkened what's behind to near black,
          # so moving content behind the panel and popups barely showed).
          "[ContrastEffect]\nenabled=false\n\n") +
-        "[AdaptiveTransparency]\nenabled=false\n\n[BlurBehindEffect]\nenabled=true\n")
+        "[AdaptiveTransparency]\nenabled=%s\n\n" % ("false" if os.environ.get("DDP_NATIVE") == "1" else "true") + "[BlurBehindEffect]\nenabled=true\n")
