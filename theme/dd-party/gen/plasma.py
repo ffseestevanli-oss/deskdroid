@@ -35,6 +35,10 @@ class Sheet:
         self.parts.append(body)
         self.w = max(self.w, W)
         self.y += W + 6
+        # How far the shadow reaches outside the window. Without these Plasma
+        # takes 0 and draws the shadow inside the window's own edges.
+        for n, (w, h) in {"top": (1, size), "bottom": (1, size), "left": (size, 1), "right": (size, 1)}.items():
+            self.raw(hint(f"{prefix}-hint-{n}-margin", 0, self.y, w, h), h, w)
 
     def raw(self, s, h=0, w=0):
         self.parts.append(s)
@@ -291,7 +295,7 @@ if __name__ == "__main__":
     json.dump({
         "KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Category": "",
                     "Description": "Near-black, #990045 magenta and rainbow accents, chamfered corners",
-                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.4"},
+                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.5"},
         "X-Plasma-API": "5.0",
     }, open(out + "/metadata.json", "w"), indent=2)
     open(out + "/plasmarc", "w").write(
