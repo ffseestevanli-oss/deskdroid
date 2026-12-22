@@ -43,13 +43,15 @@ class TouchpadOverlay(c: Context) : View(c) {
 
         // The overlay's colours, in one place (Sober swaps them for its monochrome ones).
         // Opaque (Steven, build 1158): DD menu › Touchpad overlay › Opacity makes the whole view see-through, 100% to 25%.
-        const val GLASS_TOP = 0xFF201A30.toInt()
-        const val GLASS_BOTTOM = 0xFF10101A.toInt()
-        const val KEY_FILL = 0xFF101018.toInt()
-        const val KEY_LATCHED = 0xFF24102A.toInt()
-        const val EDGE = 0x66FF4FD8            // outlines at rest
-        const val LIT = 0x40FF4FD8             // a held button's fill
-        const val LIT_STRIP = 0x30FF4FD8       // the strip in use
+        // Sober (Flavor.kt): Graphite's greys with the steel accent.
+        private val sober get() = io.deskdroid.app.Flavor.sober
+        val GLASS_TOP get() = if (sober) 0xFF26282C.toInt() else 0xFF201A30.toInt()
+        val GLASS_BOTTOM get() = if (sober) 0xFF18181B.toInt() else 0xFF10101A.toInt()
+        val KEY_FILL get() = if (sober) 0xFF1C1C1F.toInt() else 0xFF101018.toInt()
+        val KEY_LATCHED get() = if (sober) 0xFF2A3340.toInt() else 0xFF24102A.toInt()
+        val EDGE get() = if (sober) 0x668FA9C9 else 0x66FF4FD8       // outlines at rest
+        val LIT get() = if (sober) 0x408FA9C9 else 0x40FF4FD8         // a held button's fill
+        val LIT_STRIP get() = if (sober) 0x308FA9C9 else 0x30FF4FD8   // the strip in use
         const val GRID = 0x12FFFFFF
         const val RULE = 0x33FFFFFF            // dividers, grip lines
         const val TEXT = 0x99FFFFFF.toInt()

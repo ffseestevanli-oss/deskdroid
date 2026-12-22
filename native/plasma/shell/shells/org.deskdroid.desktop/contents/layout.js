@@ -7,11 +7,19 @@ var desktops = desktopsForActivity(currentActivity());
 // it at each start) is one of the choices in Configure Desktop and Wallpaper,
 // not the default.
 var files = userDataPath("config").replace(/\/[^\/]*\/?$/, "");
+// DeskDroid Sober (picked on the app's welcome screen; NativeDesk.kt has set
+// its colour scheme by now) starts on its own wallpaper.
+var wallpaper = "DeskDroid";
+try {
+    var globals = ConfigFile("kdeglobals");
+    globals.group = "General";
+    if (globals.readEntry("ColorScheme") == "SoberGlass") wallpaper = "SoberGlass";
+} catch (e) {}
 for (var i = 0; i < desktops.length; i++) {
     // Plasma's Image wallpaper, so Configure Desktop and Wallpaper can change it.
     desktops[i].wallpaperPlugin = "org.kde.image";
     desktops[i].currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
-    desktops[i].writeConfig("Image", "file://" + files + "/kwin/share/wallpapers/DeskDroid/");
+    desktops[i].writeConfig("Image", "file://" + files + "/kwin/share/wallpapers/" + wallpaper + "/");
     // Plasma's folder view shows the Desktop folder (files/Desktop) directly:
     // its usual desktop:/ address needs a KIO worker not built yet.
     desktops[i].currentConfigGroup = ["General"];

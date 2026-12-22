@@ -320,8 +320,8 @@ class PhoneAppDrawer(
     // Behind the sheet: the desktop blurred and darkened, fading in as the drawer comes up.
     private val veil = View(activity).apply {
         alpha = 0f
-        if (desktop != null) background = io.deskdroid.app.ui.FrostedGlass(this, desktop, 0x8007070D.toInt(), 0xCC07070D.toInt(), edge = false)
-        else setBackgroundColor(0xCC07070D.toInt())
+        if (desktop != null) background = io.deskdroid.app.ui.FrostedGlass(this, desktop, (P_BG and 0x00FFFFFF) or (0x80 shl 24), (P_BG and 0x00FFFFFF) or (0xCC shl 24), edge = false)
+        else setBackgroundColor((P_BG and 0x00FFFFFF) or (0xCC shl 24))
     }
 
     // ---- Pages: the apps (0) and, on the desktop, the DD menu (1, set by the
@@ -793,8 +793,11 @@ class PhoneAppDrawer(
 
     companion object {
         /** Both pages' see-through tint over the drawer's veil (the blurred desktop): the DD menu's glass. */
-        const val PAGE_TINT = 0x8007070D.toInt()
+        val PAGE_TINT get() = (P_BG and 0x00FFFFFF) or (0x80 shl 24)
         /** The pager's height at the bottom; each page keeps that much room. */
         const val INDICATOR_DP = 26
     }
 }
+
+/** The flavour's background (Party's near-black or Sober's graphite), for tints. */
+private val P_BG get() = io.deskdroid.app.ui.Party.BG

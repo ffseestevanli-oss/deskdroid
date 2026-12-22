@@ -578,13 +578,13 @@ class HomeScreen(a: Activity, n: Navigator) : Screen(a, n) {
             background = ChamferDrawable(c.dp(18f), fill = Party.CARD, stroke = Party.BORDER_SOFT, strokeWidth = c.dp(1f), cutTopLeft = false)
             addView(FrameLayout(c).apply {
                 addView(ImageView(c).apply {
-                    setImageResource(R.drawable.desktop_preview)
+                    setImageResource(if (Party.SOBER) R.drawable.desktop_preview_sober else R.drawable.desktop_preview)
                     scaleType = ImageView.ScaleType.CENTER_CROP
                 }, FrameLayout.LayoutParams(-1, -1))
                 status = ui.text("READY", 12f, Party.GREEN, 700).apply {
                     letterSpacing = 0.14f
                     setPadding(c.dp(8), c.dp(3), c.dp(8), c.dp(3))
-                    setBackgroundColor(0xCC07070D.toInt())
+                    setBackgroundColor((Party.BG and 0x00FFFFFF) or (0xCC shl 24))
                 }
                 addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
                     setMargins(c.dp(8), c.dp(8), c.dp(8), c.dp(8))
@@ -735,6 +735,11 @@ class SettingsScreen(a: Activity, n: Navigator) : Screen(a, n) {
         }.view, LinearLayout.LayoutParams(-1, -2))
         addView(ui.text("While the desktop is on a monitor, the phone's touchpad turns pure black (pixels off on " +
             "OLED) after this long untouched. A tap wakes it and doesn't click.", 13f, Party.MUTED))
+
+        addView(ui.text("STYLE", 12f, Party.MUTED, 700).apply { letterSpacing = 0.14f })
+        addView(ui.outlineButton(if (io.deskdroid.app.Flavor.get(c) == io.deskdroid.app.Flavor.SOBER) "DeskDroid Sober ›" else "DeskDroid Party ›",
+            Party.ACCENT, Party.ACCENT) { nav.go(FlavorScreen(activity, nav, again = true)) }, LinearLayout.LayoutParams(-1, -2))
+        addView(ui.text("Party or Sober, for this app and the desktop.", 13f, Party.MUTED))
 
         addView(ui.outlineButton("Setup checklist", Party.ORANGE, Party.ORANGE) { nav.go(KeepRunningScreen(activity, nav)) },
             LinearLayout.LayoutParams(-1, -2))

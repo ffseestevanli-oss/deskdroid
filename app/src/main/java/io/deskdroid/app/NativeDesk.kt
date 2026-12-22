@@ -1258,6 +1258,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             File(config, "kcminputrc").takeUnless { it.exists() }
                 ?.writeText("[Mouse]\ncursorTheme=breeze_cursors\ncursorSize=24\n")
             applyDarkDefault(config, data)
+            // Party or Sober, as picked on the welcome screen (Flavor.kt); the
+            // defaults again in the look it switched to.
+            if (applyFlavor(config, data)) applyDarkDefault(config, data)
             applyFontDefaults(config)
             applySplashDefaults(config, data)
             // KDE's app database (ksycoca) lists only the apps a menu file takes in;
@@ -1469,7 +1472,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         File(config, "kdeglobals").let { g ->
             val t = g.readText()
             val migrated = File(config, "deskdroid-icons-migrated")
-            val icons = if (File(data, "share/icons/$PARTY_ICONS/index.theme").exists()) PARTY_ICONS else "breeze-dark"
+            val own = if (flavorSober(data)) SOBER_ICONS else PARTY_ICONS
+            val icons = if (File(data, "share/icons/$own/index.theme").exists()) own else "breeze-dark"
             if (!t.contains("[Icons]") && !kdeDefaults(config, "kdeglobals").contains("[Icons]")) g.appendText("\n[Icons]\nTheme=$icons\n")
             else if (!migrated.exists() && t.contains("[Icons]\nTheme=breeze\n")) g.writeText(t.replace("[Icons]\nTheme=breeze\n", "[Icons]\nTheme=breeze-dark\n"))
             migrated.writeText("")
@@ -2013,7 +2017,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     "Environment=TERM=xterm-256color,COLORTERM=truecolor,SHELL=/system/bin/sh,ENV=${rc.path}\n" +
                     "\n[Appearance]\nFont=$font\n")
             // DD Party Glass's terminal colours (see-through), unless the profile has its own.
-            val konsoleScheme = listOf("DDPartyGlass", "DDParty").firstOrNull { File(filesDir, "kwin/share/konsole/$it.colorscheme").exists() }
+            val konsoleScheme = (if (flavorSober(File(filesDir, "kwin"))) listOf(SOBER_DECO) else listOf("DDPartyGlass", "DDParty"))
+                .firstOrNull { File(filesDir, "kwin/share/konsole/$it.colorscheme").exists() }
             File(filesDir, ".local/share/konsole/DeskDroid.profile").takeIf { p ->
                 konsoleScheme != null &&
                     p.exists() && !p.readText().contains("ColorScheme=") && p.readText().contains("[Appearance]\n")
@@ -2109,7 +2114,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         // so a theme chosen in the editor's settings wins.
         val xdg = File(config.parentFile, "deskdroid-xdg").apply { mkdirs() }
         val katerc = File(xdg, "katerc")
-        if (File(data, "share/org.kde.syntax-highlighting/themes/dd-party.theme").exists())
+        // (Sober: Kate's own Breeze Dark.)
+        val currentScheme = Regex("(?m)^ColorScheme=(.*)$").findAll(if (globals.exists()) globals.readText() else "")
+            .map { it.groupValues[1] }.lastOrNull { it != "Breeze Dark" }
+            ?: Regex("(?m)^ColorScheme=(.*)$").find(defaults)?.groupValues?.get(1)
+        if (currentScheme != SOBER_SCHEME && File(data, "share/org.kde.syntax-highlighting/themes/dd-party.theme").exists())
             Tuning.writeIfChanged(katerc, "[KTextEditor Renderer]\nAuto Color Theme Selection=false\nColor Theme=DD Party\n")
         else katerc.delete()
         // DD Party Glass's window borders (Aurorae, theme/dd-party), see-through
@@ -2117,13 +2126,12 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         // default, Breeze. A system default too, so a border picked in System
         // Settings (or a Global Theme) wins.
         val kwinrc = File(xdg, "kwinrc")
-        val currentScheme = Regex("(?m)^ColorScheme=(.*)$").findAll(if (globals.exists()) globals.readText() else "")
-            .map { it.groupValues[1] }.lastOrNull { it != "Breeze Dark" }
-            ?: Regex("(?m)^ColorScheme=(.*)$").find(defaults)?.groupValues?.get(1)
+        // Sober's (SoberGlass) with its colours.
+        val deco = when (currentScheme) { "DDParty" -> PARTY_DECO; SOBER_SCHEME -> SOBER_DECO; else -> null }
         val aurorae = File(applicationInfo.nativeLibraryDir, "libplugins_org.kde.kdecoration3_org.kde.kwin.aurorae.so").exists() &&
-            File(data, "share/aurorae/themes/$PARTY_DECO/metadata.desktop").exists()
-        if (aurorae && currentScheme == "DDParty")
-            Tuning.writeIfChanged(kwinrc, "[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\ntheme=__aurorae__svg__$PARTY_DECO\n" +
+            deco != null && File(data, "share/aurorae/themes/$deco/metadata.desktop").exists()
+        if (aurorae)
+            Tuning.writeIfChanged(kwinrc, "[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\ntheme=__aurorae__svg__$deco\n" +
                 "\n[Plugins]\nblurEnabled=true\ncontrastEnabled=true\n\n[Effect-blur]\nBlurStrength=4\n")
         else kwinrc.delete()
         // GTK programs (Floorp): Breeze for GTK (breeze-gtk), light or dark as
@@ -2137,9 +2145,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             // DD Party's own GTK theme (Breeze for GTK in its colours, build-deps.sh)
             // and icons with its colour scheme.
             val party = scheme == "DDParty" && File(data, "share/themes/DD-Party/gtk-3.0/gtk.css").exists()
+            // Sober: Breeze for GTK, dark, with Sober's icons.
+            val sober = scheme == SOBER_SCHEME && File(data, "share/icons/$SOBER_ICONS/index.theme").exists()
             gtk.parentFile?.mkdirs()
             gtk.writeText("$GTK_MARK\n[Settings]\ngtk-theme-name=${if (party) "DD-Party" else if (light) "Breeze" else "Breeze-Dark"}\n" +
-                "gtk-icon-theme-name=${if (party) PARTY_ICONS else if (light) "breeze" else "breeze-dark"}\n" +
+                "gtk-icon-theme-name=${if (party) PARTY_ICONS else if (sober) SOBER_ICONS else if (light) "breeze" else "breeze-dark"}\n" +
                 "gtk-application-prefer-dark-theme=${!light}\ngtk-cursor-theme-name=breeze_cursors\n")
         }
     }
@@ -2205,6 +2215,71 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private val PARTY_STYLE = "dd-party-glass"
     private val PARTY_DECO = "DDPartyGlass"
     private val PARTY_ICONS = "DD-Party"
+    // DeskDroid Sober's (theme/dd-party/gen/sober.sh), beside them.
+    private val SOBER_LNF = "org.deskdroid.sober.glass"
+    private val SOBER_STYLE = "sober-glass"
+    private val SOBER_DECO = "SoberGlass"
+    private val SOBER_SCHEME = "SoberGlass"
+    private val SOBER_ICONS = "DD-Sober"
+
+    /** Sober is picked (Flavor.kt) and this build's desktop data has it. */
+    private fun flavorSober(data: File) =
+        io.deskdroid.app.Flavor.get(this) == io.deskdroid.app.Flavor.SOBER && File(data, "share/color-schemes/$SOBER_SCHEME.colors").exists()
+
+    /**
+     * Moves the desktop to the look picked in the app (Flavor.kt), Party or
+     * Sober, when it isn't in it yet: config/deskdroid-flavor names the one it
+     * is in (none: Party, as every desktop before 1167 was). Each of Party's
+     * pieces where it's set (colour scheme, global theme, Plasma style, window
+     * borders, icons, the default wallpaper, Konsole's colours) becomes
+     * Sober's, or back. Pieces the user picked from elsewhere (Breeze, another
+     * wallpaper) are kept. True when it changed something.
+     */
+    private fun applyFlavor(config: File, data: File): Boolean {
+        val marker = File(config, "deskdroid-flavor")
+        val have = marker.takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { null } ?: io.deskdroid.app.Flavor.PARTY
+        val want = if (flavorSober(data)) io.deskdroid.app.Flavor.SOBER else io.deskdroid.app.Flavor.PARTY
+        if (have == want) return false
+        val toSober = want == io.deskdroid.app.Flavor.SOBER
+        // Wallpaper paths end in kwin/share/wallpapers/<name>/ (layout.js), whichever
+        // path to the app's files the desktop wrote them with (/data/data or /data/user/0).
+        val wallpapers = "/kwin/share/wallpapers"
+        val moves = if (toSober) listOf(
+            Regex("(?m)^LookAndFeelPackage=${Regex.escape(PARTY_LNF)}$") to "LookAndFeelPackage=$SOBER_LNF",
+            Regex("(?m)^name=${Regex.escape(PARTY_STYLE)}$") to "name=$SOBER_STYLE",
+            Regex("(?m)^theme=__aurorae__svg__$PARTY_DECO$") to "theme=__aurorae__svg__$SOBER_DECO",
+            Regex("(?m)^Theme=$PARTY_ICONS$") to "Theme=$SOBER_ICONS",
+            Regex("(?m)^ColorScheme=DDPartyGlass$") to "ColorScheme=$SOBER_DECO",
+            // DeskDroid's default wallpaper, or Party's: Sober's.
+            Regex(Regex.escape("$wallpapers/") + "(DeskDroid|DDPartyGlass)(?=/|$)", RegexOption.MULTILINE) to "$wallpapers/SoberGlass",
+        ) else listOf(
+            Regex("(?m)^LookAndFeelPackage=${Regex.escape(SOBER_LNF)}$") to "LookAndFeelPackage=$PARTY_LNF",
+            Regex("(?m)^name=${Regex.escape(SOBER_STYLE)}$") to "name=$PARTY_STYLE",
+            Regex("(?m)^theme=__aurorae__svg__$SOBER_DECO$") to "theme=__aurorae__svg__$PARTY_DECO",
+            Regex("(?m)^Theme=$SOBER_ICONS$") to "Theme=$PARTY_ICONS",
+            Regex("(?m)^ColorScheme=$SOBER_DECO$") to "ColorScheme=DDPartyGlass",
+            Regex(Regex.escape("$wallpapers/") + "SoberGlass(?=/|$)", RegexOption.MULTILINE) to "$wallpapers/DeskDroid",
+        )
+        val files = listOf("plasmarc", "kdeglobals", "kwinrc", "kdedefaults/plasmarc", "kdedefaults/kdeglobals", "kdedefaults/kwinrc",
+            "plasma-org.deskdroid.desktop-appletsrc").map { File(config, it) } +
+            (File(filesDir, ".local/share/konsole").listFiles { f -> f.name.endsWith(".profile") }?.toList() ?: emptyList())
+        for (f in files.filter { it.exists() }) {
+            val t = f.readText()
+            val n = moves.fold(t) { acc, (re, to) -> re.replace(acc, to) }
+            if (n != t) f.writeText(n)
+        }
+        // The colour scheme itself: its colours appended, as Plasma's colour
+        // settings write them (KConfig takes the last of repeated groups and keys).
+        val (fromScheme, toScheme) = if (toSober) "DDParty" to SOBER_SCHEME else SOBER_SCHEME to "DDParty"
+        val colors = File(data, "share/color-schemes/$toScheme.colors")
+        for (f in listOf(File(config, "kdeglobals"), File(config, "kdedefaults/kdeglobals")).filter { it.exists() }) {
+            val last = Regex("(?m)^ColorScheme=(.*)$").findAll(f.readText()).map { it.groupValues[1] }.lastOrNull { it != "Breeze Dark" }
+            if (last == fromScheme && colors.exists()) f.appendText("\n" + colors.readText() + "\n[General]\nColorScheme=$toScheme\n")
+        }
+        marker.writeText(want)
+        AppLog.i("Native desktop test: the desktop's look moved to ${if (toSober) "DeskDroid Sober" else "DD Party"}")
+        return true
+    }
 
     /**
      * The home folder stays in app storage (KDE's config, caches and sockets need a real

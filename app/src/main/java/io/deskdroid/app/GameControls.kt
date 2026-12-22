@@ -972,7 +972,7 @@ class GameOverlay(c: Context, private val actions: Actions) : View(c) {
         for (b in preset.buttons) drawButton(c, b)
         for ((what, r) in sysChips()) {
             val on = fingers.values.any { it is Finger.Sys && it.what == what } || (what == "edit" && editing)
-            fill.color = if (on) 0xCC24102A.toInt() else 0x99101018.toInt()
+            fill.color = if (on) (if (io.deskdroid.app.Flavor.sober) 0xCC2A3340.toInt() else 0xCC24102A.toInt()) else 0x99101018.toInt()
             val path = chamfer(r, 4 * d)
             c.drawPath(path, fill)
             stroke.color = if (on) P.PINK else 0x55FFFFFF; stroke.strokeWidth = d
@@ -1016,7 +1016,7 @@ class GameOverlay(c: Context, private val actions: Actions) : View(c) {
             if (rimHeld || rimLatched) P.YELLOW else 0x99FFFFFF.toInt())
         val tx = if (thumbX.isNaN()) cx else thumbX
         val ty = if (thumbX.isNaN()) cy else thumbY
-        fill.color = 0xE6281230.toInt()
+        fill.color = (if (io.deskdroid.app.Flavor.sober) 0xE62A2D33.toInt() else 0xE6281230.toInt())
         c.drawCircle(tx, ty, r * 0.38f, fill)
         stroke.color = P.PINK; stroke.strokeWidth = 2 * d
         c.drawCircle(tx, ty, r * 0.38f, stroke)
@@ -1027,7 +1027,7 @@ class GameOverlay(c: Context, private val actions: Actions) : View(c) {
         if (b.shape == GameControls.Shape.CHIP) {
             val r = RectF(x - b.w * d / 2, y - b.size * d, x + b.w * d / 2, y + b.size * d)
             val path = chamfer(r, 5 * d)
-            fill.color = if (on) 0xCC24102A.toInt() else 0x99101018.toInt()
+            fill.color = if (on) (if (io.deskdroid.app.Flavor.sober) 0xCC2A3340.toInt() else 0xCC24102A.toInt()) else 0x99101018.toInt()
             c.drawPath(path, fill)
             stroke.color = if (on) P.PINK else if (editing) alpha(P.PINK, 0xAA) else 0x55FFFFFF; stroke.strokeWidth = d
             c.drawPath(path, stroke)
@@ -1038,7 +1038,7 @@ class GameOverlay(c: Context, private val actions: Actions) : View(c) {
         }
         val rad = b.size * d
         if (on) { fill.color = alpha(b.accent, 0x50); c.drawCircle(x, y, rad + 5 * d, fill) }
-        fill.color = if (on) 0xCC24102A.toInt() else 0x80101018.toInt()
+        fill.color = if (on) (if (io.deskdroid.app.Flavor.sober) 0xCC2A3340.toInt() else 0xCC24102A.toInt()) else 0x80101018.toInt()
         c.drawCircle(x, y, rad, fill)
         stroke.color = if (editing) alpha(P.PINK, 0xAA) else 0x50FFFFFF; stroke.strokeWidth = d
         c.drawCircle(x, y, rad, stroke)

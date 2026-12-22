@@ -32,7 +32,7 @@ class PartySwitch(c: Context) : View(c) {
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat(); val h = height.toFloat(); val s = context.dp(1.5f)
         paint.style = Paint.Style.FILL
-        paint.color = if (checked) 0xFF3A1236.toInt() else Party.SURFACE
+        paint.color = if (checked) (if (Party.SOBER) 0xFF2A3340.toInt() else 0xFF3A1236.toInt()) else Party.SURFACE
         canvas.drawRect(0f, 0f, w, h, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = s
@@ -58,7 +58,8 @@ fun Ui.logo(sizeDp: Int): View = FrameLayout(c).apply {
 
 /** Title text filled with the rainbow, like "DeskDroid!" on the Welcome screen. */
 fun Ui.rainbowTitle(s: String, size: Float): TextView = heading(s, size).apply {
-    addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
+    // Sober: plain white, no gradient.
+    if (!Party.SOBER) addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
         (v as TextView).paint.shader =
             LinearGradient(0f, 0f, (r - l).toFloat(), 0f, Party.RAINBOW, null, Shader.TileMode.CLAMP)
         v.invalidate()
