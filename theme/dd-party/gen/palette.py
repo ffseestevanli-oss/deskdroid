@@ -69,6 +69,13 @@ SLUG = "dd-party-glass" if GLASS else "dd-party"      # Plasma style
 LNF_ID = "org.deskdroid.ddparty.glass" if GLASS else "org.deskdroid.ddparty"
 
 
+# Follow the desktop's accent colour (System Settings > Colours > Accent
+# colour) in the window borders and Plasma style: the magenta fills are drawn
+# in KDE's Highlight colour, which is #990045 until an accent is picked. On
+# DeskDroid too: its KWin runs with KDE's platform theme (NativeDesk.kt).
+ACCENT = GLASS
+
+
 def glass(flat, see_through):
     """An opacity: the flat value, or the see-through one in DD Party Glass."""
     return see_through if GLASS else flat

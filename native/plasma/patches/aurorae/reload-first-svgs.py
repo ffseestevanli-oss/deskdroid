@@ -4,6 +4,11 @@ bar with its text and icon but no frame and no buttons (every later window
 was fine, and maximising didn't help): the theme's SVGs weren't drawn for the
 first decoration. Each decoration and button now loads its SVG again shortly
 after it's made, as a later window's does, so the first one draws too.
+
+The reload goes straight to the same file under another spelling of its path
+(".../DDPartyGlass/./decoration.svg"), which KSvg loads afresh. Clearing the
+path first, as this did before, left every window's title bar without its
+frame and buttons for a frame or two after it opened: a flicker.
 Usage: reload-first-svgs.py <aurorae source folder>"""
 import sys
 
@@ -21,8 +26,10 @@ def patch(name, anchor, svg_id, binding):
         interval: 1500
         running: true
         onTriggered: {{
-            {svg_id}.imagePath = "";
-            {svg_id}.imagePath = Qt.binding(function() {{ return {binding}; }});
+            {svg_id}.imagePath = Qt.binding(function() {{
+                const p = {binding};
+                return p.indexOf("/./") >= 0 ? p : p.replace(/\\/([^\\/]*)$/, "/./$1");
+            }});
         }}
     }}
 '''

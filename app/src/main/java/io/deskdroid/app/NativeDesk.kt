@@ -1252,7 +1252,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             // KWin remembers each screen's scale; the app sets it at every start.
             File(filesDir, "config/kwinoutputconfig.json").delete()
             val runtime = File(cacheDir, "runtime").apply { mkdirs(); setReadable(true, true); setWritable(true, true); setExecutable(true, true) }
-            val fonts = File(data, "fonts.conf").apply { writeText(fontsConf()) }
+            val fonts = File(data, "fonts.conf").apply { writeText(fontsConf(data)) }
             val config = File(filesDir, "config").apply { mkdirs() }
             // Breeze cursors (shipped in KWin's data) unless the user picked others.
             File(config, "kcminputrc").takeUnless { it.exists() }
@@ -1381,6 +1381,17 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     put("KDE_DEBUG", "1")
                     put("QT_LOGGING_RULES", "js=true;kde.plasma.activitiesstats=false;qt.sql.qsqldatabase=false") // no KCrash handler: our own prints where a crash happened
                     put("KWIN_FORCE_OWN_QPA", "1") // KWin only takes its own Qt platform plugin when the program is named kwin_wayland; ours is app_process
+                    // KDE's colours, fonts and icons in KWin, as in a Plasma session
+                    // (where KWin takes the "kde" platform theme): window borders
+                    // (Aurorae, Kirigami) then follow the colour scheme and its
+                    // accent colour (DD Party's title bar tint). plasma-integration
+                    // leaves its Wayland-client part out of KWin by itself. A file
+                    // named kwin-no-kde-theme (or android-style) in the app's files
+                    // folder turns it off.
+                    if (!File(filesDir, "kwin-no-kde-theme").exists() && !File(filesDir, "android-style").exists()) {
+                        put("QT_QPA_PLATFORMTHEME", "kde")
+                        put("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+                    }
                     xwayland?.let { put("KWIN_XWAYLAND", it.path) }
                     ddmaskHostEnv(this)
                 }
@@ -1941,7 +1952,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      * Konsole spread every character over the widest one's cell.
      * ~/.local/share/fonts takes fonts the user adds.
      */
-    private fun fontsConf(): String {
+    private fun fontsConf(data: File): String {
         val mono = monospaceFont()
         fun alias(families: List<String>, prefer: List<String>) = families.joinToString("") { f ->
             "  <alias binding=\"same\"><family>$f</family><prefer>" +
@@ -1949,6 +1960,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }
         return "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<fontconfig>\n" +
             "  <dir>/system/fonts</dir>\n  <dir>${File(filesDir, ".local/share/fonts").path}</dir>\n" +
+            // The desktop's own fonts (DD Party's Orbitron, for window titles).
+            "  <dir>${File(data, "share/fonts").path}</dir>\n" +
             "  <cachedir>${File(cacheDir, "fontconfig").path}</cachedir>\n" +
             alias(listOf("monospace", "Monospace", "Hack", "DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", "Courier", "Courier New"),
                 listOf(mono, "Droid Sans Mono", "Cutive Mono")) +
@@ -2048,7 +2061,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             switched.writeText("")
         }
         // DD Party Glass replaced the flat DD Party as the default (the flat one
-        // is a download in Software now): a desktop on the flat one moves to
+        // was a download in Software, and is discontinued since DD Party 1.5): a desktop on the flat one moves to
         // Glass once, as it isn't in the APK any more. Installing the flat one
         // and picking it in Global Theme afterwards sticks.
         val glassed = File(config, "deskdroid-ddparty-glass")
@@ -2101,7 +2114,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             File(data, "share/aurorae/themes/$PARTY_DECO/metadata.desktop").exists()
         if (aurorae && currentScheme == "DDParty")
             Tuning.writeIfChanged(kwinrc, "[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\ntheme=__aurorae__svg__$PARTY_DECO\n" +
-                "\n[Plugins]\nblurEnabled=true\ncontrastEnabled=true\n\n[Effect-blur]\nBlurStrength=12\n")
+                "\n[Plugins]\nblurEnabled=true\ncontrastEnabled=true\n\n[Effect-blur]\nBlurStrength=4\n")
         else kwinrc.delete()
         // GTK programs (Floorp): Breeze for GTK (breeze-gtk), light or dark as
         // Plasma's colour scheme is, at every start. A settings.ini without

@@ -235,7 +235,7 @@ if __name__ == "__main__":
             "Authors": [{"Name": "DeskDroid"}], "Category": "",
             "Description": ("DeskDroid's party look, see-through: blurred glass panels, popups, title bars and windows in near-black, #990045 magenta and rainbow"
                             if GLASS else "DeskDroid's party look: near-black, #990045 magenta, rainbow accents, chamfered corners"),
-            "Id": ID, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.0",
+            "Id": ID, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.1",
         },
         "X-Plasma-APIVersion": "2",
     }, open(out + "/metadata.json", "w"), indent=4)

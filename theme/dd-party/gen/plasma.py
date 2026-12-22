@@ -54,6 +54,10 @@ def panel():
     for loc, accent in [("", "top"), ("south", "top"), ("north", "bottom"), ("west", "right"), ("east", "left")]:
         f = Frame((12, 12, 12, 12), cuts=(10, 0, 10, 0))
         f.bordered(HEADER, BORDER, 1, fill_opacity=glass(0.93, 0.30))
+        if GLASS:
+            # Tinted like the focused title bar (the accent colour with ACCENT),
+            # as Aero tints its taskbar.
+            f.add(f.outline(1), MAGENTA, 0.30)
         f.band(accent, 2, "rainbow-h" if accent in ("top", "bottom") else "rainbow-v")
         prefix = loc
         s.frame(prefix, f)
@@ -247,14 +251,20 @@ if __name__ == "__main__":
     }
     for name, text in w.items():
         gz(f"{out}/{name}.svgz", text)
-    shutil.copy(sys.argv[1] + "/color-schemes/DDParty.colors", out + "/colors")
+    # A Plasma style's own colors file overrides the desktop's colours, accent
+    # included; without one it draws in the desktop's (DD Party's, as the
+    # global theme sets them).
+    if not ACCENT:
+        shutil.copy(sys.argv[1] + "/color-schemes/DDParty.colors", out + "/colors")
     json.dump({
         "KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Category": "",
                     "Description": "Near-black, #990045 magenta and rainbow accents, chamfered corners",
-                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.0"},
+                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.1"},
         "X-Plasma-API": "5.0",
     }, open(out + "/metadata.json", "w"), indent=2)
     open(out + "/plasmarc", "w").write(
         ("[ContrastEffect]\nenabled=true\ncontrast=0.3\nintensity=1.0\nsaturation=1.6\n\n" if not GLASS else
-         "[ContrastEffect]\nenabled=true\ncontrast=0.3\nintensity=0.45\nsaturation=2.4\n\n") +
+         # Glass: no contrast effect (it darkened what's behind to near black,
+         # so moving content behind the panel and popups barely showed).
+         "[ContrastEffect]\nenabled=false\n\n") +
         "[AdaptiveTransparency]\nenabled=false\n\n[BlurBehindEffect]\nenabled=true\n")

@@ -121,6 +121,18 @@ def start_icon():
     return doc(s)
 
 
+def start_symbolic():
+    """The menu button's symbolic form, one colour (KDE's text colour): the
+    tile with its three lines cut out, and the rainbow strip as a band under
+    it. Start7's orb and other panels draw symbolic icons as a mask, which
+    turned the full-colour tile into a plain white square."""
+    holes = "".join(f"M17 {y} H47 V{y + 5} H17 Z" for y in (15.5, 26.5, 37.5))
+    s = (f'<style type="text/css" id="current-color-scheme">.ColorScheme-Text{{color:{TEXT};}}</style>'
+         f'<path class="ColorScheme-Text" fill="currentColor" fill-rule="evenodd" d="M4 14 L14 4 H60 V47 H4 Z {holes}"/>'
+         '<path class="ColorScheme-Text" fill="currentColor" d="M4 51 H60 V52 L52 60 H4 Z"/>')
+    return doc(s)
+
+
 def logo(png_path):
     b64 = base64.b64encode(open(png_path, "rb").read()).decode()
     return ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">'
@@ -240,13 +252,21 @@ START_NAMES = ["start-here", "start-here-kde", "start-here-kde-plasma", "start-h
 LOGO_NAMES = ["org.deskdroid.app", "deskdroid"]
 
 
+def alias(target, path):
+    """Another name for an icon, as a copy of it. Not a symlink: a checkout
+    without symlinks (core.symlinks=false, as on some shared or Windows
+    folders) turns each into a small text file holding the target's name,
+    and the APK shipped those as broken SVGs (blank icons)."""
+    shutil.copyfile(os.path.join(os.path.dirname(path), target), path)
+
+
 def write_set(base, d, fn):
     os.makedirs(base, exist_ok=True)
     seen = {}
     for name, spec in d.items():
         key = spec
         if key in seen:
-            os.symlink(seen[key] + ".svg", f"{base}/{name}.svg")
+            alias(seen[key] + ".svg", f"{base}/{name}.svg")
             continue
         open(f"{base}/{name}.svg", "w").write(fn(*spec))
         seen[key] = name
@@ -335,7 +355,7 @@ def write_settings(out):
             continue
         key = (src, settings_color(name))
         if key in done:
-            os.symlink(done[key] + ".svg", f"{d}/{name}.svg")
+            alias(done[key] + ".svg", f"{d}/{name}.svg")
             continue
         open(f"{d}/{name}.svg", "w").write(duotone_tile(settings_color(name), src))
         done[key] = name
@@ -355,14 +375,14 @@ if __name__ == "__main__":
     open(f"{out}/scalable/apps/start-here-kde.svg", "w").write(start_icon())
     for n in START_NAMES:
         if n != "start-here-kde":
-            os.symlink("start-here-kde.svg", f"{out}/scalable/apps/{n}.svg")
+            alias("start-here-kde.svg", f"{out}/scalable/apps/{n}.svg")
     open(f"{out}/scalable/apps/deskdroid.svg", "w").write(logo(logo_png))
     for n in LOGO_NAMES:
         if n != "deskdroid":
-            os.symlink("deskdroid.svg", f"{out}/scalable/apps/{n}.svg")
+            alias("deskdroid.svg", f"{out}/scalable/apps/{n}.svg")
     os.makedirs(f"{out}/scalable/places", exist_ok=True)
-    os.symlink("../apps/start-here-kde.svg", f"{out}/scalable/places/start-here-kde.svg")
-    os.symlink("../apps/start-here-kde.svg", f"{out}/scalable/places/distributor-logo.svg")
+    alias("../apps/start-here-kde.svg", f"{out}/scalable/places/start-here-kde.svg")
+    alias("../apps/start-here-kde.svg", f"{out}/scalable/places/distributor-logo.svg")
     # The -symbolic names menus and panels ask for (Kickoff's categories...):
     # newer KDE Frameworks look for those exactly through the whole theme
     # chain (so Breeze Dark's won) before trying the plain name.
@@ -371,7 +391,10 @@ if __name__ == "__main__":
         for f in sorted(os.listdir(d)):
             name = f[:-4]
             if f.endswith(".svg") and not name.endswith("-symbolic") and not os.path.lexists(f"{d}/{name}-symbolic.svg"):
-                os.symlink(f, f"{d}/{name}-symbolic.svg")
+                alias(f, f"{d}/{name}-symbolic.svg")
+    for n in ("apps/start-here-kde-symbolic", "apps/start-here-symbolic", "apps/start-here-kde-plasma-symbolic",
+              "places/start-here-kde-symbolic"):
+        open(f"{out}/scalable/{n}.svg", "w").write(start_symbolic())
     dirs = ["scalable/apps", "scalable/places", "scalable/mimetypes", "scalable/devices"]
     ctx = {"apps": "Applications", "places": "Places", "mimetypes": "MimeTypes", "devices": "Devices"}
     idx = ["[Icon Theme]", "Name=DD Party", "Comment=DeskDroid's party look: chamfered, rainbow-coded icons. Everything else comes from Breeze Dark.",

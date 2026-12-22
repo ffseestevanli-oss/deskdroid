@@ -412,8 +412,8 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
         "$app" "${title:-$app}" "$summary" "${version:-}" "$size" "$sha" "$app" "$app")")
       echo "   store: $app ($(du -h "$STORE_OUT/$app.zip" | cut -f1), program, ${#own[@]} programs and libraries)"
     done
-    # Store themes: data only (share/), like the flat DD Party (made by
-    # theme/dd-party/gen/native.sh), with app.json and icon.png ready made.
+    # Store themes: data only (share/), with app.json and icon.png ready made
+    # (none now: the flat DD Party was dropped in DD Party 1.5).
     # open.txt is what Open runs: Global Theme, to pick it.
     for t in "$HERE/../store/themes"/*/; do
       [ -e "$t/app.json" ] || continue
@@ -469,9 +469,14 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
       cp -r "$HERE/../plasma/shell/shells" "$HERE/../plasma/shell/plasmoids" "$HERE/../plasma/shell/wallpapers" "$WORK/shell/share/plasma/"
       # DD Party Glass, DeskDroid's default look: colour scheme, Plasma style, icons,
       # global theme, window borders, editor and terminal colours (made by
-      # theme/dd-party/gen/native.sh). The flat DD Party is in the store (above).
+      # theme/dd-party/gen/native.sh).
       cp -r "$HERE/../plasma/shell/ddparty/." "$WORK/shell/share/"
       test -e "$WORK/shell/share/color-schemes/DDParty.colors"
+      # Every icon a real SVG: a symlink checked out without symlink support
+      # (core.symlinks=false) is a text file naming its target, which the
+      # desktop draws as a blank icon.
+      bad="$(find "$WORK/shell/share/icons" -name '*.svg' \( -type l -o -size -100c \) | head -5)"
+      [ -z "$bad" ] || { echo "   ! icons that aren't SVGs (symlinks or their stand-ins):"; echo "$bad"; exit 1; }
       # Wallpapers: DeskDroid's own (the Debian desktop's), the default, and a
       # few of Plasma's (breeze's Next, plasma-workspace-wallpapers), shrunk to
       # 4K and phone sizes (native/plasma/shell/images/README.md).
