@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "DeskDroid"
+            }
+        ],
+        "Category": "",
+        "Description": "DeskDroid's party look, see-through: blurred glass panels, popups, title bars and windows in near-black, #3E5675 magenta and rainbow",
+        "Id": "org.deskdroid.sober.glass",
+        "License": "GPL-2.0-or-later",
+        "Name": "DeskDroid Sober",
+        "Version": "1.5.8"
+    },
+    "X-Plasma-APIVersion": "2"
+}

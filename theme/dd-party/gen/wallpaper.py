@@ -34,6 +34,15 @@ def render(w, h):
             (0.30, 0.15, 0.55, "#2EC5FF", 0.35),
             (0.55, 0.55, 0.45, "#8B5CFF", 0.30),
         ]
+    if SOBER:
+        # Graphite: charcoal with steel-blue light, no violet or cyan.
+        glows = [
+            (0.84, 0.10, 1.05, MAGENTA, 0.95),
+            (0.98, 0.02, 0.55, "#5F7EA3", 0.45),
+            (0.08, 0.95, 0.95, "#2C3E55", 0.85),
+            (0.55, 1.00, 0.70, "#33455C", 0.6),
+            (0.30, 0.15, 0.55, "#4A6588", 0.3),
+        ]
     for cx, cy, r, c, a in glows:
         img += glow(cx, cy, r, c, a)
     if GLASS:
@@ -45,7 +54,7 @@ def render(w, h):
         i0 = np.clip(pos.astype(int), 0, len(RAINBOW) - 2)
         f = (pos - i0)[..., None]
         ribbon = cols[i0] * (1 - f) + cols[i0 + 1] * f
-        k = (band * 0.55)[..., None]
+        k = (band * (0.38 if SOBER else 0.55))[..., None]
         img += k * (ribbon - img)
 
     # dither against banding
@@ -69,7 +78,7 @@ def render(w, h):
     # a second, smaller chamfer outline
     x0, y0, x1, y1, c = w * 0.62, h * 0.57, w * 0.88, h * 0.80, 36 * u
     pts = [(x0, y0 + c), (x0 + c, y0), (x1, y0), (x1, y1 - c), (x1 - c, y1), (x0, y1), (x0, y0 + c)]
-    d.line(pts, fill=(255, 79, 216, 26), width=max(1, round(1.5 * u)))
+    d.line(pts, fill=(rgb(MAGENTA_TEXT) if SOBER else (255, 79, 216)) + (26,), width=max(1, round(1.5 * u)))
     glowl = over.filter(ImageFilter.GaussianBlur(6 * u))
     im = im.convert("RGBA")
     im.alpha_composite(glowl)

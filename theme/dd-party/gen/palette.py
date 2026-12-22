@@ -76,6 +76,30 @@ LNF_ID = "org.deskdroid.ddparty.glass" if GLASS else "org.deskdroid.ddparty"
 ACCENT = GLASS
 
 
+# ---- Flavour: "party" (DD Party) or "sober" (DeskDroid Sober: DD Party Glass's
+# shapes, blur and fonts in Graphite's greys with one steel-blue accent and no
+# rainbow; sober.sh). DDP_FLAVOR=sober implies the glass variant.
+FLAVOR = _os.environ.get("DDP_FLAVOR", "party")
+SOBER = FLAVOR == "sober"
+# Status colours (colour scheme, terminal): Party's own, Graphite's muted ones in Sober.
+POSITIVE, NEUTRAL, NEGATIVE, LINK, VISITED = GREEN, ORANGE, RED, CYAN, PURPLE
+if SOBER:
+    GLASS = True
+    BG, VIEW, BUTTON, HEADER, CARD, CARD_ON = "#141416", "#18181A", "#232326", "#1A1A1D", "#1F1F22", "#2A3340"
+    BORDER, BORDER_SOFT = "#36363C", "#2E2E33"
+    TEXT, SOFT, MUTED, DIM, EMPTY = "#E8E8EA", "#C8C8CD", "#9A9AA2", "#8A8A92", "#2E2E33"
+    MAGENTA, MAGENTA_HI, MAGENTA_TEXT = "#3E5675", "#4A6588", "#8FA9C9"
+    POSITIVE, NEUTRAL, NEGATIVE, LINK, VISITED = "#7FA77F", "#C2A46A", "#C76B6B", "#8FA9C9", "#A28FBA"
+    # Red stays red (the close button, the trash); every other Party colour is
+    # the accent, so icons and highlights come in one colour.
+    RED = NEGATIVE
+    ORANGE = YELLOW = GREEN = CYAN = PURPLE = PINK = MAGENTA_TEXT
+    # Where Party draws the rainbow (lines, bars, progress): light steel to the accent.
+    RAINBOW = ["#B7C8DC", "#A6BBD3", "#97AFCB", "#8FA9C9", "#7F9BBE", "#6F8DB2", "#5F7EA3"]
+    NAME, CAMEL, SLUG, LNF_ID = "DeskDroid Sober", "SoberGlass", "sober-glass", "org.deskdroid.sober.glass"
+    ACCENT = True
+
+
 def glass(flat, see_through):
     """An opacity: the flat value, or the see-through one in DD Party Glass."""
     return see_through if GLASS else flat

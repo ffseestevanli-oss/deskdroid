@@ -472,6 +472,10 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
       # theme/dd-party/gen/native.sh).
       cp -r "$HERE/../plasma/shell/ddparty/." "$WORK/shell/share/"
       test -e "$WORK/shell/share/color-schemes/DDParty.colors"
+      # DeskDroid Sober, the other look the welcome screen offers (Flavor.kt):
+      # the same pieces in Graphite (theme/dd-party/gen/sober.sh).
+      cp -r "$HERE/../plasma/shell/sober/." "$WORK/shell/share/"
+      test -e "$WORK/shell/share/color-schemes/SoberGlass.colors"
       # Every icon a real SVG: a symlink checked out without symlink support
       # (core.symlinks=false) is a text file naming its target, which the
       # desktop draws as a blank icon.

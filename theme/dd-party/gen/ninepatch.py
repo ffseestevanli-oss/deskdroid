@@ -142,9 +142,9 @@ class Frame:
 
     def _paint(self, paint, col, row):
         if paint == "rainbow-h":
-            return {0: RED, 2: PINK}.get(col, "url(#rbh)")
+            return {0: RAINBOW[0], 2: RAINBOW[-1]}.get(col, "url(#rbh)")
         if paint == "rainbow-v":
-            return {0: RED, 2: PINK}.get(row, "url(#rbv)")
+            return {0: RAINBOW[0], 2: RAINBOW[-1]}.get(row, "url(#rbv)")
         return paint
 
     def _layer(self, poly, paint, op, rect, col, row, ox, oy):

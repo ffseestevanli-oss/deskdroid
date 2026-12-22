@@ -9,10 +9,10 @@ DEFAULTS = """[kdeglobals][KDE]
 widgetStyle=kvantum
 
 [kdeglobals][General]
-ColorScheme=DDParty
+ColorScheme=%s
 
 [kdeglobals][Icons]
-Theme=DD-Party
+Theme=%s
 
 [plasmarc][Theme]
 name=%s
@@ -29,7 +29,7 @@ theme=__aurorae__svg__%s
 
 [KSplash]
 Theme=%s
-""" % (SLUG, os.environ.get("DDP_WALLPAPER", CAMEL), CAMEL, ID)
+""" % ("SoberGlass" if SOBER else "DDParty", "DD-Sober" if SOBER else "DD-Party", SLUG, os.environ.get("DDP_WALLPAPER", CAMEL), CAMEL, ID)
 
 LAYOUT = r"""// DD Party default layout: one floating bottom panel, like DeskDroid's own.
 var panel = new Panel;

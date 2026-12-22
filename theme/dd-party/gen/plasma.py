@@ -297,7 +297,7 @@ if __name__ == "__main__":
     # included; without one it draws in the desktop's (DD Party's, as the
     # global theme sets them).
     if not ACCENT:
-        shutil.copy(sys.argv[1] + "/color-schemes/DDParty.colors", out + "/colors")
+        shutil.copy(sys.argv[1] + ("/color-schemes/SoberGlass.colors" if SOBER else "/color-schemes/DDParty.colors"), out + "/colors")
     json.dump({
         "KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Category": "",
                     "Description": "Near-black, #990045 magenta and rainbow accents, chamfered corners",

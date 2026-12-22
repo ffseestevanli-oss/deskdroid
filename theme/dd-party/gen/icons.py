@@ -362,7 +362,7 @@ def write_settings(out):
 
 
 if __name__ == "__main__":
-    out = sys.argv[1] + "/icons/DD-Party"
+    out = sys.argv[1] + ("/icons/DD-Sober" if SOBER else "/icons/DD-Party")
     logo_png = sys.argv[2]
     if os.path.exists(out):
         shutil.rmtree(out)
