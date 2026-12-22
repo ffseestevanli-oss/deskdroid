@@ -1,10 +1,11 @@
 """Aurorae window decoration "DDParty": chamfered top-left corner, a rainbow line
 on the focused window, chamfered title-bar buttons, soft shadow."""
-import os, sys, json, shutil
+import math, os, sys, json, shutil
 from palette import *
 from ninepatch import Frame, chamfer_poly, hint, svg, fmt
 
-P, PT, PB = 20, 14, 26       # shadow padding: sides, top, bottom
+P, PT, PB = 34, 26, 42       # how far the shadow reaches: sides, top, bottom
+SHADOW = 0.32                # its strength at the window's edge
 CUT = 12                     # top-left chamfer
 TITLE = 29                   # TitleEdgeTop + TitleHeight + TitleEdgeBottom
 # (the title text is centred in TitleHeight, the whole bar under the rainbow line)
@@ -23,19 +24,45 @@ BTN_W = {"close": 46, "minimize": 28, "maximize": 28, "restore": 28}
 BTN_CUT = 6
 
 
+def grown(poly, t, arc=8):
+    """The outline moved out by t (0..1) of the shadow's reach, corners rounded."""
+    cx = sum(x for x, _ in poly) / len(poly)
+    cy = sum(y for _, y in poly) / len(poly)
+    out = []
+    for k, (x, y) in enumerate(poly):
+        (ax, ay), (bx, by) = poly[k - 1], poly[(k + 1) % len(poly)]
+        # Outward normals of the two edges meeting here (clockwise outline).
+        a0 = math.atan2(-(x - ax), y - ay)
+        a1 = math.atan2(-(bx - x), by - y)
+        while a1 < a0:
+            a1 += 2 * math.pi
+        for i in range(arc + 1):
+            a = a0 + (a1 - a0) * i / arc
+            nx, ny = math.cos(a), math.sin(a)
+            out.append((x + nx * P * t, y + ny * (PT if ny < 0 else PB) * t))
+    return out
+
+
+def soft_shadow(f, color, strength, reach=1.0, step=2 / 255):
+    """Outlines stacked around the window, each adding the same faint step
+    (at least 2/255, so 8-bit alpha can't round it away), spaced to fade as (1 - t)^2:
+    the fade starts right at the edge and eases out, so its end can't be seen."""
+    k = 1
+    while (level := 1 - (1 - step) ** (k - 0.5)) < strength:
+        t = 1 - math.sqrt(level / strength)
+        f.add(("ring", grown(f.outline(), t * reach), f.outline()), color, round(step, 5))
+        k += 1
+
+
 def deco_frame(active):
     f = Frame((P + CUT, PT + 16, P + CUT, PB + 12), cuts=(CUT, 0, 0, 0), inset=(P, PT, P, PB))
-    # shadow: stacked, slightly lowered outlines
-    # Glass: the shadow, glow and border are drawn around the window only, as
-    # rings, so nothing but the tint covers what shows through the title bar.
-    def under(poly, paint, op):
-        f.add(("ring", poly, f.outline()) if GLASS else poly, paint, op)
-    steps = 12
-    for i in range(steps):
-        g = -(i + 1) * (P / steps)
-        under([(x, y + 5) for x, y in f.outline(g)], "#000000", 0.035 if active else 0.025)
+    # The shadow and glow are drawn around the window only, so nothing but the
+    # tint covers what shows through the title bar.
+    soft_shadow(f, "#000000", SHADOW if active else SHADOW * 0.7)
     if active:
-        under(f.outline(-6), MAGENTA, 0.10)  # faint magenta glow
+        # A faint glow in the accent colour, in coarser steps: at 2/255 the
+        # colour itself would round to purple.
+        soft_shadow(f, MAGENTA, 0.09, 0.45, 5 / 255)
     if GLASS:
         # A thin, saturated tint (magenta on the focused window) over the blur.
         f.ring("#B8105A" if active else BORDER, 1, 0.9)
@@ -219,8 +246,8 @@ if __name__ == "__main__":
     open(out + f"/{CAMEL}rc", "w").write(RC)
     open(out + "/metadata.desktop", "w").write(
         f"[Desktop Entry]\nName={NAME}\nComment=Chamfered, rainbow-lit title bars from DeskDroid\n"
-        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.5.6\n"
+        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.5.7\n"
         "X-KDE-PluginInfo-License=GPL-2.0-or-later\nX-Plasma-API=declarativeappletscript\n")
     json.dump({"KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Description": "Chamfered, rainbow-lit title bars from DeskDroid",
-                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.6"},
+                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.7"},
                "X-Plasma-API": "declarativeappletscript"}, open(out + "/metadata.json", "w"), indent=2)
