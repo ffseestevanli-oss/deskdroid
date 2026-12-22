@@ -1343,6 +1343,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             val xwayland = File(libs, "libdd_xwayland.so").takeIf {
                 it.exists() && File(libs, "libdd_flatpakcli.so").exists() && !File(filesDir, "kwin-no-x11").exists()
             }
+            val noKdeTheme = File(filesDir, "kwin-no-kde-theme")
+            val kdeTheme = !noKdeTheme.exists() && !File(filesDir, "android-style").exists()
+            val kwinStarted = android.os.SystemClock.elapsedRealtime()
             val p = ProcessBuilder(
                 listOf("/system/bin/app_process", "-Xnoimage-dex2oat", "/",
                     QtHost::class.java.name, libs, "libkwin_wayland.so",
@@ -1387,8 +1390,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     // accent colour (DD Party's title bar tint). plasma-integration
                     // leaves its Wayland-client part out of KWin by itself. A file
                     // named kwin-no-kde-theme (or android-style) in the app's files
-                    // folder turns it off.
-                    if (!File(filesDir, "kwin-no-kde-theme").exists() && !File(filesDir, "android-style").exists()) {
+                    // folder turns it off; a KWin that crashes as it starts makes it.
+                    if (kdeTheme) {
                         put("QT_QPA_PLATFORMTHEME", "kde")
                         put("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
                     }
@@ -1423,6 +1426,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 qtStatus = "KWin: exited with code $code" + if (code > 128) " (signal ${code - 128})" else ""
                 AppLog.i("[kwin] exited ($code)")
                 if (code == 137) AppLog.i("[kwin] killed: " + AppLog.memoryReport(this))
+                // Crashed (not stopped or killed) right after starting with KDE's
+                // platform theme: the next start goes without it.
+                if (kdeTheme && code > 128 && code != 137 && code != 143 &&
+                    android.os.SystemClock.elapsedRealtime() - kwinStarted < 30_000) {
+                    noKdeTheme.writeText("KWin crashed at its start (exit code $code). Delete this file to try KDE's theme in KWin again.\n")
+                    AppLog.i("[kwin] crashed at start: KDE's theme in KWin is off from the next start (kwin-no-kde-theme)")
+                }
             }.apply { isDaemon = true }.start()
         } catch (e: Exception) {
             qtStatus = "KWin: couldn't start: $e"
