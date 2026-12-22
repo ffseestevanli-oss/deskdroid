@@ -30,13 +30,12 @@ class Sheet:
         self.raw(m.render("mask-" + prefix if prefix else "mask", 0, self.y)
                  .replace('fill-opacity="0.004"', 'fill-opacity="0"'), m.H, m.W)
 
-    def shadow(self, prefix, size, alpha=0.55, color="#000000"):
-        body, W = shadow_pieces(prefix, size, 0, self.y, color=color, alpha=alpha)
-        self.parts.append(body)
-        self.w = max(self.w, W)
-        self.y += W + 6
-        # How far the shadow reaches outside the window. Without these Plasma
-        # takes 0 and draws the shadow inside the window's own edges.
+    def no_shadow(self, prefix="shadow", size=2):
+        """The panel, popups and tooltips cast no shadow. Plasma hands KWin a
+        shadow whatever the theme has, so it gets clear pieces, not missing
+        ones, and the margins that keep them outside the window."""
+        body, W = shadow_pieces(prefix, size, 0, self.y, alpha=0)
+        self.raw(body, W, W)
         for n, (w, h) in {"top": (1, size), "bottom": (1, size), "left": (size, 1), "right": (size, 1)}.items():
             self.raw(hint(f"{prefix}-hint-{n}-margin", 0, self.y, w, h), h, w)
 
@@ -83,11 +82,11 @@ def panel(solid=False):
         for k, v in margins(6).items():
             s.parts.append(hint((f"{loc}-{k}" if loc else k), x, s.y - f.H - 6, *v))
             x += 10
-    s.shadow("shadow", 18, 0.5)
+    s.no_shadow()
     return s.svg()
 
 
-def dialog(rainbow=True, cut=14, fill=HEADER, op=glass(0.97, 0.55), border=BORDER, shadow=24, margin=10, accent_w=3):
+def dialog(rainbow=True, cut=14, fill=HEADER, op=glass(0.97, 0.55), border=BORDER, margin=10, accent_w=3):
     s = Sheet()
     f = Frame((16, 16, 16, 16), cuts=(cut, 0, cut, 0))
     f.bordered(fill, border, 1, fill_opacity=op, clear=GLASS)
@@ -95,7 +94,7 @@ def dialog(rainbow=True, cut=14, fill=HEADER, op=glass(0.97, 0.55), border=BORDE
         f.band("top", accent_w, "rainbow-h")
     s.frame("", f, hints=margins(margin))
     s.mask("", f)
-    s.shadow("shadow", shadow, 0.55)
+    s.no_shadow()
     return s.svg()
 
 
@@ -105,7 +104,7 @@ def tooltip(solid=False):
     f.bordered(BUTTON, MAGENTA_TEXT, 1, fill_opacity=1.0 if solid else glass(0.98, 0.60), border_opacity=0.9, clear=GLASS)
     s.frame("", f, hints=margins(7, 9, 7, 9))
     s.mask("", f)
-    s.shadow("shadow", 14, 0.5)
+    s.no_shadow()
     return s.svg()
 
 
@@ -263,16 +262,16 @@ if __name__ == "__main__":
         # showed): DD Party's own, opaque, as Breeze's are.
         "solid/widgets/panel-background": panel(solid=True),
         "solid/dialogs/background": dialog(op=1.0),
-        "solid/widgets/background": dialog(cut=12, fill=CARD, op=1.0, shadow=16, accent_w=2),
+        "solid/widgets/background": dialog(cut=12, fill=CARD, op=1.0, accent_w=2),
         "solid/widgets/tooltip": tooltip(solid=True),
         # The see-through ones Plasma picks while blur and contrast run.
         "translucent/widgets/panel-background": panel(),
         "translucent/dialogs/background": dialog(),
-        "translucent/widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.50), shadow=16, accent_w=2),
+        "translucent/widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.50), accent_w=2),
         "translucent/widgets/tooltip": tooltip(),
         "dialogs/background": dialog(),
-        "widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.50), shadow=16, accent_w=2),
-        "widgets/translucentbackground": dialog(cut=12, fill=CARD, op=glass(0.72, 0.28), shadow=16, accent_w=2),
+        "widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.50), accent_w=2),
+        "widgets/translucentbackground": dialog(cut=12, fill=CARD, op=glass(0.72, 0.28), accent_w=2),
         "widgets/tooltip": tooltip(),
         "widgets/tasks": tasks(),
         "widgets/button": button(),
@@ -295,7 +294,7 @@ if __name__ == "__main__":
     json.dump({
         "KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Category": "",
                     "Description": "Near-black, #990045 magenta and rainbow accents, chamfered corners",
-                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.5"},
+                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.6"},
         "X-Plasma-API": "5.0",
     }, open(out + "/metadata.json", "w"), indent=2)
     open(out + "/plasmarc", "w").write(
