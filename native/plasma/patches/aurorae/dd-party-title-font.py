@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DeskDroid: DD Party's window titles in Orbitron, 7 pt bold, as on desktops.
+"""DeskDroid: DD Party's window titles in Orbitron, 9 pt, as on desktops.
 KWin here has no KDE platform theme, so Aurorae's title font (options.titleFont,
 Qt's default font) never follows kdeglobals' activeFont: with a DD Party
 theme (DDParty, DDPartyGlass) the caption asks for Orbitron by name instead
@@ -13,6 +13,6 @@ s = open(p).read()
 a = "        font: options.titleFont\n"
 assert s.count(a) == 1, a
 s = s.replace(a, '        font: auroraeTheme.themeName.indexOf("DDParty") === 0\n'
-                 '            ? Qt.font({ family: "Orbitron", pointSize: 7, weight: Font.Bold })\n'
+                 '            ? Qt.font({ family: "Orbitron", pointSize: 9, weight: Font.Normal })\n'
                  '            : options.titleFont\n')
 open(p, "w").write(s)
