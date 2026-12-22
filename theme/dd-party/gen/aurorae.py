@@ -7,6 +7,7 @@ from ninepatch import Frame, chamfer_poly, hint, svg, fmt
 P, PT, PB = 20, 14, 26       # shadow padding: sides, top, bottom
 CUT = 12                     # top-left chamfer
 TITLE = 29                   # TitleEdgeTop + TitleHeight + TitleEdgeBottom
+# (the title text is centred in TitleHeight, the whole bar under the rainbow line)
 # Title bar buttons, Windows 7 style: wide and short, side by side with no
 # gaps, hanging from just under the rainbow line; close is the widest. The
 # group keeps DD Party's chamfers: minimize's bottom-left corner and close's
@@ -155,16 +156,16 @@ BorderLeft=1
 BorderRight=1
 BorderBottom=1
 TitleEdgeTop=3
-TitleEdgeBottom=4
+TitleEdgeBottom=0
 TitleEdgeLeft=12
 TitleEdgeRight=8
 TitleEdgeTopMaximized=3
-TitleEdgeBottomMaximized=4
+TitleEdgeBottomMaximized=0
 TitleEdgeLeftMaximized=10
 TitleEdgeRightMaximized=6
 TitleBorderLeft=8
 TitleBorderRight=10
-TitleHeight=22
+TitleHeight=26
 ButtonWidth=28
 ButtonWidthMinimize=%d
 ButtonWidthMaximizeRestore=%d
@@ -198,8 +199,8 @@ if __name__ == "__main__":
     open(out + f"/{CAMEL}rc", "w").write(RC)
     open(out + "/metadata.desktop", "w").write(
         f"[Desktop Entry]\nName={NAME}\nComment=Chamfered, rainbow-lit title bars from DeskDroid\n"
-        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.2\n"
+        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.3\n"
         "X-KDE-PluginInfo-License=GPL-2.0-or-later\nX-Plasma-API=declarativeappletscript\n")
     json.dump({"KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Description": "Chamfered, rainbow-lit title bars from DeskDroid",
-                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.2"},
+                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.3"},
                "X-Plasma-API": "declarativeappletscript"}, open(out + "/metadata.json", "w"), indent=2)

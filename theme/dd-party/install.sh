@@ -84,7 +84,7 @@ if [ $APPLY = 1 ]; then
     "$KW" --file kdeglobals --group General --key menuFont "Chakra Petch,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
     "$KW" --file kdeglobals --group General --key toolBarFont "Chakra Petch,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
     "$KW" --file kdeglobals --group General --key smallestReadableFont "Chakra Petch,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
-    "$KW" --file kdeglobals --group WM --key activeFont "Orbitron,9,-1,5,700,0,0,0,0,0,0,0,0,0,0,1"
+    "$KW" --file kdeglobals --group WM --key activeFont "Orbitron,7,-1,5,700,0,0,0,0,0,0,0,0,0,0,1"
   fi
   "$KW" --file konsolerc --group "Desktop Entry" --key DefaultProfile $V.profile
   # Kate/KWrite editor colours
