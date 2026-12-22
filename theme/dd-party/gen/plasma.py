@@ -82,10 +82,10 @@ def dialog(rainbow=True, cut=14, fill=HEADER, op=glass(0.97, 0.40), border=BORDE
     return s.svg()
 
 
-def tooltip():
+def tooltip(solid=False):
     s = Sheet()
     f = Frame((10, 10, 10, 10), cuts=(8, 0, 8, 0))
-    f.bordered(BUTTON, MAGENTA_TEXT, 1, fill_opacity=glass(0.98, 0.60), border_opacity=0.9)
+    f.bordered(BUTTON, MAGENTA_TEXT, 1, fill_opacity=1.0 if solid else glass(0.98, 0.60), border_opacity=0.9)
     s.frame("", f, hints=margins(7, 9, 7, 9))
     s.shadow("shadow", 14, 0.5)
     return s.svg()
@@ -234,15 +234,24 @@ if __name__ == "__main__":
     if os.path.exists(out):
         shutil.rmtree(out)
     os.makedirs(out + "/widgets"); os.makedirs(out + "/dialogs")
-    os.makedirs(out + "/solid/widgets"); os.makedirs(out + "/solid/dialogs")
+    # As Breeze lays them out: translucent/ (used while KWin's background
+    # contrast runs, so with blur), solid/ (an opaque panel and its popups),
+    # and the plain files otherwise.
+    for d in ("solid", "translucent"):
+        os.makedirs(f"{out}/{d}/widgets"); os.makedirs(f"{out}/{d}/dialogs")
     w = {
         "widgets/panel-background": panel(),
-        # Plasma's solid backgrounds (without them Breeze's plain ones showed):
-        # the panel opaque in DD Party's colours; popups stay see-through, as
-        # Plasma makes a panel's popups solid whenever the panel is.
+        # Plasma's solid backgrounds (without them Breeze's plain ones
+        # showed): DD Party's own, opaque, as Breeze's are.
         "solid/widgets/panel-background": panel(solid=True),
-        "solid/dialogs/background": dialog(),
-        "solid/widgets/tooltip": tooltip(),
+        "solid/dialogs/background": dialog(op=1.0),
+        "solid/widgets/background": dialog(cut=12, fill=CARD, op=1.0, shadow=16, accent_w=2),
+        "solid/widgets/tooltip": tooltip(solid=True),
+        # The see-through ones Plasma picks while blur and contrast run.
+        "translucent/widgets/panel-background": panel(),
+        "translucent/dialogs/background": dialog(),
+        "translucent/widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.38), shadow=16, accent_w=2),
+        "translucent/widgets/tooltip": tooltip(),
         "dialogs/background": dialog(),
         "widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.38), shadow=16, accent_w=2),
         "widgets/translucentbackground": dialog(cut=12, fill=CARD, op=glass(0.72, 0.28), shadow=16, accent_w=2),
@@ -268,12 +277,12 @@ if __name__ == "__main__":
     json.dump({
         "KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Category": "",
                     "Description": "Near-black, #990045 magenta and rainbow accents, chamfered corners",
-                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.2"},
+                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.3"},
         "X-Plasma-API": "5.0",
     }, open(out + "/metadata.json", "w"), indent=2)
     open(out + "/plasmarc", "w").write(
         ("[ContrastEffect]\nenabled=true\ncontrast=0.3\nintensity=1.0\nsaturation=1.6\n\n" if not GLASS else
-         # Glass: no contrast effect (it darkened what's behind to near black,
-         # so moving content behind the panel and popups barely showed).
-         "[ContrastEffect]\nenabled=false\n\n") +
+         # Glass: Breeze's contrast settings (no darkening; 1.5's intensity
+         # 0.45 turned what's behind near black).
+         "[ContrastEffect]\nenabled=true\ncontrast=0.2\nsaturation=10\n\n") +
         "[AdaptiveTransparency]\nenabled=%s\n\n" % ("false" if os.environ.get("DDP_NATIVE") == "1" else "true") + "[BlurBehindEffect]\nenabled=true\n")

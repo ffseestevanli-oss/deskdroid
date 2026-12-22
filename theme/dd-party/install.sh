@@ -51,6 +51,9 @@ rm -rf "$DATA/plasma/desktoptheme/dd-party" "$DATA/plasma/look-and-feel/org.desk
        "$DATA/aurorae/themes/DDParty" "$DATA/wallpapers/DDParty" "$DATA/konsole/DDParty.colorscheme" \
        "$DATA/konsole/DDParty.profile" "$KV/DDParty"
 put "$HERE/org.kde.syntax-highlighting/themes/dd-party.theme" "$DATA/org.kde.syntax-highlighting/themes"
+# Plasma's caches of the old theme's pictures, so the new ones show.
+rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}"/plasma_theme_dd-party*.kcache "${XDG_CACHE_HOME:-$HOME/.cache}"/plasma-svgelements* \
+       "${XDG_CACHE_HOME:-$HOME/.cache}"/ksvg-elements* "${XDG_CACHE_HOME:-$HOME/.cache}"/plasma_theme_default.kcache 2>/dev/null || true
 mkdir -p "$FONTDIR"; cp "$HERE"/fonts/DDParty/* "$FONTDIR/"
 command -v fc-cache >/dev/null && fc-cache -f "$FONTDIR" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$DATA/icons/DD-Party" >/dev/null 2>&1 || true
