@@ -19,6 +19,17 @@ class Sheet:
         self.w = max(self.w, x + 4)
         self.y += f.H + 6
 
+    def mask(self, prefix, f):
+        """The frame's shape, which KWin blurs behind (KSvg's mask-*). Without
+        it the shape is taken from every pixel with any alpha, and the
+        pieces' near-invisible fillers made that square at the cut corners."""
+        if not GLASS:
+            return
+        m = Frame((f.L, f.T, f.R, f.B), cuts=f.cuts, center=f.C, inset=f.inset)
+        m.add(m.outline(), "#000000")
+        self.raw(m.render("mask-" + prefix if prefix else "mask", 0, self.y)
+                 .replace('fill-opacity="0.004"', 'fill-opacity="0"'), m.H, m.W)
+
     def shadow(self, prefix, size, alpha=0.55, color="#000000"):
         body, W = shadow_pieces(prefix, size, 0, self.y, color=color, alpha=alpha)
         self.parts.append(body)
@@ -55,7 +66,7 @@ def panel(solid=False):
     s = Sheet()
     for loc, accent in [("", "top"), ("south", "top"), ("north", "bottom"), ("west", "right"), ("east", "left")]:
         f = Frame((12, 12, 12, 12), cuts=(10, 0, 10, 0))
-        f.bordered(HEADER, BORDER, 1, fill_opacity=1.0 if solid else glass(0.93, 0.30))
+        f.bordered(HEADER, BORDER, 1, fill_opacity=1.0 if solid else glass(0.93, 0.45), clear=GLASS)
         if GLASS:
             # Tinted like the focused title bar (the accent colour with ACCENT),
             # as Aero tints its taskbar.
@@ -63,6 +74,7 @@ def panel(solid=False):
         f.band(accent, 2, "rainbow-h" if accent in ("top", "bottom") else "rainbow-v")
         prefix = loc
         s.frame(prefix, f)
+        s.mask(prefix, f)
         x = f.W + 4
         for k, v in margins(6).items():
             s.parts.append(hint((f"{loc}-{k}" if loc else k), x, s.y - f.H - 6, *v))
@@ -71,13 +83,14 @@ def panel(solid=False):
     return s.svg()
 
 
-def dialog(rainbow=True, cut=14, fill=HEADER, op=glass(0.97, 0.40), border=BORDER, shadow=24, margin=10, accent_w=3):
+def dialog(rainbow=True, cut=14, fill=HEADER, op=glass(0.97, 0.55), border=BORDER, shadow=24, margin=10, accent_w=3):
     s = Sheet()
     f = Frame((16, 16, 16, 16), cuts=(cut, 0, cut, 0))
-    f.bordered(fill, border, 1, fill_opacity=op)
+    f.bordered(fill, border, 1, fill_opacity=op, clear=GLASS)
     if rainbow:
         f.band("top", accent_w, "rainbow-h")
     s.frame("", f, hints=margins(margin))
+    s.mask("", f)
     s.shadow("shadow", shadow, 0.55)
     return s.svg()
 
@@ -85,8 +98,9 @@ def dialog(rainbow=True, cut=14, fill=HEADER, op=glass(0.97, 0.40), border=BORDE
 def tooltip(solid=False):
     s = Sheet()
     f = Frame((10, 10, 10, 10), cuts=(8, 0, 8, 0))
-    f.bordered(BUTTON, MAGENTA_TEXT, 1, fill_opacity=1.0 if solid else glass(0.98, 0.60), border_opacity=0.9)
+    f.bordered(BUTTON, MAGENTA_TEXT, 1, fill_opacity=1.0 if solid else glass(0.98, 0.60), border_opacity=0.9, clear=GLASS)
     s.frame("", f, hints=margins(7, 9, 7, 9))
+    s.mask("", f)
     s.shadow("shadow", 14, 0.5)
     return s.svg()
 
@@ -250,10 +264,10 @@ if __name__ == "__main__":
         # The see-through ones Plasma picks while blur and contrast run.
         "translucent/widgets/panel-background": panel(),
         "translucent/dialogs/background": dialog(),
-        "translucent/widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.38), shadow=16, accent_w=2),
+        "translucent/widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.50), shadow=16, accent_w=2),
         "translucent/widgets/tooltip": tooltip(),
         "dialogs/background": dialog(),
-        "widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.38), shadow=16, accent_w=2),
+        "widgets/background": dialog(cut=12, fill=CARD, op=glass(0.94, 0.50), shadow=16, accent_w=2),
         "widgets/translucentbackground": dialog(cut=12, fill=CARD, op=glass(0.72, 0.28), shadow=16, accent_w=2),
         "widgets/tooltip": tooltip(),
         "widgets/tasks": tasks(),
@@ -277,12 +291,11 @@ if __name__ == "__main__":
     json.dump({
         "KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Category": "",
                     "Description": "Near-black, #990045 magenta and rainbow accents, chamfered corners",
-                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.3"},
+                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.4"},
         "X-Plasma-API": "5.0",
     }, open(out + "/metadata.json", "w"), indent=2)
     open(out + "/plasmarc", "w").write(
         ("[ContrastEffect]\nenabled=true\ncontrast=0.3\nintensity=1.0\nsaturation=1.6\n\n" if not GLASS else
-         # Glass: Breeze's contrast settings (no darkening; 1.5's intensity
-         # 0.45 turned what's behind near black).
-         "[ContrastEffect]\nenabled=true\ncontrast=0.2\nsaturation=10\n\n") +
+         # Glass: no contrast effect, as in Plasma 6.8's Breeze.
+         "[ContrastEffect]\nenabled=false\n\n") +
         "[AdaptiveTransparency]\nenabled=%s\n\n" % ("false" if os.environ.get("DDP_NATIVE") == "1" else "true") + "[BlurBehindEffect]\nenabled=true\n")

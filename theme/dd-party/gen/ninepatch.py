@@ -85,8 +85,13 @@ class Frame:
     def solid(self, color, opacity=1.0):
         return self.add(self.outline(), color, opacity)
 
-    def bordered(self, fill, border, bw=1.0, fill_opacity=1.0, border_opacity=1.0):
-        if border:
+    def bordered(self, fill, border, bw=1.0, fill_opacity=1.0, border_opacity=1.0, clear=False):
+        """clear: draw the border as a ring only, so a see-through fill shows
+        what's behind the frame. Otherwise the border's colour covers the
+        whole shape under the fill, which makes the frame opaque."""
+        if border and clear:
+            self.ring(border, bw, border_opacity)
+        elif border:
             self.add(self.outline(), border, border_opacity)
         if fill:
             self.add(self.outline(bw if border else 0), fill, fill_opacity)
