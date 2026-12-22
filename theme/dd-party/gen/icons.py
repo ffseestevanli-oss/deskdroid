@@ -121,6 +121,18 @@ def start_icon():
     return doc(s)
 
 
+def start_symbolic():
+    """The menu button's symbolic form, one colour (KDE's text colour): the
+    tile with its three lines cut out, and the rainbow strip as a band under
+    it. Start7's orb and other panels draw symbolic icons as a mask, which
+    turned the full-colour tile into a plain white square."""
+    holes = "".join(f"M17 {y} H47 V{y + 5} H17 Z" for y in (15.5, 26.5, 37.5))
+    s = (f'<style type="text/css" id="current-color-scheme">.ColorScheme-Text{{color:{TEXT};}}</style>'
+         f'<path class="ColorScheme-Text" fill="currentColor" fill-rule="evenodd" d="M4 14 L14 4 H60 V47 H4 Z {holes}"/>'
+         '<path class="ColorScheme-Text" fill="currentColor" d="M4 51 H60 V52 L52 60 H4 Z"/>')
+    return doc(s)
+
+
 def logo(png_path):
     b64 = base64.b64encode(open(png_path, "rb").read()).decode()
     return ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">'
@@ -380,6 +392,9 @@ if __name__ == "__main__":
             name = f[:-4]
             if f.endswith(".svg") and not name.endswith("-symbolic") and not os.path.lexists(f"{d}/{name}-symbolic.svg"):
                 alias(f, f"{d}/{name}-symbolic.svg")
+    for n in ("apps/start-here-kde-symbolic", "apps/start-here-symbolic", "apps/start-here-kde-plasma-symbolic",
+              "places/start-here-kde-symbolic"):
+        open(f"{out}/scalable/{n}.svg", "w").write(start_symbolic())
     dirs = ["scalable/apps", "scalable/places", "scalable/mimetypes", "scalable/devices"]
     ctx = {"apps": "Applications", "places": "Places", "mimetypes": "MimeTypes", "devices": "Devices"}
     idx = ["[Icon Theme]", "Name=DD Party", "Comment=DeskDroid's party look: chamfered, rainbow-coded icons. Everything else comes from Breeze Dark.",
