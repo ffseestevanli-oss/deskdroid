@@ -1193,7 +1193,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             // KWin remembers each screen's scale; the app sets it at every start.
             File(filesDir, "config/kwinoutputconfig.json").delete()
             val runtime = File(cacheDir, "runtime").apply { mkdirs(); setReadable(true, true); setWritable(true, true); setExecutable(true, true) }
-            val fonts = File(data, "fonts.conf").apply { writeText(fontsConf()) }
+            val fonts = File(data, "fonts.conf").apply { writeText(fontsConf(data)) }
             val config = File(filesDir, "config").apply { mkdirs() }
             // Breeze cursors (shipped in KWin's data) unless the user picked others.
             File(config, "kcminputrc").takeUnless { it.exists() }
@@ -1865,7 +1865,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      * Konsole spread every character over the widest one's cell.
      * ~/.local/share/fonts takes fonts the user adds.
      */
-    private fun fontsConf(): String {
+    private fun fontsConf(data: File): String {
         val mono = monospaceFont()
         fun alias(families: List<String>, prefer: List<String>) = families.joinToString("") { f ->
             "  <alias binding=\"same\"><family>$f</family><prefer>" +
@@ -1873,6 +1873,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }
         return "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<fontconfig>\n" +
             "  <dir>/system/fonts</dir>\n  <dir>${File(filesDir, ".local/share/fonts").path}</dir>\n" +
+            // The desktop's own fonts (DD Party's Orbitron, for window titles).
+            "  <dir>${File(data, "share/fonts").path}</dir>\n" +
             "  <cachedir>${File(cacheDir, "fontconfig").path}</cachedir>\n" +
             alias(listOf("monospace", "Monospace", "Hack", "DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", "Courier", "Courier New"),
                 listOf(mono, "Droid Sans Mono", "Cutive Mono")) +

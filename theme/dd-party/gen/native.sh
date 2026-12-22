@@ -58,6 +58,10 @@ cp -a "$TMP/plasma/desktoptheme/dd-party-glass" "$DEST/plasma/desktoptheme/"
 cp -a "$TMP/plasma/look-and-feel/org.deskdroid.ddparty.glass" "$DEST/plasma/look-and-feel/"
 cp -a "$TMP/aurorae/themes/DDPartyGlass" "$DEST/aurorae/themes/"
 wallpaper DDPartyGlass "$IMAGES/DDPartyGlass"
+# Orbitron for window titles (Aurorae asks for it by name: build-deps.sh's
+# patches/aurorae/dd-party-title-font.py), with its licence.
+mkdir -p "$DEST/fonts"
+cp ../assets/fonts/Orbitron.ttf ../assets/fonts/Orbitron-OFL.txt "$DEST/fonts/"
 
 S="$STORE/share"
 mkdir -p "$S/plasma/desktoptheme" "$S/plasma/look-and-feel" "$S/aurorae/themes" "$S/wallpapers"

@@ -762,6 +762,8 @@ build_aurorae() {
   # The first window after Plasma starts: its title bar's SVGs load again
   # once things are up (patches/aurorae/reload-first-svgs.py).
   python3 "$HERE/patches/aurorae/reload-first-svgs.py" "$s"
+  # DD Party's window titles in Orbitron (patches/aurorae/dd-party-title-font.py).
+  python3 "$HERE/patches/aurorae/dd-party-title-font.py" "$s"
   unandroid "$s"
   kde_cmake "$s"
   test -e "$PREFIX/plugins/org.kde.kdecoration3/org.kde.kwin.aurorae.so"
