@@ -259,10 +259,12 @@ if __name__ == "__main__":
     json.dump({
         "KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Category": "",
                     "Description": "Near-black, #990045 magenta and rainbow accents, chamfered corners",
-                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5"},
+                    "Id": SLUG, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.1"},
         "X-Plasma-API": "5.0",
     }, open(out + "/metadata.json", "w"), indent=2)
     open(out + "/plasmarc", "w").write(
         ("[ContrastEffect]\nenabled=true\ncontrast=0.3\nintensity=1.0\nsaturation=1.6\n\n" if not GLASS else
-         "[ContrastEffect]\nenabled=true\ncontrast=0.3\nintensity=0.45\nsaturation=2.4\n\n") +
+         # Glass: no contrast effect (it darkened what's behind to near black,
+         # so moving content behind the panel and popups barely showed).
+         "[ContrastEffect]\nenabled=false\n\n") +
         "[AdaptiveTransparency]\nenabled=false\n\n[BlurBehindEffect]\nenabled=true\n")

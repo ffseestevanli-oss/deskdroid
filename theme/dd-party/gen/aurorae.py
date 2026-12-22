@@ -219,8 +219,8 @@ if __name__ == "__main__":
     open(out + f"/{CAMEL}rc", "w").write(RC)
     open(out + "/metadata.desktop", "w").write(
         f"[Desktop Entry]\nName={NAME}\nComment=Chamfered, rainbow-lit title bars from DeskDroid\n"
-        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.5\n"
+        f"X-KDE-PluginInfo-Author=DeskDroid\nX-KDE-PluginInfo-Name={CAMEL}\nX-KDE-PluginInfo-Version=1.5.1\n"
         "X-KDE-PluginInfo-License=GPL-2.0-or-later\nX-Plasma-API=declarativeappletscript\n")
     json.dump({"KPlugin": {"Authors": [{"Name": "DeskDroid"}], "Description": "Chamfered, rainbow-lit title bars from DeskDroid",
-                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5"},
+                           "Id": CAMEL, "License": "GPL-2.0-or-later", "Name": NAME, "Version": "1.5.1"},
                "X-Plasma-API": "declarativeappletscript"}, open(out + "/metadata.json", "w"), indent=2)
