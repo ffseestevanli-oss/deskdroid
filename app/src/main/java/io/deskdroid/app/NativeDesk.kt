@@ -1312,6 +1312,17 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     put("KDE_DEBUG", "1")
                     put("QT_LOGGING_RULES", "js=true;kde.plasma.activitiesstats=false;qt.sql.qsqldatabase=false") // no KCrash handler: our own prints where a crash happened
                     put("KWIN_FORCE_OWN_QPA", "1") // KWin only takes its own Qt platform plugin when the program is named kwin_wayland; ours is app_process
+                    // KDE's colours, fonts and icons in KWin, as in a Plasma session
+                    // (where KWin takes the "kde" platform theme): window borders
+                    // (Aurorae, Kirigami) then follow the colour scheme and its
+                    // accent colour (DD Party's title bar tint). plasma-integration
+                    // leaves its Wayland-client part out of KWin by itself. A file
+                    // named kwin-no-kde-theme (or android-style) in the app's files
+                    // folder turns it off.
+                    if (!File(filesDir, "kwin-no-kde-theme").exists() && !File(filesDir, "android-style").exists()) {
+                        put("QT_QPA_PLATFORMTHEME", "kde")
+                        put("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+                    }
                     xwayland?.let { put("KWIN_XWAYLAND", it.path) }
                     ddmaskHostEnv(this)
                 }

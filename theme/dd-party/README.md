@@ -82,8 +82,8 @@ DD Party Glass is DeskDroid's look. The native desktop has no Kvantum,
 so apps there are Breeze in DD Party's colours; window borders are DD
 Party's Aurorae theme (Aurorae is built for Android in build-deps.sh, and
 KWin keeps Breeze in a build without it). The Plasma style, icons, colours,
-editor and terminal colours are the same. The accent colour isn't followed
-there: DeskDroid's KWin has no KDE colour settings, so its files keep #990045.
+editor and terminal colours are the same. The accent colour is followed there
+too: DeskDroid starts KWin with KDE's platform theme, as a Plasma session does.
 NativeDesk.kt sets it for new users and, once, for users still on the old
 Breeze Dark default.
 

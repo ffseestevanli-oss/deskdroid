@@ -71,9 +71,9 @@ LNF_ID = "org.deskdroid.ddparty.glass" if GLASS else "org.deskdroid.ddparty"
 
 # Follow the desktop's accent colour (System Settings > Colours > Accent
 # colour) in the window borders and Plasma style: the magenta fills are drawn
-# in KDE's Highlight colour, which is #990045 until an accent is picked. Not on
-# DeskDroid (DDP_NATIVE), whose KWin has no KDE colour settings to follow.
-ACCENT = GLASS and _os.environ.get("DDP_NATIVE") != "1"
+# in KDE's Highlight colour, which is #990045 until an accent is picked. On
+# DeskDroid too: its KWin runs with KDE's platform theme (NativeDesk.kt).
+ACCENT = GLASS
 
 
 def glass(flat, see_through):
