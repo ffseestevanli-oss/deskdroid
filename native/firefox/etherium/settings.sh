@@ -3,7 +3,8 @@
 # its folder (<dir>): the policies (policies.json) in distribution/, and the
 # preferences (prefs.js) as an AutoConfig file that Firefox reads after its
 # own defaults, so they win over them as they do when built in. AutoConfig
-# also loads DD Party's style sheets (theme.js, chrome/), DeskDroid's look.
+# also loads DD Party's style sheets (theme.js, chrome/) and browser theme
+# (theme/), DeskDroid's look.
 #
 #   settings.sh <dir> <the browser's folder on the phone>
 #
@@ -23,3 +24,5 @@ printf '%s\n' '// Etherium (DeskDroid): reads etherium.cfg, its preferences.' \
   sed 's/^pref(/defaultPref(/' "$HERE/prefs.js"
   cat "$HERE/theme.js"; } > "$dir/etherium.cfg"
 cp "$HERE"/chrome/*.css "$dir/etherium-chrome/"
+# The DD Party browser theme, which theme.js installs as a built-in add-on.
+rm -rf "$dir/etherium-theme" && cp -r "$HERE/theme" "$dir/etherium-theme"

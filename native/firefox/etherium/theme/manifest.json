@@ -1,0 +1,71 @@
+{
+  "manifest_version": 2,
+  "name": "DD Party",
+  "version": "1.0",
+  "description": "DeskDroid's DD Party look: near-black, #990045 magenta and a rainbow strip.",
+  "icons": {
+    "128": "images/icon.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "dd-party-theme@deskdroid.io",
+      "strict_min_version": "115.0"
+    }
+  },
+  "theme": {
+    "images": {
+      "theme_frame": "images/rainbow.png"
+    },
+    "properties": {
+      "additional_backgrounds_alignment": [
+        "left top"
+      ],
+      "additional_backgrounds_tiling": [
+        "no-repeat"
+      ],
+      "color_scheme": "dark",
+      "content_color_scheme": "dark"
+    },
+    "colors": {
+      "frame": "#0C0C16",
+      "frame_inactive": "#07070D",
+      "tab_background_text": "#A6A6C0",
+      "tab_selected": "#12121E",
+      "tab_text": "#F2F2F7",
+      "tab_line": "#FF4D94",
+      "tab_loading": "#FF4D94",
+      "tab_background_separator": "#2A2A3D",
+      "toolbar": "#12121E",
+      "toolbar_text": "#F2F2F7",
+      "toolbar_top_separator": "#2A2A3D",
+      "toolbar_bottom_separator": "#2A2A3D",
+      "toolbar_vertical_separator": "#2A2A3D",
+      "toolbar_field": "#07070D",
+      "toolbar_field_text": "#F2F2F7",
+      "toolbar_field_border": "#2A2A3D",
+      "toolbar_field_focus": "#07070D",
+      "toolbar_field_text_focus": "#F2F2F7",
+      "toolbar_field_border_focus": "#FF4D94",
+      "toolbar_field_highlight": "#990045",
+      "toolbar_field_highlight_text": "#FFFFFF",
+      "button_background_hover": "#1A0F22",
+      "button_background_active": "#990045",
+      "icons": "#C9C9DC",
+      "icons_attention": "#FF4D94",
+      "popup": "#10101B",
+      "popup_text": "#F2F2F7",
+      "popup_border": "#2A2A3D",
+      "popup_highlight": "#990045",
+      "popup_highlight_text": "#FFFFFF",
+      "sidebar": "#0C0C16",
+      "sidebar_text": "#F2F2F7",
+      "sidebar_border": "#2A2A3D",
+      "sidebar_highlight": "#990045",
+      "sidebar_highlight_text": "#FFFFFF",
+      "ntp_background": "#07070D",
+      "ntp_text": "#F2F2F7",
+      "ntp_card_background": "#12121E",
+      "bookmark_text": "#F2F2F7"
+    }
+  }
+}

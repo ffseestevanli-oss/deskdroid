@@ -228,3 +228,9 @@ pref("gfx.webgpu.ignore-blocklist", true);
 pref("browser.theme.toolbar-theme", 0);
 pref("browser.theme.content-theme", 0);
 pref("layout.css.prefers-color-scheme.content-override", 0);
+// ---- Etherium (DeskDroid): KWin's title bar --------------------------------
+// The window gets the desktop's own title bar (DD Party Glass: rainbow line,
+// Windows 7 style buttons), as every other program has, instead of Firefox
+// drawing its tabs and buttons in it. Customize Toolbar › Title Bar turns
+// tabs in the title bar back on.
+pref("browser.tabs.inTitlebar", 0);
