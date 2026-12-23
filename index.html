@@ -365,13 +365,13 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:20px;justify-content:space-between;
             <th>DeskDroid</th>
             <td>Plasma is Android code: KWin, plasmashell and KDE apps built with the NDK against Android's libc, drawing with the phone's own GPU driver</td>
             <td>Flatpaks and glibc programs as guests through ddmask; x86-64 through Box64 and FEX</td>
-            <td>In Kickoff and the app drawer, next to Linux apps</td>
+            <td>Listed in Kickoff and the app drawer; they open on the phone's own screen</td>
             <td>Yes, as your daily home screen</td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p class="cmp-note">DeskDroid is an ordinary app: no unlocked bootloader, no root and no system changes. Uninstall it and your phone is exactly as it was.</p>
+    <p class="cmp-note">Emulation is the exception, not the foundation: the desktop and ARM64 apps run natively, and Box64 and FEX step in only for x86 programs. DeskDroid is an ordinary app: no unlocked bootloader, no root and no system changes. Uninstall it and your phone is exactly as it was.</p>
   </div>
 </section>
 
@@ -477,7 +477,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:20px;justify-content:space-between;
         <div class="dev tablet"><i></i></div>
         <span class="tag">On a tablet</span>
         <h3>A big screen deserves a real desktop</h3>
-        <p>A tablet's screen has room for side-by-side windows, a taskbar and a full app menu. Snap on a keyboard cover and it's a Linux laptop that still runs your Android apps.</p>
+        <p>A tablet's screen has room for side-by-side windows, a taskbar and a full app menu. Snap on a keyboard cover and it's a Linux laptop.</p>
       </div>
       <div class="screen" style="--accent:var(--g)">
         <div class="dev monitor"><i></i></div>
@@ -490,7 +490,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:20px;justify-content:space-between;
       <img src="img/logo.png" alt="">
       <div>
         <h3>Make it your home screen</h3>
-        <p>DeskDroid can replace your launcher. Press Home and you land on your Plasma desktop, with your Android apps in the Kickoff menu sorted by kind, ready to open next to your Linux apps.</p>
+        <p>DeskDroid can replace your launcher. Press Home and you land on your Plasma desktop, with your Android apps in the Kickoff menu sorted by kind. They open on the phone's screen as usual, so the desktop stays a desktop.</p>
       </div>
     </div>
   </div>
@@ -570,12 +570,12 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:20px;justify-content:space-between;
     <div class="text">
       <span class="eyebrow">At your desk</span>
       <h2 style="font-size:clamp(28px,3.8vw,44px);font-weight:800;margin:8px 0 14px">Plug in a monitor. Get a PC.</h2>
-      <p style="color:var(--muted);font-size:18px">Use DeskDroid on the phone screen, or connect a display and peripherals and work like you would on a laptop. Your Android apps come along too.</p>
+      <p style="color:var(--muted);font-size:18px">Use DeskDroid on the phone screen, or connect a display and peripherals and work like you would on a laptop. The desktop takes the monitor, and your Android apps stay on the phone in your hand.</p>
       <ul class="list">
         <li><b>External monitors</b> with their own scale. The desktop takes over the screen instead of Android's desktop mode.</li>
         <li><b>Your phone becomes the touchpad</b>, with edge swipes, a menu button and a screen that goes dark when idle.</li>
         <li><b>Keyboard and mouse</b>, or real touch with a corner-swipe navbar. Gboard and SwiftKey swipe typing work in desktop text fields.</li>
-        <li><b>Android apps in Kickoff</b>, sorted by kind, and files open in Android apps through Open With.</li>
+        <li><b>Android apps in Kickoff</b>, sorted by kind. They open on the phone's own screen, and Open With can hand a desktop file to one.</li>
         <li><b>Android widgets on the desktop</b>, plus a shared clipboard and media keys.</li>
         <li><b>Power profiles</b> from the battery icon or the DD Menu: Power Save, Balanced and Performance set the frame rate, the CPU cores and a per-app CPU cap. With the screen off, the desktop winds down by itself while your music keeps playing.</li>
       </ul>
@@ -760,7 +760,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:20px;justify-content:space-between;
     <div class="sec-head">
       <span class="eyebrow">Fork it</span>
       <h2>Make it <span class="grad">your</span> pocket computer.</h2>
-      <p>DeskDroid started with one person wanting a real computer that fits in a pocket. If you want one too, take it and make it yours. Forks are welcome, whether you send changes back or not. It's GPL-3.0, and everything is built from source.</p>
+      <p>DeskDroid is for everyone who's ever wanted a real computer in their pocket, without leaning on emulation to get there. It started with one person wanting exactly that. If you want one too, take it and make it yours. Forks are welcome, whether you send changes back or not. It's GPL-3.0, and everything is built from source.</p>
     </div>
     <div class="cols2">
       <div class="panel" style="--accent:var(--y)">
@@ -800,7 +800,7 @@ tools/cloud-build.sh</pre>
 
 <section style="padding-top:0;text-align:center">
   <div class="wrap">
-    <h2 style="font-size:clamp(28px,4vw,46px);font-weight:800">Carry your computer with you.</h2>
+    <h2 style="font-size:clamp(28px,4vw,46px);font-weight:800">For everyone who's ever wanted<br>a computer in their pocket.</h2>
     <p style="color:var(--muted);font-size:18px;margin:14px auto 28px;max-width:560px">DeskDroid is in beta: it's a daily driver, with a few rough edges. Try it, break it, and tell us what you find.</p>
     <div class="cta" style="justify-content:center">
       <a class="btn" href="https://github.com/ffseestevanli-oss/deskdroid/releases/latest">Download the beta</a>
