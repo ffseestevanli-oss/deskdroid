@@ -1,4 +1,10 @@
-# Native Plasma (experiment)
+# Native Plasma
+
+> **Status:** this is the design log from when native Plasma was an experiment
+> next to the old proot desktop. The experiment became DeskDroid: the native
+> desktop replaced proot + Debian + Termux:X11 entirely, and Linux apps now run
+> through ddmask (see `native/ddmask/`), not proot. Mentions below of "the
+> current desktop" and of bridging proot apps describe that time.
 
 Goal: run KDE Plasma as Android code, the way GDroid runs Garry's Mod: built
 with the NDK against Android's libc, drawing with the phone's own GPU driver.
