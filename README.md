@@ -53,8 +53,8 @@ Light enough to be a daily home launcher. With the screen off, the compositor dr
 - **Flathub inside Agora:** browse Flathub by category and install with `flatpak`. ARM64 apps run natively; x86-64 apps run through FEX. LibreOffice, Inkscape, Kdenlive, Audacity, Haruna and EasyEffects run on the phone (screenshots on the website), and 30+ apps are packaged in all, some still waiting for their first run on a phone.
 - **Etherium**, DeskDroid's browser: Firefox rebuilt with telemetry, studies and Mozilla accounts turned off and uBlock Origin included, installed from Agora.
 
-**Two flavors, one app**
-The first start asks you to pick a look, and Settings › Style changes it later. It styles the phone app and the desktop together.
+**Two design languages, one app**
+Party and Sober are both built into the same app; there is no separate Sober download. The first start asks you to pick one, and Settings › Style changes it later. It styles the phone app and the desktop together.
 - **DeskDroid Party:** DD Party Glass, DeskDroid's own look: near-black surfaces, #990045 magenta, rainbow accents, chamfered corners, blur and its own icon set. It covers Plasma, window decorations, Qt and GTK apps, the splash screen and Etherium. It also works as a theme on any Plasma 6 desktop ([theme/dd-party](theme/dd-party/README.md)).
 - **DeskDroid Sober:** Sober Glass, the same glass and chamfers in Graphite greys with one steel-blue accent and no rainbow.
 
@@ -70,7 +70,7 @@ Breeze and the other Plasma themes remain in System Settings.
 ## Install
 
 1. Download the newest APK from the [latest release](https://github.com/ffseestevanli-oss/deskdroid/releases/latest) on your phone, and allow installing it when Android asks.
-2. Open DeskDroid and pick your flavor. The first start sets the desktop up.
+2. Open DeskDroid and pick your look, Party or Sober (both are built in). The first start sets the desktop up.
 3. Optional: make DeskDroid your home app in Android's default apps settings.
 
 Builds are numbered and install over each other, keeping your files and settings, since every build is signed with the same key.
