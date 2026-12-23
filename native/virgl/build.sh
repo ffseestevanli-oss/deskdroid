@@ -96,13 +96,16 @@ ninja -C "$WORK/epoxy-build" install
 # Two builds: "dmabuf" is upstream Venus (needs VK_EXT_external_memory_dma_buf,
 # e.g. PowerVR on the Pixel 10); "ahb" adds patch 0011 for drivers that can only
 # share memory as AHardwareBuffers (common on Mali).
+# check-gl-errors off: a GL error Android's GLES raises where desktop GL
+# wouldn't (a format it lacks) is logged, not fatal to the app's whole GL
+# context, the way a desktop driver carries on past one bad call.
 for variant in dmabuf ahb; do
   echo "== virglrenderer ($variant)"
   extra=()
   [ "$variant" = ahb ] && extra=(-Dc_args="-ffile-prefix-map=$WORK=. -DDESKDROID_VENUS_AHB")
   meson setup "$WORK/virgl-$variant" "$SRC" --cross-file "$WORK/cross.ini" \
     --prefix=/proc/self/cwd --libdir=lib --buildtype=release -Ddefault_library=static \
-    -Dplatforms=egl -Dvenus=true -Dtests=false "${extra[@]}"
+    -Dplatforms=egl -Dvenus=true -Dtests=false -Dcheck-gl-errors=false "${extra[@]}"
   ninja -C "$WORK/virgl-$variant"
   suffix=""; [ "$variant" = ahb ] && suffix="_ahb"
   install -m 755 "$WORK/virgl-$variant/vtest/virgl_test_server" "$OUT/libvirgl_test_server$suffix.so"

@@ -34,11 +34,15 @@ import java.security.MessageDigest
  * Installation Assistant (native/plasma/steamassistant) runs it for people.
  *
  * Where they come from:
+ *  - FEX itself comes in the APK (assets/x86/fex, a few MB), so nobody has to
+ *    find it anywhere;
  *  - a FEX .zip on the phone (fex/zip.sh: the release's files in one zip),
  *    named in ~/.config/deskdroid-fex-zip (the assistant's "Install from a
- *    .zip"), so FEX installs locally while it has no download host;
- *  - otherwise the folder named in ~/.config/deskdroid-fex-url (one URL, the
- *    assistant's "Download from" setting), or the fex-latest release.
+ *    .zip"), goes first while it can be read: another FEX build, or the x86
+ *    system without a download. A zip that has gone missing is skipped;
+ *  - the x86 system (too big for the APK) comes from the folder named in
+ *    ~/.config/deskdroid-fex-url (one URL, the assistant's "Download from"
+ *    setting), or the fex-latest release.
  */
 object X86 {
     private const val DEFAULT_RELEASE = "https://github.com/ffseestevanli-oss/deskdroid/releases/download/fex-latest/"
@@ -46,7 +50,9 @@ object X86 {
     private const val ROOTFS = "deskdroid-x86-rootfs.tar.zst"
     // The rootfs unpacks to about 4 GB; the download is kept until it's unpacked.
     private const val NEED_BYTES = 6_000_000_000L
-    private val SCRIPTS = listOf("deskdroid-steam", "steam-x86.sh", "deskdroid-xroot.so")
+    private val SCRIPTS = listOf("deskdroid-steam", "steam-x86.sh", "deskdroid-xroot.so",
+        "lib/x86_64-linux-gnu/deskdroid-tmp.so", "lib/i386-linux-gnu/deskdroid-tmp.so",
+        "steamrt/_v2-entry-point", "lsof")
 
     fun dir(c: Context) = File(c.filesDir, "x86")
     private fun fexDir(c: Context) = File(dir(c), "fex")
@@ -67,26 +73,31 @@ object X86 {
 
     /**
      * At each desktop start: the launchers, steam:// link handling, and the x86
-     * system's /etc for this phone. The handler is hidden from the menu
-     * (NoDisplay): the Steam Installation Assistant is the menu's one Steam entry,
-     * and rewriting the file each start takes the old "Steam (experimental)"
-     * entry off existing installs too.
+     * system's /etc for this phone. Steam's entry is hidden from the menu
+     * (NoDisplay) until Steam is installed; the Steam Installation Assistant
+     * is always there.
      */
     fun prepare(c: Context) {
         try {
             val bin = File(dir(c), "bin").apply { mkdirs() }
             for (name in SCRIPTS) {
-                val f = File(bin, name)
+                val f = File(bin, name).apply { parentFile?.mkdirs() }
                 c.assets.open("x86/$name").use { input -> f.outputStream().use { input.copyTo(it) } }
                 f.setExecutable(true, false)
             }
+            // In the menus once Steam is installed (the assistant flips it too,
+            // right after an install or uninstall: steamassistant/backend.cpp).
+            val steamInstalled = File(c.filesDir, ".local/share/Steam/steam.sh").exists()
+            // Steam's own icon once steam-x86.sh has taken it from Valve's package.
+            val steamIcon = File(c.filesDir, ".local/share/icons/hicolor/256x256/apps/steam.png")
+                .takeIf { it.exists() }?.path ?: "applications-games"
             File(c.filesDir, ".local/share/applications").apply { mkdirs() }
                 .resolve("deskdroid-steam.desktop").writeText(
                     "[Desktop Entry]\n# Written by DeskDroid (X86.kt) at each start.\nType=Application\n" +
-                    "Name=Steam\nComment=Valve's x86 Steam client through FEX-Emu\nNoDisplay=true\n" +
-                    "Exec=${File(bin, "deskdroid-steam").path} %U\nIcon=applications-games\nTerminal=false\n" +
+                    "Name=Steam\nComment=Valve's x86 Steam client through FEX-Emu\nNoDisplay=${!steamInstalled}\n" +
+                    "Exec=${File(bin, "deskdroid-steam").path} %U\nIcon=$steamIcon\nTerminal=false\n" +
                     "Categories=Game;\nMimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;\n" +
-                    "StartupWMClass=Xwayland\nKeywords=games;x86;FEX;\n")
+                    "StartupWMClass=steam\nKeywords=games;x86;FEX;\n")
             if (installed(c)) writeEtc(c)
         } catch (e: Exception) {
             AppLog.i("x86: couldn't prepare: $e")
@@ -209,10 +220,37 @@ object X86 {
         } catch (e: Exception) { null }
         if (path.isNullOrEmpty()) return null
         val f = File(path)
-        if (!f.canRead()) throw Exception("can't read the FEX .zip $path (moved, or no access to that folder?)")
-        return try { LocalZip(f) } catch (e: Exception) { throw Exception("${f.name} isn't a FEX .zip (${e.message})") }
-            .also { if (!it.has(FEX)) { it.close(); throw Exception("${f.name} has no $FEX in it") } }
-            .also { say("Installing from ${f.path}") }
+        // A zip that was chosen once and has since been moved or deleted must
+        // not stop the install: the APK's own FEX and the download cover it.
+        if (!f.canRead()) { say("The FEX .zip $path isn't there any more: going on without it"); return null }
+        val zip = try { LocalZip(f) } catch (e: Exception) { say("${f.name} isn't a FEX .zip (${e.message}): going on without it"); return null }
+        if (!zip.has(FEX) && !zip.has(ROOTFS)) { zip.close(); say("${f.name} has neither FEX-Emu nor the x86 system in it: going on without it"); return null }
+        say("Installing from ${f.path}")
+        return zip
+    }
+
+    /** The FEX build in the APK (assets/x86/fex), checked against its .sha256. Null when this APK has none. */
+    private fun bundledFex(c: Context, dir: File): File? {
+        val out = File(dir, FEX)
+        val md = MessageDigest.getInstance("SHA-256")
+        try {
+            c.assets.open("x86/fex/$FEX").use { input ->
+                FileOutputStream(out).use { o ->
+                    val b = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(b)
+                        if (n < 0) break
+                        o.write(b, 0, n); md.update(b, 0, n)
+                    }
+                }
+            }
+        } catch (e: java.io.IOException) { out.delete(); return null }
+        val expected = try {
+            c.assets.open("x86/fex/$FEX.sha256").use { it.readBytes() }.toString(Charsets.UTF_8).trim().substringBefore(' ').lowercase()
+        } catch (e: java.io.IOException) { "" }
+        val actual = md.digest().joinToString("") { "%02x".format(it) }
+        if (expected.isNotEmpty() && actual != expected) { out.delete(); return null }
+        return out
     }
 
     private fun install(c: Context, say: (String) -> Unit) {
@@ -223,9 +261,13 @@ object X86 {
     }
 
     private fun installFrom(c: Context, zip: LocalZip?, release: Source, cache: File, say: (String) -> Unit) {
-        val fex = if (zip != null) {
+        val bundled = if (zip?.has(FEX) == true) null else bundledFex(c, cache)
+        val fex = if (zip != null && zip.has(FEX)) {
             say("Unzipping FEX-Emu")
             zip.extract(FEX, cache, say)
+        } else if (bundled != null) {
+            say("Installing the FEX-Emu that comes with DeskDroid")
+            bundled
         } else {
             say("Downloading FEX-Emu from $release")
             download(c, release, FEX, cache, say)
@@ -245,6 +287,10 @@ object X86 {
         val current = File(rootfs(c), "etc/deskdroid-x86-version").takeIf { it.exists() }?.readText()?.trim()
         if (current != null && current == version) {
             say("The x86 system ($current) is up to date")
+        } else if (current != null && version.isEmpty()) {
+            // Couldn't ask what the newest one is (offline, or nothing published
+            // there): the one that's installed stays, it is never removed for that.
+            say("Keeping the x86 system that's installed ($current)")
         } else {
             // A new x86 system replaces the old one: make room first.
             removeTree(rootfs(c))
@@ -281,7 +327,7 @@ object X86 {
             conn.instanceFollowRedirects = false
             val code = conn.responseCode
             if (code in 300..399) { u = URL(u, conn.getHeaderField("Location")); conn.disconnect(); return@repeat }
-            if (code != 200) throw Exception("HTTP $code for ${u.path.substringAfterLast('/')} from ${u.host} (is FEX published there? Install from a FEX .zip, or set another download folder in the Steam Installation Assistant)")
+            if (code != 200) throw Exception("HTTP $code for ${u.path.substringAfterLast('/')} from ${u.host} (is the x86 system published there? Set another download folder in the Steam Installation Assistant)")
             return conn
         }
         throw Exception("too many redirects")
@@ -387,21 +433,49 @@ object X86 {
         }
     }
 
-    /** Deletes a folder without following its symlinks (the x86 system's absolute ones point outside it). */
+    /**
+     * Deletes a folder without following its symlinks (the x86 system's absolute
+     * ones point outside it). Folders are made writable on the way in: the Steam
+     * launcher sets var/lib/xkb read-only (so Xwayland keeps its keymaps in /tmp),
+     * x86 programs set modes of their own, and a file can't be deleted from a
+     * folder its owner can't write to.
+     */
     private fun removeTree(f: File) {
         val path = f.toPath()
-        if (!java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+        val nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
+        if (!java.nio.file.Files.exists(path, nofollow)) return
+        fun open(dir: java.nio.file.Path) { try { Os.chmod(dir.toString(), 0b111_000_000) } catch (_: Exception) {} }
+        fun delete(p: java.nio.file.Path) {
+            try {
+                java.nio.file.Files.deleteIfExists(p)
+            } catch (e: java.nio.file.AccessDeniedException) {
+                p.parent?.let { open(it) }
+                java.nio.file.Files.deleteIfExists(p)
+            }
+        }
         java.nio.file.Files.walkFileTree(path, object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            override fun preVisitDirectory(dir: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                open(dir)
+                return java.nio.file.FileVisitResult.CONTINUE
+            }
             override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
-                java.nio.file.Files.deleteIfExists(file)
+                delete(file)
                 return java.nio.file.FileVisitResult.CONTINUE
             }
             override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException): java.nio.file.FileVisitResult {
-                java.nio.file.Files.deleteIfExists(file)
+                // A folder that couldn't be listed (no read or search bit): open it and go through it.
+                if (java.nio.file.Files.isDirectory(file, nofollow) && exc is java.nio.file.AccessDeniedException) {
+                    open(file)
+                    try {
+                        val names = java.nio.file.Files.newDirectoryStream(file).use { it.toList() }
+                        for (child in names) removeTree(child.toFile())
+                    } catch (_: java.io.IOException) {}
+                }
+                delete(file)
                 return java.nio.file.FileVisitResult.CONTINUE
             }
             override fun postVisitDirectory(dir: java.nio.file.Path, exc: java.io.IOException?): java.nio.file.FileVisitResult {
-                java.nio.file.Files.deleteIfExists(dir)
+                delete(dir)
                 return java.nio.file.FileVisitResult.CONTINUE
             }
         })

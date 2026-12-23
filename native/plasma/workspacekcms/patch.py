@@ -14,9 +14,6 @@ scheme): DeskDroid offers Breeze Light and Breeze Dark, and Breeze Dark is
 the default. "default" stays installed: the other themes fall back to it.
 The Breeze global themes pick the matching one (build_kcms_workspace).
 
-Cursors without X11 (x11-shim/): there's nothing to apply a theme to besides
-kcminputrc, which KWin watches, so applying doesn't ask for a new session.
-
 Wallpaper: its build lists config-workspace.h two folders up, which is one
 folder up in this build. It reads the desktop's settings from DeskDroid's
 shell (org.deskdroid.desktop), not Plasma's.
@@ -42,8 +39,8 @@ edit(f + "kxftconfig.cpp", "#include <private/qtx11extras_p.h>\n", "")
 edit(f + "kxftconfig.cpp", "QX11Info::appDpiY()", "96", 2)
 edit(f + "fonts.cpp", '#include "previewimageprovider.h"\n', "")
 edit(f + "fonts.cpp", '    engine()->addImageProvider(u"preview"_s, new PreviewImageProvider(fontsSettings()->font()));\n', "")
-edit(f + "ui/main.qml", 'source: "image://preview/" + model.index + "_" + kcm.hintingCurrentIndex + ".png"', 'visible: false')
-edit(f + "ui/main.qml", 'source: "image://preview/" + kcm.subPixelCurrentIndex + "_" + model.index + ".png"', 'visible: false')
+edit(f + "ui/main.qml", 'source: kcm.imageProviderReady ? "image://preview/" + model.index + "_" + kcm.hintingCurrentIndex + "_" + dprHelper.devicePixelRatio : ""', 'visible: false')
+edit(f + "ui/main.qml", 'source: kcm.imageProviderReady ? "image://preview/" + kcm.subPixelCurrentIndex + "_" + model.index + "_" + dprHelper.devicePixelRatio : ""', 'visible: false')
 
 s = "kcms/style/stylesmodel.cpp"
 edit(s, """    for (const QString &styleName : allStyles) {
@@ -62,16 +59,11 @@ edit(d + "themesmodel.cpp", """        const QString packageName = themeRoot.rig
 """)
 edit(d + "desktopthemesettings.kcfg", "<default>default</default>", "<default>breeze-dark</default>")
 
-c = "kcms/cursortheme/xcursor/themeapplicator.cpp"
-edit(c, """    Q_UNUSED(theme)
-    Q_UNUSED(size)
-    return false;
-#endif""", """    Q_UNUSED(theme)
-    Q_UNUSED(size)
-    return true; // DeskDroid: KWin reads the theme from kcminputrc by itself
-#endif""")
-
 edit("kcms/wallpaper/wallpapermodule.cpp", 'u"/plasma-org.kde.plasma.desktop-appletsrc"', 'u"/plasma-org.deskdroid.desktop-appletsrc"')
 edit("kcms/wallpaper/CMakeLists.txt", "${CMAKE_CURRENT_BINARY_DIR}/../../config-workspace.h", "${CMAKE_CURRENT_BINARY_DIR}/../config-workspace.h")
 
-edit("kcms/soundtheme/CMakeLists.txt", "    PW::LibNotificationManager\n", "")
+# KF 6.32's KCMUtilsQuick no longer hands its users Qt Qml's headers.
+edit("kcms/soundtheme/CMakeLists.txt", "    PW::LibNotificationManager\n", "    Qt::Qml\n")
+edit("kcms/lookandfeel/CMakeLists.txt", "    PW::KLookAndFeel\n)", "    PW::KLookAndFeel\n    Qt::Qml\n)")
+# Qt 6.12's headers no longer bring QFileInfo along.
+edit("kcms/icons/iconsmodel.cpp", "#include <QCollator>\n", "#include <QCollator>\n#include <QFileInfo>\n")

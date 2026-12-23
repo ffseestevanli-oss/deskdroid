@@ -1,0 +1,36 @@
+Venus: the Vulkan library from DD_VK_LIBRARY (DeskDroid HD)
+
+The render server opens $DD_VK_LIBRARY (the GPU bridge, libdd_vkbridge.so)
+before libvulkan, so dd-hd's GPU quirks file applies to Venus too.
+
+--- a/src/venus/vkr_library.c	2026-02-10 13:43:59.000000000 +0000
++++ b/src/venus/vkr_library.c	2026-11-19 13:39:48.100084786 +0000
+@@ -7,6 +7,7 @@
+ #include "vkr_library.h"
+ 
+ #include <dlfcn.h>
++#include <stdlib.h>
+ 
+ void
+ vkr_library_preload_icd(void)
+@@ -41,7 +42,19 @@
+    if (lib->handle)
+       return true;
+ 
+-   lib->handle = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
++   /* DeskDroid HD (dd-hd): $DD_VK_LIBRARY is the GPU bridge
++    * (libdd_vkbridge.so), which applies the GPU quirks file and logs what
++    * the phone's Vulkan driver refuses, then calls libvulkan.so. */
++   const char *dd = getenv("DD_VK_LIBRARY");
++   if (dd && *dd) {
++      lib->handle = dlopen(dd, RTLD_NOW | RTLD_LOCAL);
++      if (lib->handle == NULL)
++         vkr_log("failed to open %s: %s; using libvulkan", dd, dlerror());
++      else
++         vkr_log("Vulkan through %s", dd);
++   }
++   if (lib->handle == NULL)
++      lib->handle = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (lib->handle == NULL)
+       lib->handle = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    if (lib->handle == NULL) {

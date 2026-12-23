@@ -10,7 +10,9 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QEvent>
 #include <csignal>
+#include <functional>
 #include <unistd.h>
 
 #include "Backend.h"
@@ -43,6 +45,20 @@ void ddPartyPalette(QGuiApplication &app) {
     app.setPalette(p);
 }
 }  // namespace
+
+/** Calls back on each Expose event: the window was shown, hidden or suspended. */
+class ExposeWatcher : public QObject {
+public:
+    ExposeWatcher(QObject *parent, std::function<void()> f) : QObject(parent), m_f(std::move(f)) {}
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (e->type() == QEvent::Expose) m_f();
+        return QObject::eventFilter(o, e);
+    }
+private:
+    std::function<void()> m_f;
+};
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
@@ -97,6 +113,20 @@ int main(int argc, char *argv[]) {
             });
         }
     });
+    // Meters only as often as they can be seen (Backend::setWindowState).
+    // On Wayland a minimized window, and every window while the phone sleeps,
+    // is "suspended": Qt never reports it as Minimized, only as not exposed.
+    auto meterState = [&backend, window]() {
+        const auto v = window->visibility();
+        backend.setWindowState(window->isVisible() && window->isExposed()
+            && v != QWindow::Minimized && v != QWindow::Hidden, window->isActive());
+    };
+    QObject::connect(window, &QWindow::visibilityChanged, &backend, meterState);
+    QObject::connect(window, &QWindow::activeChanged, &backend, meterState);
+    window->installEventFilter(new ExposeWatcher(window, [&backend, meterState]() {
+        QMetaObject::invokeMethod(&backend, meterState, Qt::QueuedConnection);
+    }));
+    meterState();
     // Closing the window: keep processing (like ViPER4Android's service) or quit.
     QObject::connect(window, &QQuickWindow::visibleChanged, [&](bool visible) {
         if (!visible && !backend.keepRunning()) app.quit();

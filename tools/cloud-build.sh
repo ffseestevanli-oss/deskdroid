@@ -4,6 +4,7 @@
 # android.yml and plasma.yml in one script.
 #
 #   tools/cloud-build.sh [build-number]
+#   DESKDROID_EDITION=debug tools/cloud-build.sh <n>   DeskDroid Debug (io.deskdroid.dbg)
 #
 # Needs root (apt), network access to the source hosts, ~30 GB of disk.
 # The Plasma prefix (Qt, KDE Frameworks, KWin, Plasma, GIMP's libraries) takes
@@ -17,7 +18,7 @@ BUILD="${1:-1000}"
 NDK_VERSION="$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' "$HERE/app/build.gradle.kts")"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/android/sdk}"
 NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
-QT_HOST="$HOME/Qt/6.8.3/gcc_64"
+QT_HOST="$HOME/Qt/6.12.1/gcc_64"
 PREFIX="$HOME/plasma-prefix"
 CACHE_TAR="${DESKDROID_PREFIX_CACHE:-/mnt/project-files/build-cache/plasma-prefix.tar.zst}"
 
@@ -30,7 +31,8 @@ apt-get install -y -q bison flex gperf gawk autoconf automake libtool libexpat1-
   gobject-introspection libglib2.0-dev librsvg2-dev librsvg2-bin libgtk-3-bin itstool sassc \
   hwdata patchelf zip zstd pipx gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user >/dev/null
 export PATH="$HOME/.local/bin:$PATH"
-for t in meson==1.12.1 ninja aqtinstall; do pipx install -q "$t" >/dev/null 2>&1 || true; done
+# KF 6.32 needs CMake 3.30 or newer (Ubuntu 24.04 has 3.28).
+for t in meson==1.12.1 ninja aqtinstall cmake==3.31.10; do pipx install -q "$t" >/dev/null 2>&1 || true; done
 # python3-gi and python3-cairo are built for the distribution's Python; a
 # newer python3 earlier on PATH can't import them.
 mkdir -p "$HOME/.cache/deskdroid/py"
@@ -64,7 +66,7 @@ allprojects { mirror(buildscript.repositories) }
 GRADLE
 
 echo "== desktop Qt (host tools)"
-[ -d "$QT_HOST" ] || aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O "$HOME/Qt" -m qtshadertools >/dev/null
+[ -d "$QT_HOST" ] || aqt install-qt linux desktop 6.12.1 linux_gcc_64 -O "$HOME/Qt" -m qtshadertools >/dev/null
 
 echo "== submodules"
 git -C "$HERE" submodule update --init --recursive --jobs 8 --depth 1
@@ -80,11 +82,21 @@ if [ ! -d "$PREFIX" ] && [ -s "$CACHE_TAR" ]; then
 fi
 QT_HOST_PATH="$QT_HOST" "$HERE/native/plasma/build-deps.sh" "$PREFIX" "$NDK"
 
+echo "== Go (Messages service, messages/ddmsgd)"
+if ! command -v go >/dev/null; then
+  GO_VERSION=1.26.0
+  mkdir -p "$HOME/.local"
+  curl -sSfL "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz" | tar -xz -C "$HOME/.local"
+  export PATH="$HOME/.local/go/bin:$PATH"
+fi
+export GOTOOLCHAIN=auto
+
 echo "== APK (build $BUILD)"
 rm -rf "$HERE/app/build"   # buildNativeTools doesn't notice a new Qt prefix
 cd "$HERE"
 DESKDROID_QT_ANDROID="$PREFIX" DESKDROID_QT_HOST="$QT_HOST" \
-  ./gradlew --no-daemon assembleDebug -PdeskdroidBuildNumber="$BUILD"
+  ./gradlew --no-daemon assembleDebug -PdeskdroidBuildNumber="$BUILD" \
+  -PdeskdroidEdition="${DESKDROID_EDITION:-mainline}"
 
 apk="$(ls app/build/outputs/apk/debug/*.apk)"
 bt="$ANDROID_HOME/build-tools/36.0.0"

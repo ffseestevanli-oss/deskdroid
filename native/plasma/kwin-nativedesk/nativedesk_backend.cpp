@@ -8,7 +8,10 @@
 #include "core/outputconfiguration.h"
 #include "compositor.h"
 #include "scene/workspacescene.h"
+#include "core/gpumanager.h"
+#include "core/renderdevice.h"
 #include "core/renderloop.h"
+#include "core/shmgraphicsbufferallocator.h"
 #include "input.h"
 #include "inputmethod.h"
 #include "main.h"
@@ -43,10 +46,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/sysmacros.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include <chrono>
+#include <algorithm>
+#include <utility>
 #include <cmath>
 
 #include "protocol.h"
@@ -69,12 +75,11 @@ static std::chrono::microseconds now()
 // ---- output ------------------------------------------------------------------
 
 NativeDeskOutput::NativeDeskOutput(NativeDeskBackend *backend, const QSize &pixelSize, qreal scale)
-    : Output(backend)
-    , m_renderLoop(std::make_unique<RenderLoop>(this))
+    : BackendOutput()
 {
     // The compositor shows one frame per display refresh; the Pixel runs at 120 Hz.
     const uint32_t refresh = 120000;
-    auto mode = std::make_shared<OutputMode>(pixelSize, refresh, OutputMode::Flag::Preferred);
+    auto mode = std::make_shared<OutputMode>(OutputModeline(pixelSize, refresh, OutputModeline::Flag::Preferred));
     m_renderLoop->setRefreshRate(refresh);
     setInformation(Information{
         .name = QStringLiteral("NativeDesk-1"),
@@ -92,20 +97,41 @@ NativeDeskOutput::NativeDeskOutput(NativeDeskBackend *backend, const QSize &pixe
         .modes = {mode},
         .currentMode = mode,
         .enabled = true,
+        .scaleSetting = scale,
     });
 }
 
 NativeDeskOutput::~NativeDeskOutput() = default;
 
-RenderLoop *NativeDeskOutput::renderLoop() const
+std::expected<void, OutputError> NativeDeskOutput::testPresentation(const std::shared_ptr<OutputFrame> &frame)
 {
-    return m_renderLoop.get();
+    return {};
 }
 
-void NativeDeskOutput::present(const std::shared_ptr<OutputFrame> &frame)
+// The layer's endFrame already handed the frame to the compositor, which
+// answers that commit with FRAME. KWin also presents frames with nothing
+// drawn: while a Qt animation runs (the shake-to-find cursor growing or
+// shrinking, any QML animation in KWin) it composites every refresh, and a
+// refresh where nothing moved updates no layer. No commit, so no FRAME ever
+// came, the frame stayed pending and KWin drew nothing again: the desktop
+// froze. A frame with nothing new is done one refresh later, here.
+std::expected<void, OutputError> NativeDeskOutput::present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame)
 {
+    if (!m_committed) {
+        static int logged = 0;
+        if (logged < 3) {
+            logged++;
+            qInfo("nativedesk: a frame with nothing new drawn, done without the compositor's FRAME");
+        }
+        const auto interval = std::chrono::nanoseconds(1'000'000'000'000LL / std::max(refreshRate(), 1u));
+        QTimer::singleShot(std::chrono::duration_cast<std::chrono::milliseconds>(interval), this, [frame] {
+            frame->presented(std::chrono::steady_clock::now().time_since_epoch(), PresentationMode::VSync);
+        });
+        return {};
+    }
+    m_committed = false;
     m_frame = frame;
-    Q_EMIT outputChange(frame->damage());
+    return {};
 }
 
 // The compositor's FRAME event: it took the last commit and wants the next one.
@@ -126,7 +152,7 @@ void NativeDeskOutput::setPixelSize(const QSize &pixelSize)
         return;
     }
     const uint32_t refresh = 120000;
-    auto mode = std::make_shared<OutputMode>(pixelSize, refresh, OutputMode::Flag::Preferred);
+    auto mode = std::make_shared<OutputMode>(OutputModeline(pixelSize, refresh, OutputModeline::Flag::Preferred));
     setInformation(Information{
         .name = QStringLiteral("NativeDesk-1"),
         .manufacturer = QStringLiteral("DeskDroid"),
@@ -153,11 +179,15 @@ void NativeDeskOutput::setUserScale(qreal scale)
     }
     if (Workspace::self()) {
         OutputConfiguration config;
+        // KWin 6.8 takes the scale from scaleSetting (the user's choice; scale
+        // is what mirroring makes of it), so both.
         config.changeSet(this)->scale = scale;
+        config.changeSet(this)->scaleSetting = scale;
         Workspace::self()->applyOutputConfiguration(config);
     } else {
         State next = m_state;
         next.scale = scale;
+        next.scaleSetting = scale;
         setState(next);
     }
     qInfo("nativedesk: scale now %.2f", scale);
@@ -287,7 +317,7 @@ static void closeAppletPopupsOnMinimize(Window *w)
 // Plasma hides a plasmoid's popup (Kickoff, the calendar...) when the popup
 // loses focus, which is the cue a press elsewhere gives. That needs the popup
 // to have had focus: give it focus when it opens, and log it.
-QMargins deskdroidSafeMargins(const Output *output);
+QMargins deskdroidSafeMargins(const LogicalOutput *output);
 
 // Panels dodge the cutouts and rounded corners sideways (deskdroidSafeMargins);
 // Plasma places a plasmoid's popup against the screen's edge regardless
@@ -359,10 +389,31 @@ void NativeDeskInputDevice::pointer(const QPointF &pos, uint32_t buttons)
     focusAppletPopupsWhenShown();
     const auto time = now();
     Q_EMIT pointerMotionAbsolute(pos, time, this);
-    static const struct { uint32_t bit, button; } map[] = {{1, BTN_LEFT}, {2, BTN_RIGHT}, {4, BTN_MIDDLE}};
     if (buttons & ~m_buttons) {
         closeAppletPopups(pos);
     }
+    pointerButtons(buttons, time);
+}
+
+void NativeDeskInputDevice::relative(const QPointF &delta, uint32_t buttons)
+{
+    // Relative motion: KWin moves the cursor by it, and a client with
+    // zwp_relative_pointer (Xwayland, for an X11 game in mouse-look mode)
+    // gets the delta even while it has locked the pointer in place.
+    // pointerMotionAbsolute carries no delta, so locked games never turned.
+    const auto time = now();
+    if (!delta.isNull()) {
+        Q_EMIT pointerMotion(delta, delta, time, this);
+    }
+    if (buttons & ~m_buttons) {
+        closeAppletPopups(input() ? input()->globalPointer() : QPointF());
+    }
+    pointerButtons(buttons, time);
+}
+
+void NativeDeskInputDevice::pointerButtons(uint32_t buttons, std::chrono::microseconds time)
+{
+    static const struct { uint32_t bit, button; } map[] = {{1, BTN_LEFT}, {2, BTN_RIGHT}, {4, BTN_MIDDLE}};
     for (const auto &b : map) {
         if ((buttons ^ m_buttons) & b.bit) {
             Q_EMIT pointerButtonChanged(b.button, (buttons & b.bit) ? PointerButtonState::Pressed : PointerButtonState::Released, time, this);
@@ -423,10 +474,10 @@ void NativeDeskInputDevice::scroll(qreal dx, qreal dy, bool wheel)
     const auto time = now();
     const auto source = wheel ? PointerAxisSource::Wheel : PointerAxisSource::Finger;
     if (dy != 0) {
-        Q_EMIT pointerAxisChanged(PointerAxis::Vertical, wheel ? dy * 15 / 120 : dy, wheel ? dy : 0, source, false, time, this);
+        Q_EMIT pointerAxisChanged(PointerAxis::Vertical, wheel ? dy * 15 / 120 : dy, wheel ? dy : 0, source, false, false, time, this); // not inverted, not autoscroll
     }
     if (dx != 0) {
-        Q_EMIT pointerAxisChanged(PointerAxis::Horizontal, wheel ? dx * 15 / 120 : dx, wheel ? dx : 0, source, false, time, this);
+        Q_EMIT pointerAxisChanged(PointerAxis::Horizontal, wheel ? dx * 15 / 120 : dx, wheel ? dx : 0, source, false, false, time, this); // not inverted, not autoscroll
     }
     Q_EMIT pointerFrame(this);
 }
@@ -599,70 +650,6 @@ void NativeDeskInputBackend::initialize()
     Q_EMIT deviceAdded(m_backend->touchDevice());
 }
 
-// ---- rendering (QPainter) ------------------------------------------------------
-
-NativeDeskQPainterLayer::NativeDeskQPainterLayer(NativeDeskOutput *output, NativeDeskBackend *backend)
-    : OutputLayer(output)
-    , m_backend(backend)
-{
-}
-
-std::optional<OutputLayerBeginFrameInfo> NativeDeskQPainterLayer::doBeginFrame()
-{
-    // The whole frame is painted every time, as KWin's virtual backend does:
-    // repainting only what changed left trails behind the cursor at
-    // fractional scales (the damage, in logical pixels, didn't cover what
-    // had been drawn in screen pixels). The region is the screen's pixel
-    // size, which covers the screen in either kind of pixel.
-    const QSize size = m_output->modeSize();
-    if (m_image.size() != size) {
-        m_image = QImage(size, QImage::Format_RGBA8888_Premultiplied);
-        m_image.fill(Qt::black);
-    }
-    m_renderTime = std::make_unique<CpuRenderTimeQuery>();
-    return OutputLayerBeginFrameInfo{
-        .renderTarget = RenderTarget(&m_image),
-        .repaint = QRegion(QRect(QPoint(0, 0), size)),
-    };
-}
-
-bool NativeDeskQPainterLayer::doEndFrame(const QRegion &renderedRegion, const QRegion &damagedRegion, OutputFrame *frame)
-{
-    m_renderTime->end();
-    frame->addRenderTimeQuery(std::move(m_renderTime));
-    m_backend->submit(m_image);
-    return true;
-}
-
-DrmDevice *NativeDeskQPainterLayer::scanoutDevice() const
-{
-    return nullptr;
-}
-
-QHash<uint32_t, QList<uint64_t>> NativeDeskQPainterLayer::supportedDrmFormats() const
-{
-    return {};
-}
-
-NativeDeskQPainterBackend::NativeDeskQPainterBackend(NativeDeskBackend *backend)
-    : m_backend(backend)
-    , m_layer(std::make_unique<NativeDeskQPainterLayer>(backend->output(), backend))
-{
-}
-
-NativeDeskQPainterBackend::~NativeDeskQPainterBackend() = default;
-
-OutputLayer *NativeDeskQPainterBackend::primaryLayer(Output *output)
-{
-    return m_layer.get();
-}
-
-bool NativeDeskQPainterBackend::present(Output *output, const std::shared_ptr<OutputFrame> &frame)
-{
-    static_cast<NativeDeskOutput *>(output)->present(frame);
-    return true;
-}
-
 // ---- rendering (OpenGL ES on the phone's GPU) -------------------------------------
 
 static_assert(NativeDeskBackend::BufferCount == 3, "NativeDeskEglLayer::m_targets");
@@ -676,7 +663,7 @@ static GetNativeClientBuffer getNativeClientBuffer()
 }
 
 NativeDeskEglLayer::NativeDeskEglLayer(NativeDeskOutput *output, NativeDeskEglBackend *backend)
-    : OutputLayer(output)
+    : OutputLayer(output, OutputLayerType::Primary)
     , m_backend(backend)
 {
 }
@@ -732,7 +719,7 @@ bool NativeDeskEglLayer::prepareTarget(int id)
     return true;
 }
 
-std::optional<OutputLayerBeginFrameInfo> NativeDeskEglLayer::doBeginFrame()
+std::optional<OutputLayerBeginFrameInfo> NativeDeskEglLayer::beginFrame(OutputFrame *frame)
 {
     if (!m_backend->openglContext()->makeCurrent()) {
         return std::nullopt;
@@ -750,19 +737,20 @@ std::optional<OutputLayerBeginFrameInfo> NativeDeskEglLayer::doBeginFrame()
     if (!prepareTarget(m_current)) {
         return std::nullopt;
     }
-    m_query = std::make_unique<GLRenderTimeQuery>(m_backend->openglContextRef());
-    m_query->begin();
+    m_query = GLRenderTimeQuery::begin(m_backend->openglContextRef());
     // The whole frame every time (no buffer age to go by).
     return OutputLayerBeginFrameInfo{
         .renderTarget = RenderTarget(m_targets[m_current].framebuffer.get()),
-        .repaint = infiniteRegion(),
+        .repaint = Region::infinite(),
     };
 }
 
-bool NativeDeskEglLayer::doEndFrame(const QRegion &renderedRegion, const QRegion &damagedRegion, OutputFrame *frame)
+bool NativeDeskEglLayer::endFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
 {
-    m_query->end();
-    frame->addRenderTimeQuery(std::move(m_query));
+    if (frame && m_query) {
+        m_query->end();
+        frame->addRenderTimeQuery(std::move(m_query));
+    }
     // The compositor's GPU waits on this fence instead of KWin waiting here.
     EGLNativeFence fence(m_backend->eglDisplayObject());
     int fd = -1;
@@ -778,23 +766,21 @@ bool NativeDeskEglLayer::doEndFrame(const QRegion &renderedRegion, const QRegion
     return true;
 }
 
-DrmDevice *NativeDeskEglLayer::scanoutDevice() const
+FormatModifierMap NativeDeskEglLayer::supportedDrmFormats() const
 {
-    return nullptr;
+    return {}; // no direct scanout of client buffers
 }
 
-QHash<uint32_t, QList<uint64_t>> NativeDeskEglLayer::supportedDrmFormats() const
+void NativeDeskEglLayer::releaseBuffers()
 {
-    return {};
+    if (m_backend->openglContext() && m_backend->openglContext()->makeCurrent()) {
+        freeTargets();
+    }
 }
 
-std::shared_ptr<GLTexture> NativeDeskEglLayer::texture() const
-{
-    return m_current >= 0 ? m_targets[m_current].texture : nullptr;
-}
-
-NativeDeskEglBackend::NativeDeskEglBackend(NativeDeskBackend *backend)
-    : m_backend(backend)
+NativeDeskEglBackend::NativeDeskEglBackend(NativeDeskBackend *backend, RenderDevice *device)
+    : EglBackend(device)
+    , m_backend(backend)
 {
 }
 
@@ -804,74 +790,28 @@ NativeDeskEglBackend::~NativeDeskEglBackend()
     cleanup();
 }
 
-void NativeDeskEglBackend::init()
+// Plasma 6.8: the display and its checks are the render device's
+// (NativeDeskBackend::createRenderDevice); this makes the context and the layer.
+bool NativeDeskEglBackend::init()
 {
-    initClientExtensions();
-    if (!m_backend->sceneEglDisplayObject()) {
-        m_backend->setEglDisplay(EglDisplay::create(eglGetDisplay(EGL_DEFAULT_DISPLAY)));
-    }
-    EglDisplay *display = m_backend->sceneEglDisplayObject();
-    if (!display) {
-        setFailed(QStringLiteral("nativedesk: no EGL display"));
-        return;
-    }
-    setEglDisplay(display);
-    // What the phone's driver is, in the log: when the GPU is turned down,
-    // a line after this says why (and the GPU report has the full lists).
-    qInfo("nativedesk: EGL %s, vendor %s", eglQueryString(display->handle(), EGL_VERSION), eglQueryString(display->handle(), EGL_VENDOR));
-    for (const QByteArray &ext : {QByteArrayLiteral("EGL_ANDROID_get_native_client_buffer"), QByteArrayLiteral("EGL_ANDROID_image_native_buffer"), QByteArrayLiteral("EGL_KHR_image_base")}) {
-        if (!hasExtension(ext)) {
-            setFailed(QStringLiteral("nativedesk: EGL lacks ") + QString::fromLatin1(ext));
-            return;
-        }
-    }
-    if (!getNativeClientBuffer()) {
-        setFailed(QStringLiteral("nativedesk: no eglGetNativeClientBufferANDROID"));
-        return;
-    }
-    // Without EGL_KHR_no_config_context (some Adreno drivers) the context needs
-    // a config: any RGBA8888 one that does OpenGL ES 3. It only ever draws
-    // into the AHardwareBuffers' framebuffers, never into an EGL surface.
-    EGLConfig config = EGL_NO_CONFIG_KHR;
-    if (!hasExtension(QByteArrayLiteral("EGL_KHR_no_config_context"))) {
-        const EGLint want[] = {
-            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
-        EGLint count = 0;
-        if (!eglChooseConfig(display->handle(), want, &config, 1, &count) || count < 1) {
-            setFailed(QStringLiteral("nativedesk: no EGL_KHR_no_config_context and no RGBA8888 GLES 3 config"));
-            return;
-        }
-        qInfo("nativedesk: no EGL_KHR_no_config_context; using a GLES 3 config");
-    }
-    if (!createContext(config) || !openglContext()->makeCurrent()) {
-        setFailed(QStringLiteral("nativedesk: can't make an OpenGL ES context"));
-        return;
+    if (!createContext() || !openglContext()->makeCurrent()) {
+        qWarning("nativedesk: can't make an OpenGL ES context");
+        return false;
     }
     if (!openglContext()->hasOpenglExtension(QByteArrayLiteral("GL_OES_EGL_image"))) {
-        setFailed(QStringLiteral("nativedesk: GLES lacks GL_OES_EGL_image"));
-        return;
+        qWarning("nativedesk: GLES lacks GL_OES_EGL_image");
+        return false;
     }
     qInfo("nativedesk: compositing on the GPU: %s, %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
     initWayland();
     deskdroidAhbCreateGlobal(*waylandServer()->display());
     m_layer = std::make_unique<NativeDeskEglLayer>(m_backend->output(), this);
-}
-
-OutputLayer *NativeDeskEglBackend::primaryLayer(Output *output)
-{
-    return m_layer.get();
-}
-
-bool NativeDeskEglBackend::present(Output *output, const std::shared_ptr<OutputFrame> &frame)
-{
-    static_cast<NativeDeskOutput *>(output)->present(frame);
     return true;
 }
 
-std::pair<std::shared_ptr<GLTexture>, ColorDescription> NativeDeskEglBackend::textureForOutput(Output *output) const
+QList<OutputLayer *> NativeDeskEglBackend::compatibleOutputLayers(BackendOutput *output)
 {
-    return {m_layer ? m_layer->texture() : nullptr, ColorDescription::sRGB};
+    return {m_layer.get()};
 }
 
 // ---- backend: the connection to the compositor ----------------------------------
@@ -924,6 +864,10 @@ bool NativeDeskBackend::initialize()
         m_size = QSize(m.configure.width, m.configure.height);
     }
     qInfo("nativedesk: screen %dx%d at scale %.2f", m_size.width(), m_size.height(), m_scale);
+    if (!createRenderDevice()) {
+        qWarning("nativedesk: no GPU to composite with (Plasma 6.8 has no CPU fallback)");
+        return false;
+    }
     m_notifier = new QSocketNotifier(m_fd, QSocketNotifier::Read);
     connect(m_notifier, &QSocketNotifier::activated, this, &NativeDeskBackend::readMessages);
 
@@ -976,36 +920,70 @@ std::unique_ptr<InputBackend> NativeDeskBackend::createInputBackend()
     return std::make_unique<NativeDeskInputBackend>(this);
 }
 
-std::unique_ptr<QPainterBackend> NativeDeskBackend::createQPainterBackend()
+std::unique_ptr<EglBackend> NativeDeskBackend::createOpenGLBackend(RenderDevice *device)
 {
-    return std::make_unique<NativeDeskQPainterBackend>(this);
-}
-
-std::unique_ptr<EglBackend> NativeDeskBackend::createOpenGLBackend()
-{
-    return std::make_unique<NativeDeskEglBackend>(this);
-}
-
-EglDisplay *NativeDeskBackend::sceneEglDisplayObject() const
-{
-    return m_eglDisplay.get();
-}
-
-void NativeDeskBackend::setEglDisplay(std::unique_ptr<EglDisplay> &&display)
-{
-    m_eglDisplay = std::move(display);
+    return std::make_unique<NativeDeskEglBackend>(this, device);
 }
 
 QList<CompositingType> NativeDeskBackend::supportedCompositors() const
 {
-    // The GPU first; KWin falls back to the CPU (QPainter) if it can't start.
-    // KWIN_COMPOSE picks one: O2ES for the GPU, Q for the CPU.
-    return {OpenGLCompositing, QPainterCompositing};
+    // Plasma 6.8 composites on the GPU only.
+    return {OpenGLCompositing};
 }
 
-Outputs NativeDeskBackend::outputs() const
+// KWin 6.8 renders with a RenderDevice: here Android's EGL display (the
+// phone's GPU driver), no DRM device, and a made-up device number for it.
+// Vulkan is off (KWIN_DISABLE_VULKAN, set by the app): KWin's Vulkan wants a
+// DRM render node. KWin's own Qt Quick windows draw in software
+// (QT_QUICK_BACKEND), so shared-memory buffers are all they allocate.
+bool NativeDeskBackend::createRenderDevice()
 {
-    Outputs outputs;
+    auto display = EglDisplay::create(eglGetDisplay(EGL_DEFAULT_DISPLAY), nullptr);
+    if (!display) {
+        qWarning("nativedesk: no EGL display");
+        return false;
+    }
+    // What the phone's driver is, in the log: when the GPU is turned down,
+    // a line after this says why (and the GPU report has the full lists).
+    qInfo("nativedesk: EGL %s, vendor %s", eglQueryString(display->handle(), EGL_VERSION), eglQueryString(display->handle(), EGL_VENDOR));
+    for (const QByteArray &ext : {QByteArrayLiteral("EGL_ANDROID_get_native_client_buffer"), QByteArrayLiteral("EGL_ANDROID_image_native_buffer"), QByteArrayLiteral("EGL_KHR_image_base")}) {
+        if (!display->hasExtension(ext)) {
+            qWarning("nativedesk: EGL lacks %s", ext.constData());
+            return false;
+        }
+    }
+    if (!getNativeClientBuffer()) {
+        qWarning("nativedesk: no eglGetNativeClientBufferANDROID");
+        return false;
+    }
+    // Without EGL_KHR_no_config_context (some Adreno drivers) contexts need
+    // a config: any RGBA8888 one that does OpenGL ES 3. KWin only ever draws
+    // into the AHardwareBuffers' framebuffers, never into an EGL surface.
+    EGLConfig config = EGL_NO_CONFIG_KHR;
+    if (!display->hasExtension(QByteArrayLiteral("EGL_KHR_no_config_context"))) {
+        const EGLint want[] = {
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
+        EGLint count = 0;
+        if (!eglChooseConfig(display->handle(), want, &config, 1, &count) || count < 1) {
+            qWarning("nativedesk: no EGL_KHR_no_config_context and no RGBA8888 GLES 3 config");
+            return false;
+        }
+        qInfo("nativedesk: no EGL_KHR_no_config_context; using a GLES 3 config");
+    }
+    // A device number no DRM node has (major 0 is never a real device's).
+    const dev_t deviceId = makedev(0, 0xdd);
+    auto device = std::make_unique<RenderDevice>(std::make_unique<ShmGraphicsBufferAllocator>(), std::move(display), deviceId,
+                                                 QStringLiteral("android-egl"), config);
+    m_renderDevice = device.get();
+    GpuManager::self()->addDevice(std::move(device));
+    qInfo("nativedesk: render device %s", qPrintable(m_renderDevice->name()));
+    return true;
+}
+
+QList<BackendOutput *> NativeDeskBackend::outputs() const
+{
+    QList<BackendOutput *> outputs;
     if (m_output) {
         outputs.append(m_output);
     }
@@ -1126,6 +1104,8 @@ void NativeDeskBackend::text(const ndesk_msg &m)
 }
 
 float deskdroidSafePx[4] = {};
+// Android's status and navigation bars kept over the desktop: left, top, right, bottom.
+float deskdroidBarPx[4] = {};
 
 // ---- the phone's keyboard ------------------------------------------------------
 
@@ -1136,6 +1116,40 @@ static bool dodgeable(Window *w)
     return w && !w->isDeleted() && w->isNormalWindow() && !w->isFullScreen() && w->isMovable()
         && w->isResizable() && !isPlasmoidPopup(w);
 }
+
+// Tiled, maximized, fullscreen, minimized or being dragged: the user (or KWin)
+// put it somewhere else on purpose.
+static bool placedByHand(Window *w)
+{
+    return w->isInteractiveMove() || w->isInteractiveResize() || w->isFullScreen() || w->isMinimized()
+        || w->quickTileMode() != QuickTileMode(QuickTileFlag::None);
+}
+
+// Within a couple of pixels of where it was sent (rounding to whole client
+// pixels, and the scale, can leave it off by one).
+static bool nearRect(const QRectF &a, const QRectF &b)
+{
+    const qreal t = 2;
+    return std::abs(a.left() - b.left()) <= t && std::abs(a.top() - b.top()) <= t
+        && std::abs(a.right() - b.right()) <= t && std::abs(a.bottom() - b.bottom()) <= t;
+}
+
+// Above the keyboard: in place at the top, nothing below the keyboard's edge,
+// and most of the room used (an X11 app that sizes in whole text cells can
+// stop a little short).
+static bool fitsAbove(const QRectF &frame, const QRectF &area)
+{
+    const qreal t = 2;
+    return std::abs(frame.top() - area.top()) <= t && std::abs(frame.left() - area.left()) <= t
+        && frame.bottom() <= area.bottom() + t && frame.right() <= area.right() + t
+        && frame.height() >= area.height() * 0.9 && frame.width() >= area.width() * 0.9;
+}
+
+// How long each check waits, from the last resize sent: quick at first, for an
+// app that answers at once, then further apart for one busy laying out a page.
+static const int kDodgeDelays[] = {80, 150, 250, 400, 600, 900, 1300, 1800, 2500, 3500, 5000};
+static const int kDodgeChecks = int(sizeof(kDodgeDelays) / sizeof(kDodgeDelays[0]));
+static const int kMaxResends = 15;
 
 // While the phone's keyboard is up in portrait, the active window is
 // maximized into the space above it, so what's typed stays in sight; when
@@ -1169,7 +1183,11 @@ void NativeDeskBackend::updateKeyboardDodge()
     if (!target) {
         return;
     }
-    const QRectF screen = m_output->geometryF();
+    const LogicalOutput *logical = workspace()->findOutput(m_output);
+    if (!logical) {
+        return;
+    }
+    const QRectF screen = logical->geometryF();
     QRectF area = workspace()->clientArea(MaximizeArea, target);
     area.setBottom(std::min(area.bottom(), screen.bottom() - m_keyboardPx / outputScale()));
     if (area.height() < 120) {
@@ -1178,53 +1196,223 @@ void NativeDeskBackend::updateKeyboardDodge()
     if (m_dodged != target) {
         m_dodged = target;
         m_dodgeBefore = target->moveResizeGeometry();
+        if (m_restoring == target) {
+            // Up again before it got all the way back: where it was going is
+            // where it was, not the size it was stuck at.
+            if (!m_restoreMaximized && target->maximizeMode() == MaximizeRestore) {
+                m_dodgeBefore = m_restoreGeometry;
+            }
+            m_restoring = nullptr;
+        }
         m_dodgeMaximize = int(target->maximizeMode());
         m_dodgeRestore = target->geometryRestore();
+        m_dodgeByHand = false;
+        m_dodgeResends = 0;
         if (target->maximizeMode() != MaximizeRestore) {
             target->maximize(MaximizeRestore);
         }
+        watchDodge(target);
         qInfo("nativedesk: keyboard up, fitting %s above it", qPrintable(target->resourceClass()));
+    } else if (m_dodgeByHand) {
+        return; // moved or resized by hand meanwhile: it stays as the user left it
     }
     m_dodgeGeometry = area;
     target->moveResize(area);
+    m_dodgeTries = 0;
+    m_dodgeGood = 0;
+    m_dodgeTimer->start(kDodgeDelays[0]);
+}
+
+// Follows the fitted window: a drag or a resize by hand leaves it be, and a
+// size change it makes on its own (snapping back to its old size once a page
+// has loaded) is looked at again.
+void NativeDeskBackend::watchDodge(Window *w)
+{
+    if (!m_dodgeTimer) {
+        m_dodgeTimer = new QTimer(this);
+        m_dodgeTimer->setSingleShot(true);
+        connect(m_dodgeTimer, &QTimer::timeout, this, &NativeDeskBackend::checkDodge);
+    }
+    for (auto &c : m_dodgeWatch) {
+        disconnect(c);
+    }
+    m_dodgeWatch[0] = connect(w, &Window::interactiveMoveResizeStarted, this, [this] {
+        m_dodgeByHand = true;
+        m_dodgeTimer->stop();
+    });
+    m_dodgeWatch[1] = connect(w, &Window::frameGeometryChanged, this, [this] {
+        if (m_dodged && !m_dodgeByHand && m_keyboardPx > 0 && !m_dodgeTimer->isActive()) {
+            m_dodgeTries = 0;
+            m_dodgeGood = 0;
+            m_dodgeTimer->start(kDodgeDelays[1]);
+        }
+    });
+    m_dodgeWatch[2] = connect(w, &Window::maximizedChanged, this, [this] {
+        if (m_dodged && m_dodged->maximizeMode() != MaximizeRestore) {
+            m_dodgeByHand = true; // maximized by hand over the keyboard
+            m_dodgeTimer->stop();
+        }
+    });
+}
+
+void NativeDeskBackend::checkDodge()
+{
+    Window *w = m_dodged;
+    if (!w || w->isDeleted() || m_keyboardPx <= 0 || m_dodgeByHand) {
+        return;
+    }
+    if (placedByHand(w) || w->maximizeMode() != MaximizeRestore) {
+        m_dodgeByHand = true;
+        return;
+    }
+    const QRectF frame = w->frameGeometry();
+    if (fitsAbove(frame, m_dodgeGeometry)) {
+        // Looked at twice: an app can take the size, then put its old one back.
+        if (++m_dodgeGood >= 2) {
+            if (m_dodgeResends > 0) {
+                qInfo("nativedesk: %s fits above the keyboard after %d resend(s)", qPrintable(w->resourceClass()),
+                      m_dodgeResends);
+            }
+            return;
+        }
+    } else {
+        m_dodgeGood = 0;
+        // KWin still waiting on its answer (moveResizeGeometry is still ours):
+        // a busy app gets a few checks' time before being asked again. If it
+        // answered with another size, KWin took that as the window's: ask again now.
+        const bool answered = !nearRect(w->moveResizeGeometry(), m_dodgeGeometry);
+        if (answered || m_dodgeTries >= 3) {
+            if (m_dodgeResends >= kMaxResends) {
+                qWarning("nativedesk: %s stays %.0fx%.0f, not %.0fx%.0f above the keyboard; giving up",
+                         qPrintable(w->resourceClass()), frame.width(), frame.height(), m_dodgeGeometry.width(),
+                         m_dodgeGeometry.height());
+                return;
+            }
+            ++m_dodgeResends;
+            qInfo("nativedesk: %s is %.0fx%.0f, not %.0fx%.0f above the keyboard (%s); resize %d sent again",
+                  qPrintable(w->resourceClass()), frame.width(), frame.height(), m_dodgeGeometry.width(),
+                  m_dodgeGeometry.height(), answered ? "answered with another size" : "no answer yet", m_dodgeResends);
+            w->moveResize(m_dodgeGeometry);
+        }
+    }
+    m_dodgeTimer->start(kDodgeDelays[std::min(++m_dodgeTries, kDodgeChecks - 1)]);
 }
 
 void NativeDeskBackend::restoreDodged()
 {
     Window *w = m_dodged;
     m_dodged = nullptr;
+    for (auto &c : m_dodgeWatch) {
+        disconnect(c);
+    }
+    if (m_dodgeTimer) {
+        m_dodgeTimer->stop();
+    }
     if (!w || w->isDeleted()) {
         return;
     }
-    // Moved, resized or maximized by hand meanwhile: it stays as the user left it.
-    if (w->moveResizeGeometry() != m_dodgeGeometry || w->maximizeMode() != MaximizeRestore) {
+    // Moved, resized, tiled or maximized by hand meanwhile: it stays as the
+    // user left it. (Not judged by its size: an app that never reached the
+    // fitted size still goes back.)
+    if (m_dodgeByHand || placedByHand(w) || w->maximizeMode() != MaximizeRestore) {
         return;
     }
+    m_restoreMaximized = false;
     if (m_dodgeMaximize != MaximizeRestore) {
         w->maximize(MaximizeMode(m_dodgeMaximize), m_dodgeRestore);
+        m_restoreMaximized = m_dodgeMaximize == MaximizeFull;
+        m_restoreGeometry = workspace()->clientArea(MaximizeArea, w);
     } else {
         w->moveResize(m_dodgeBefore);
+        m_restoreGeometry = m_dodgeBefore;
     }
     qInfo("nativedesk: keyboard gone, %s back", qPrintable(w->resourceClass()));
+    // Checked the same way: a busy app can miss growing back too. (Half
+    // maximized windows are left to KWin.)
+    if (m_dodgeMaximize != MaximizeRestore && !m_restoreMaximized) {
+        return;
+    }
+    if (!m_restoreTimer) {
+        m_restoreTimer = new QTimer(this);
+        m_restoreTimer->setSingleShot(true);
+        connect(m_restoreTimer, &QTimer::timeout, this, &NativeDeskBackend::checkRestore);
+    }
+    disconnect(m_restoreWatch);
+    m_restoring = w;
+    m_restoreTries = 0;
+    m_restoreGood = 0;
+    m_restoreWatch = connect(w, &Window::interactiveMoveResizeStarted, this, [this, w] {
+        if (m_restoring == w) {
+            m_restoring = nullptr; // dragged or resized by hand
+        }
+    });
+    m_restoreTimer->start(kDodgeDelays[0]);
 }
 
-QMargins deskdroidSafeMargins(const Output *output)
+void NativeDeskBackend::checkRestore()
+{
+    Window *w = m_restoring;
+    if (!w || w->isDeleted() || w == m_dodged) {
+        return;
+    }
+    const MaximizeMode want = m_restoreMaximized ? MaximizeFull : MaximizeRestore;
+    if (placedByHand(w) || w->maximizeMode() != want) {
+        m_restoring = nullptr;
+        return;
+    }
+    if (m_restoreMaximized) {
+        m_restoreGeometry = workspace()->clientArea(MaximizeArea, w);
+    }
+    const QRectF frame = w->frameGeometry();
+    if (nearRect(frame, m_restoreGeometry)) {
+        if (++m_restoreGood >= 2) {
+            m_restoring = nullptr;
+            return;
+        }
+    } else {
+        m_restoreGood = 0;
+        const bool answered = !nearRect(w->moveResizeGeometry(), m_restoreGeometry);
+        if (answered || m_restoreTries >= 3) {
+            if (m_restoreTries >= kMaxResends) {
+                qWarning("nativedesk: %s stays %.0fx%.0f, not back to %.0fx%.0f; giving up", qPrintable(w->resourceClass()),
+                         frame.width(), frame.height(), m_restoreGeometry.width(), m_restoreGeometry.height());
+                m_restoring = nullptr;
+                return;
+            }
+            qInfo("nativedesk: %s is %.0fx%.0f, not back to %.0fx%.0f; resize sent again", qPrintable(w->resourceClass()),
+                  frame.width(), frame.height(), m_restoreGeometry.width(), m_restoreGeometry.height());
+            w->moveResize(m_restoreGeometry);
+        }
+    }
+    m_restoreTimer->start(kDodgeDelays[std::min(++m_restoreTries, kDodgeChecks - 1)]);
+}
+
+QMargins deskdroidSafeMargins(const LogicalOutput *output)
 {
     const qreal s = output ? output->scale() : 1;
-    // Sideways only: panels may still touch the top and bottom edges.
-    return QMargins(std::ceil(deskdroidSafePx[0] / s), 0, std::ceil(deskdroidSafePx[2] / s), 0);
+    // The cutouts sideways only: panels may still touch the top and bottom
+    // edges, unless Android's bars are kept there (see-through, over the
+    // wallpaper, which still reaches every edge).
+    return QMargins(std::ceil(std::max(deskdroidSafePx[0], deskdroidBarPx[0]) / s), std::ceil(deskdroidBarPx[1] / s),
+                    std::ceil(std::max(deskdroidSafePx[2], deskdroidBarPx[2]) / s), std::ceil(deskdroidBarPx[3] / s));
 }
 
 // Windows (maximized, placed) keep out of the same margins as the panels,
 // in landscape only: upright, the sides' margins are the rounded corners'
 // radius, too much to lose from a narrow screen for corners alone.
-QMargins deskdroidWindowMargins(const Output *output)
+QMargins deskdroidWindowMargins(const LogicalOutput *output)
 {
     if (!output) {
         return QMargins();
     }
     const QSize px = output->pixelSize();
-    return px.width() > px.height() ? deskdroidSafeMargins(output) : QMargins();
+    if (px.width() > px.height()) {
+        return deskdroidSafeMargins(output);
+    }
+    // Upright: Android's kept bars only.
+    const qreal s = output->scale();
+    return QMargins(std::ceil(deskdroidBarPx[0] / s), std::ceil(deskdroidBarPx[1] / s),
+                    std::ceil(deskdroidBarPx[2] / s), std::ceil(deskdroidBarPx[3] / s));
 }
 
 void NativeDeskBackend::readMessages()
@@ -1258,6 +1446,10 @@ void NativeDeskBackend::readMessages()
             // whatever scale KWin's output configuration settled on.
             m_pointer->pointer(QPointF(m.pointer.x, m.pointer.y) / outputScale(), m.pointer.buttons);
             break;
+        case NDESK_RELATIVE:
+            m_pointerButtons = m.relative.buttons;
+            m_pointer->relative(QPointF(m.relative.dx, m.relative.dy) / outputScale(), m.relative.buttons);
+            break;
         case NDESK_TOUCH:
             // A tap in a text field, as for a click: the phone's keyboard
             // hears the field's text again, once the finger lifts (apps move
@@ -1270,6 +1462,16 @@ void NativeDeskBackend::readMessages()
                 });
             }
             m_touch->touch(m.touch.kind, m.touch.id, QPointF(m.touch.x, m.touch.y) / outputScale());
+            // What the finger landed on, for the app: a swipe up that starts
+            // on a window or a panel is that app's (a page scrolling), and
+            // only one on the bare desktop opens the app drawer.
+            if (m.touch.kind == NDESK_TOUCH_DOWN && input()) {
+                Window *under = input()->findToplevel(QPointF(m.touch.x, m.touch.y) / outputScale());
+                ndesk_msg t = {};
+                t.op = NDESK_TOUCHED;
+                t.touched.on_window = (under && !under->isDesktop()) ? 1 : 0;
+                send(t);
+            }
             break;
         case NDESK_SCROLL:
             if (m.scroll.wheel) {
@@ -1291,8 +1493,8 @@ void NativeDeskBackend::readMessages()
                     // workspace has moved things, and again when panels have followed.
                     for (int ms : {0, 150}) {
                         QTimer::singleShot(ms, this, [] {
-                            if (Compositor::self()) {
-                                Compositor::self()->scene()->addRepaintFull();
+                            if (auto scene = kwinApp()->scene()) {
+                                scene->addRepaintFull();
                             }
                         });
                     }
@@ -1308,10 +1510,13 @@ void NativeDeskBackend::readMessages()
         case NDESK_SAFE:
             // Where the cutout and rounded corners are: panels (layer shell)
             // and maximized windows keep out of it, see add-to-kwin.py.
+            // Android's bars, when they're kept on screen: the same.
             deskdroidSafePx[0] = m.safe.left;
-            deskdroidSafePx[1] = m.safe.top;
             deskdroidSafePx[2] = m.safe.right;
-            deskdroidSafePx[3] = m.safe.bottom;
+            deskdroidBarPx[0] = m.safe.bar_left;
+            deskdroidBarPx[1] = m.safe.top;
+            deskdroidBarPx[2] = m.safe.bar_right;
+            deskdroidBarPx[3] = m.safe.bottom;
             if (Workspace::self()) {
                 Workspace::self()->scheduleRearrange();
             }
@@ -1350,16 +1555,187 @@ void NativeDeskBackend::readMessages()
                 // A gesture (System Settings › Gestures): the start menu, as the Meta key opens it.
                 QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(QStringLiteral("org.kde.plasmashell"),
                     QStringLiteral("/PlasmaShell"), QStringLiteral("org.kde.PlasmaShell"), QStringLiteral("activateLauncherMenu")));
+            } else if (m.action.action == NDESK_ACTION_LEAVE_EDIT) {
+                // The app drawer came up over the desktop: edit mode ends (a no-op when it's off).
+                QDBusMessage set = QDBusMessage::createMethodCall(QStringLiteral("org.kde.plasmashell"), QStringLiteral("/PlasmaShell"),
+                    QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Set"));
+                set << QStringLiteral("org.kde.PlasmaShell") << QStringLiteral("editMode") << QVariant::fromValue(QDBusVariant(false));
+                QDBusConnection::sessionBus().asyncCall(set);
             } else if (m.action.action == NDESK_ACTION_OVERVIEW) {
                 // A gesture: Overview, through its global shortcut (Meta+W).
                 QDBusMessage invoke = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kglobalaccel"),
                     QStringLiteral("/component/kwin"), QStringLiteral("org.kde.kglobalaccel.Component"), QStringLiteral("invokeShortcut"));
                 invoke << QStringLiteral("Overview");
                 QDBusConnection::sessionBus().asyncCall(invoke);
+            } else if (m.action.action == NDESK_ACTION_SLEEP || m.action.action == NDESK_ACTION_WAKE) {
+                sleepWindows(m.action.action == NDESK_ACTION_SLEEP);
+            } else if (m.action.action == NDESK_ACTION_WINDOW_MINIMIZE) {
+                minimizeFront();
+            } else if (m.action.action == NDESK_ACTION_WINDOW_CLOSE) {
+                closeFront();
+            } else if (m.action.action == NDESK_ACTION_MINIMIZE_ALL) {
+                minimizeAll();
+            } else if (m.action.action >= NDESK_ACTION_WINDOW_MAXIMIZE && m.action.action <= NDESK_ACTION_WINDOW_CLOSE) {
+                // A gesture on the focused window: KWin's own shortcut for it, as a key combination would.
+                static const char *const shortcuts[] = {"Window Maximize", "Window Minimize", "Window Quick Tile Left",
+                    "Window Quick Tile Right", "Window Quick Tile Top", "Window Quick Tile Bottom", "Window Fullscreen", "Window Close"};
+                QDBusMessage invoke = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kglobalaccel"),
+                    QStringLiteral("/component/kwin"), QStringLiteral("org.kde.kglobalaccel.Component"), QStringLiteral("invokeShortcut"));
+                invoke << QString::fromLatin1(shortcuts[m.action.action - NDESK_ACTION_WINDOW_MAXIMIZE]);
+                QDBusConnection::sessionBus().asyncCall(invoke);
             }
             break;
         }
     }
+}
+
+/*
+ * The phone asleep: every window gets the "suspended" state, as KWin gives a
+ * minimized one (WindowItem::updateVisibility), but stays where it is. Apps
+ * then behave as when minimized: Qt and GTK stop drawing, Firefox treats its
+ * pages as hidden (no video decoding, slowed timers), Electron throttles.
+ * Their sound goes on. On wake each window gets back the state its
+ * visibility gives it. Windows opened while asleep are suspended too.
+ */
+void NativeDeskBackend::sleepWindows(bool sleeping)
+{
+    if (!workspace() || sleeping == m_sleeping) {
+        return;
+    }
+    m_sleeping = sleeping;
+    static QMetaObject::Connection added;
+    QObject::disconnect(added);
+    if (sleeping) {
+        added = QObject::connect(workspace(), &Workspace::windowAdded, workspace(), [this](Window *w) {
+            // Once it has drawn (KWin sets the state from its visibility then).
+            QObject::connect(w, &Window::readyForPaintingChanged, w, [this, w]() {
+                if (m_sleeping && !w->isDeleted() && !w->isLockScreen() && !w->isInputMethod()) {
+                    w->setSuspended(true);
+                }
+            });
+        });
+    }
+    int n = 0;
+    const auto windows = workspace()->windows();
+    for (Window *w : windows) {
+        if (!w || w->isDeleted() || w->isLockScreen() || w->isInputMethod()) {
+            continue;
+        }
+        bool hidden = w->isMinimized() || w->isHidden() || w->isHiddenByShowDesktop()
+            || !w->isOnCurrentDesktop() || !w->isOnCurrentActivity();
+        bool suspend = sleeping || hidden;
+        if (w->isSuspended() != suspend) {
+            w->setSuspended(suspend);
+            ++n;
+        }
+    }
+    qInfo("nativedesk: %s: %d windows %s", sleeping ? "asleep" : "awake", n, sleeping ? "suspended" : "resumed");
+}
+
+/*
+ * A window the minimize gestures may take: an app's own window on the screen
+ * now, not a panel, the desktop, a popup or the keyboard. Minimized, KWin's
+ * Squash effect shrinks it into the button the task manager published for it
+ * (its iconGeometry), rather than Show Desktop's slide off the screen.
+ */
+static bool minimizableOnScreen(Window *w)
+{
+    return w && !w->isDeleted() && w->isClient() && (w->isNormalWindow() || w->isDialog()) && w->isMinimizable()
+        && !w->isMinimized() && !w->isHiddenByShowDesktop() && !w->isHidden() && w->isOnCurrentDesktop()
+        && w->isOnCurrentActivity() && !w->isLockScreen() && !w->isInputMethod();
+}
+
+// The front window that fits: the one in use, else the topmost one (the desktop or a panel had focus).
+static Window *frontWindow(bool (*fits)(Window *))
+{
+    Window *front = workspace()->activeWindow();
+    if (fits(front)) {
+        return front;
+    }
+    const auto &stack = workspace()->stackingOrder();
+    for (auto it = stack.crbegin(); it != stack.crend(); ++it) {
+        if (fits(*it)) {
+            return *it;
+        }
+    }
+    return nullptr;
+}
+
+void NativeDeskBackend::minimizeFront()
+{
+    if (!workspace()) {
+        return;
+    }
+    if (Window *front = frontWindow(minimizableOnScreen)) {
+        front->setMinimized(true);
+    }
+}
+
+// A gesture (three fingers pinched, by default): the front window closes, as
+// its close button would (an app may still ask to save first).
+void NativeDeskBackend::closeFront()
+{
+    if (!workspace()) {
+        return;
+    }
+    Window *front = frontWindow([](Window *w) {
+        return w && !w->isDeleted() && w->isClient() && (w->isNormalWindow() || w->isDialog()) && w->isCloseable()
+            && !w->isMinimized() && !w->isHiddenByShowDesktop() && !w->isHidden() && w->isOnCurrentDesktop()
+            && w->isOnCurrentActivity() && !w->isLockScreen() && !w->isInputMethod();
+    });
+    if (front) {
+        front->closeWindow();
+    }
+}
+
+// Every window into the taskbar; with none left on the screen, the ones it
+// minimized come back, in their order, and the one in use is again.
+void NativeDeskBackend::minimizeAll()
+{
+    if (!workspace()) {
+        return;
+    }
+    // Ones restored or closed meanwhile are no longer ours to bring back.
+    m_minimizedAll.removeIf([](const QPointer<Window> &w) {
+        return !w || w->isDeleted() || !w->isMinimized();
+    });
+    QList<Window *> take;
+    for (Window *w : workspace()->stackingOrder()) {
+        if (minimizableOnScreen(w)) {
+            take << w;
+        }
+    }
+    if (!take.isEmpty()) {
+        if (m_minimizedAll.isEmpty() || minimizableOnScreen(workspace()->activeWindow())) {
+            m_minimizedAllActive = workspace()->activeWindow();
+        }
+        for (Window *w : std::as_const(take)) {
+            m_minimizedAll << QPointer<Window>(w);
+            w->setMinimized(true);
+        }
+        qInfo("nativedesk: minimize all: %lld windows into the taskbar", (long long)take.size());
+        return;
+    }
+    const auto back = std::exchange(m_minimizedAll, {});
+    for (const QPointer<Window> &w : back) {
+        if (w && !w->isDeleted()) {
+            w->setMinimized(false);
+        }
+    }
+    Window *active = m_minimizedAllActive;
+    if (!active || active->isDeleted() || active->isMinimized()) {
+        active = nullptr;
+        for (auto it = back.crbegin(); it != back.crend() && !active; ++it) {
+            if (*it && !(*it)->isDeleted() && !(*it)->isMinimized()) {
+                active = *it;
+            }
+        }
+    }
+    if (active) {
+        workspace()->activateWindow(active);
+    }
+    m_minimizedAllActive.clear();
+    qInfo("nativedesk: minimize all: %lld windows back", (long long)back.size());
 }
 
 void NativeDeskBackend::back()
@@ -1449,31 +1825,6 @@ void NativeDeskBackend::freeBuffers()
     }
 }
 
-void NativeDeskBackend::submit(const QImage &image)
-{
-    if (m_fd < 0 || !ensureBuffers(image.size(), false)) {
-        return;
-    }
-    const int id = acquire();
-    Buffer &b = m_buffers[id];
-    AHardwareBuffer_Desc d;
-    AHardwareBuffer_describe(b.ahb, &d);
-    void *dst = nullptr;
-    if (AHardwareBuffer_lock(b.ahb, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, &dst) != 0) {
-        return;
-    }
-    const int rowBytes = std::min<int>(image.width(), d.width) * 4;
-    for (int y = 0; y < std::min<int>(image.height(), d.height); y++) {
-        memcpy(static_cast<char *>(dst) + size_t(y) * d.stride * 4, image.constScanLine(y), rowBytes);
-    }
-    int fence = -1;
-    AHardwareBuffer_unlock(b.ahb, &fence);
-    commit(id, fence);
-    if (fence >= 0) {
-        ::close(fence);
-    }
-}
-
 void NativeDeskBackend::commit(int id, int fence)
 {
     ndesk_msg m = {};
@@ -1483,6 +1834,9 @@ void NativeDeskBackend::commit(int id, int fence)
     m.commit.y_invert = 0;
     send(m, fence);
     m_buffers[id].busy = true;
+    if (m_output) {
+        m_output->bufferCommitted();
+    }
 }
 
 } // namespace KWin

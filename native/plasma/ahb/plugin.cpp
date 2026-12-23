@@ -14,6 +14,9 @@
  * Without the global (KWin compositing on the CPU), the integration is
  * invalid and Qt falls back to shared memory and its software renderer.
  */
+// Before any include: Qt 6.12's headers pull in EGL themselves.
+#define EGL_EGLEXT_PROTOTYPES
+#define GL_GLEXT_PROTOTYPES
 #include <android/hardware_buffer.h>
 #include <dlfcn.h>
 #include <sys/socket.h>
@@ -28,8 +31,6 @@
 #include <QtWaylandClient/private/qwaylandwindow_p.h>
 #include <qpa/qplatformopenglcontext.h>
 
-#define EGL_EGLEXT_PROTOTYPES
-#define GL_GLEXT_PROTOTYPES
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -469,6 +470,12 @@ public:
     QPlatformOpenGLContext *createPlatformOpenGLContext(const QSurfaceFormat &format, QPlatformOpenGLContext *share) const override
     {
         return new AhbContext(format, share);
+    }
+
+    // Qt 6.12: wrapping a foreign EGL context (QNativeInterface::QEGLContext); unused here.
+    QOpenGLContext *createOpenGLContext(EGLContext, EGLDisplay, QOpenGLContext *) const override
+    {
+        return nullptr;
     }
 
     void *nativeResource(NativeResource resource) override

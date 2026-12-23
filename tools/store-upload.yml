@@ -1,0 +1,46 @@
+# Joins the store files pushed in parts to this temporary branch, checks them
+# against index.json, uploads them to the store-pr-31 release (Agora's
+# catalog), then deletes the branch. Pushed by tools/store-publish.sh in the
+# DeskDroid repository from tools/store-upload.yml; never merged anywhere.
+name: Store upload (temporary)
+on:
+  push:
+    branches: [store-upload-tmp]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Join, check and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir out
+          cp parts/*.png parts/index.json out/ 2>/dev/null || cp parts/index.json out/
+          for first in parts/*.part00; do
+            [ -e "$first" ] || continue
+            n=$(basename "$first" .part00); cat parts/"$n".part* > out/"$n"
+          done
+          python3 - <<'PY'
+          import json, hashlib, os, sys
+          bad = 0
+          for a in json.load(open('out/index.json'))['apps']:
+              p = 'out/' + a['file']
+              if not os.path.exists(p): continue   # already on the release
+              h = hashlib.sha256(open(p, 'rb').read()).hexdigest()
+              if h != a['sha256'] or os.path.getsize(p) != a['size']: print('BAD', p); bad = 1
+              else: print('ok', p)
+          sys.exit(bad)
+          PY
+          files=$(ls out/* | grep -v '/index.json$' || true)
+          [ -z "$files" ] || gh release upload store-pr-31 $files --clobber
+          gh release upload store-pr-31 out/index.json --clobber
+      - name: Delete this branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE repos/${{ github.repository }}/git/refs/heads/store-upload-tmp

@@ -85,8 +85,13 @@ class Frame:
     def solid(self, color, opacity=1.0):
         return self.add(self.outline(), color, opacity)
 
-    def bordered(self, fill, border, bw=1.0, fill_opacity=1.0, border_opacity=1.0):
-        if border:
+    def bordered(self, fill, border, bw=1.0, fill_opacity=1.0, border_opacity=1.0, clear=False):
+        """clear: draw the border as a ring only, so a see-through fill shows
+        what's behind the frame. Otherwise the border's colour covers the
+        whole shape under the fill, which makes the frame opaque."""
+        if border and clear:
+            self.ring(border, bw, border_opacity)
+        elif border:
             self.add(self.outline(), border, border_opacity)
         if fill:
             self.add(self.outline(bw if border else 0), fill, fill_opacity)
@@ -137,9 +142,9 @@ class Frame:
 
     def _paint(self, paint, col, row):
         if paint == "rainbow-h":
-            return {0: RED, 2: PINK}.get(col, "url(#rbh)")
+            return {0: RAINBOW[0], 2: RAINBOW[-1]}.get(col, "url(#rbh)")
         if paint == "rainbow-v":
-            return {0: RED, 2: PINK}.get(row, "url(#rbv)")
+            return {0: RAINBOW[0], 2: RAINBOW[-1]}.get(row, "url(#rbv)")
         return paint
 
     def _layer(self, poly, paint, op, rect, col, row, ox, oy):
@@ -195,7 +200,29 @@ def shadow_pieces(prefix, size, ox, oy, color="#000000", alpha=0.55, center=8, s
     return "\n".join(out), W
 
 
+ACCENT_FILLS = (MAGENTA, MAGENTA_HI)
+
+
+def accentify(body):
+    """With ACCENT: every magenta fill (or stroke) drawn in KDE's Highlight
+    colour instead, via KSvg's colour-scheme style sheet."""
+    import re
+    if not ACCENT:
+        return body, ""
+    def tag(m):
+        t = m.group(0)
+        for attr in ("fill", "stroke"):
+            for c in ACCENT_FILLS:
+                if f'{attr}="{c}"' in t and "class=" not in t:
+                    t = t.replace(f'{attr}="{c}"', f'{attr}="currentColor" class="ColorScheme-Highlight"', 1)
+        return t
+    body = re.sub(r"<(?:path|rect|polygon|circle)\b[^>]*>", tag, body)
+    return body, f'<style type="text/css" id="current-color-scheme">.ColorScheme-Highlight{{color:{MAGENTA};}}</style>'
+
+
 def svg(body, w, h, extra_defs=""):
+    body, style = accentify(body)
+    extra_defs = style + extra_defs
     return (f'<?xml version="1.0" encoding="UTF-8"?>\n'
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">\n'
             f'<defs>{DEFS}{extra_defs}</defs>\n{body}\n</svg>\n')

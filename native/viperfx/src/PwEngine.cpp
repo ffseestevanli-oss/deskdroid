@@ -328,7 +328,12 @@ void PwEngine::onProcess() {
             il = std::max(il, std::fabs(buf[i * 2]));
             ir = std::max(ir, std::fabs(buf[i * 2 + 1]));
         }
-        dsp.process(buf, frames);
+        // Nothing playing (the sink is fed silence) for over 2 s: ViPER's tails
+        // have died out, so the silence passes through without the effects.
+        // Idle, the DSP no longer costs a tenth of a core on the slow cores.
+        if (il > 1e-5f || ir > 1e-5f) silentFrames = 0;
+        else if (silentFrames < (uint64_t) kSkipAfterFrames) silentFrames += frames;
+        if (silentFrames < (uint64_t) kSkipAfterFrames) dsp.process(buf, frames);
         for (uint32_t i = 0; i < frames; i++) {
             ol = std::max(ol, std::fabs(buf[i * 2]));
             orr = std::max(orr, std::fabs(buf[i * 2 + 1]));

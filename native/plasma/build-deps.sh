@@ -147,7 +147,7 @@ build_libffi() {
 
 # wayland-scanner for the build machine first, then the libraries for Android.
 build_wayland() {
-  local s; s="$(unpack https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.24.0/downloads/wayland-1.24.0.tar.xz wayland-1.24.0.tar.xz)"
+  local s; s="$(unpack https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.26.0/downloads/wayland-1.26.0.tar.xz wayland-1.26.0.tar.xz)"
   meson setup "$s/_host" "$s" --prefix="$HOSTPREFIX" --libdir=lib --buildtype=release \
     -Dlibraries=false -Ddocumentation=false -Ddtd_validation=false -Dtests=false
   ninja -C "$s/_host" install
@@ -157,7 +157,7 @@ build_wayland() {
 }
 
 build_wayland_protocols() {
-  local s; s="$(unpack https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.45/downloads/wayland-protocols-1.45.tar.xz wayland-protocols-1.45.tar.xz)"
+  local s; s="$(unpack https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.50/downloads/wayland-protocols-1.50.tar.xz wayland-protocols-1.50.tar.xz)"
   meson_cross "$s" -Dtests=false
 }
 
@@ -190,11 +190,20 @@ build_lcms2() {
   meson_cross "$s" -Dutils=false
 }
 
-build_libdrm() {
-  local s; s="$(unpack https://dri.freedesktop.org/libdrm/libdrm-2.4.125.tar.xz libdrm-2.4.125.tar.xz)"
+build_libdrm() { # 2.4.127+: KWin 6.8
+  local s; s="$(unpack https://dri.freedesktop.org/libdrm/libdrm-2.4.131.tar.xz libdrm-2.4.131.tar.xz)"
   meson_cross "$s" -Dintel=disabled -Dradeon=disabled -Damdgpu=disabled -Dnouveau=disabled -Dvmwgfx=disabled \
     -Domap=disabled -Dexynos=disabled -Dfreedreno=disabled -Dtegra=disabled -Dvc4=disabled -Detnaviv=disabled \
     -Dcairo-tests=disabled -Dman-pages=disabled -Dvalgrind=disabled -Dtests=false -Dudev=false
+}
+
+# Vulkan's C++ headers (vulkan_raii.hpp), which KWin 6.8 builds against; the
+# NDK's headers are older and C only. The loader is Android's libvulkan.so.
+build_vulkan_headers() {
+  local s; s="$(unpack https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.369.tar.gz vulkan-headers-1.4.369.tar.gz)"
+  cmake -S "$s" -B "$s/_build" -DCMAKE_INSTALL_PREFIX="$PREFIX" -DVULKAN_HEADERS_ENABLE_MODULE=OFF -DVULKAN_HEADERS_ENABLE_TESTS=OFF
+  cmake --install "$s/_build"
+  test -e "$PREFIX/include/vulkan/vulkan_raii.hpp"
 }
 
 build_libxcvt() {
@@ -343,7 +352,7 @@ PC
 # D-Bus and no Wayland client, and KWin needs both. Needs QT_HOST_PATH, a
 # desktop Qt of the same version for the build tools (moc, qtwaylandscanner...).
 
-QT_VERSION=6.8.3
+QT_VERSION=6.12.1
 qt_src() { # <module>: unpacked source of one Qt module
   unpack "https://download.qt.io/archive/qt/${QT_VERSION%.*}/$QT_VERSION/submodules/$1-everywhere-src-$QT_VERSION.tar.xz" \
     "$1-everywhere-src-$QT_VERSION.tar.xz"
@@ -372,9 +381,14 @@ build_qtbase() {
   : "${QT_HOST_PATH:?set QT_HOST_PATH to a desktop Qt $QT_VERSION}"
   local s; s="$(qt_src qtbase)"
   # Qt only looks for Wayland on Linux; KWin's Qt needs it (QtWaylandClient).
-  perl -0pi -e 's/if\(\(LINUX\) OR QT_FIND_ALL_PACKAGES_ALWAYS\)(\s*qt_find_package\(Wayland)/if((LINUX OR ANDROID) OR QT_FIND_ALL_PACKAGES_ALWAYS)$1/' \
+  # (Since Qt 6.10 the Wayland client, QtWaylandClient and its platform plugin, is part of qtbase.)
+  perl -0pi -e 's/if\(LINUX OR FREEBSD OR QT_FIND_ALL_PACKAGES_ALWAYS\)(\s*qt_find_package\(Wayland)/if(LINUX OR FREEBSD OR ANDROID OR QT_FIND_ALL_PACKAGES_ALWAYS)$1/' \
     "$s/src/gui/configure.cmake"
-  grep -q "LINUX OR ANDROID" "$s/src/gui/configure.cmake"
+  grep -q "FREEBSD OR ANDROID" "$s/src/gui/configure.cmake"
+  # ...and the Wayland platform plugin needs qtwaylandscanner, which a cross
+  # build takes from QT_HOST_PATH only when the tool's feature is on.
+  perl -0pi -e 's/(qt_feature\("qtwaylandscanner" PRIVATE\s+CONDITION [^\n]*?) AND NOT ANDROID/$1/' "$s/src/tools/configure.cmake"
+  ! sed -n '/qt_feature("qtwaylandscanner"/,/)/p' "$s/src/tools/configure.cmake" | grep -q "NOT ANDROID"
   # Likewise xkbcommon (only looked for with X11); KWin uses Qt's xkbcommon helpers.
   perl -0pi -e 's/if\(\(X11_SUPPORTED\) OR QT_FIND_ALL_PACKAGES_ALWAYS\)(\s*qt_find_package\(XKB 0)/if((X11_SUPPORTED OR ANDROID) OR QT_FIND_ALL_PACKAGES_ALWAYS)$1/' \
     "$s/src/gui/configure.cmake"
@@ -430,6 +444,30 @@ build_ffmpeg() {
     --enable-protocol=file,pipe --enable-filter=buffer,buffersink,yadif,scale,format,null && make -j"$JOBS" && make install)
   test -e "$PREFIX/ffmpeg/lib/libavcodec.a"
   test -e "$PREFIX/ffmpeg/lib/libswscale.a"
+}
+# Etherium's (native/firefox) H.264, HEVC, AAC and MP3: Firefox decodes those
+# with the system's FFmpeg, which it opens by name (libavcodec.so.61, from
+# dom/media/platforms/ffmpeg) and finds libavutil's functions through, so
+# FFmpeg 7.1's libavcodec with libavutil in it, its API exported. Its own
+# FFmpeg (ffvpx) has only VP8, VP9, AV1, Opus, Vorbis, FLAC and MP3, so without
+# it Facebook's and Reddit's videos (H.264/AAC) don't play. Not the desktop's
+# FFmpeg above: that one's symbols are hidden, for Qt's plugin.
+build_firefox_ffmpeg() {
+  local s; s="$(unpack https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n7.1.1.tar.gz ffmpeg-7.1.1.tar.gz)"
+  (cd "$s" && ./configure --target-os=android --arch=aarch64 --cpu=armv8-a --enable-cross-compile \
+    --cc="$CC" --nm="$BIN/llvm-nm" --ar="$BIN/llvm-ar" --ranlib="$BIN/llvm-ranlib" --strip="$BIN/llvm-strip" \
+    --enable-static --disable-shared --enable-pic --disable-programs --disable-doc \
+    --disable-avdevice --disable-avformat --disable-avfilter --disable-swresample --disable-swscale --disable-postproc \
+    --disable-network --disable-autodetect --enable-pthreads --disable-everything \
+    --enable-decoder=h264,hevc,aac,aac_fixed,aac_latm,mp3,mp3float --enable-parser=h264,hevc,aac,aac_latm,mpegaudio \
+    && make -j"$JOBS")
+  printf 'LIBAVCODEC_61 {\n  global: av_*; avcodec_*; avutil_*;\n  local: *;\n};\n' > "$WORK/firefox-ffmpeg.ver"
+  rm -rf "$PREFIX/ffmpeg-firefox" && mkdir -p "$PREFIX/ffmpeg-firefox"
+  "$CC" -shared -fPIC -Wl,-soname,libavcodec.so.61 \
+    -Wl,--whole-archive "$s/libavcodec/libavcodec.a" "$s/libavutil/libavutil.a" -Wl,--no-whole-archive \
+    -Wl,--version-script="$WORK/firefox-ffmpeg.ver" -Wl,-Bsymbolic -Wl,--gc-sections \
+    -Wl,-z,max-page-size=16384 -Wl,-z,noexecstack -lm -o "$PREFIX/ffmpeg-firefox/libavcodec.so.61"
+  "$BIN/llvm-nm" -D --defined-only "$PREFIX/ffmpeg-firefox/libavcodec.so.61" | grep " av_log_set_level@" >/dev/null
 }
 # Qt Multimedia with FFmpeg's backend only, FFmpeg linked in. Android's
 # backend (MediaPlayer, Android's media service) isn't built, and its plugin
@@ -499,7 +537,8 @@ build_libcanberra() {
 # Plasma's Ocean sound theme (share/sounds/ocean), the default one.
 build_ocean_sound_theme() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/ocean-sound-theme-$PLASMA_VERSION.tar.xz" "ocean-sound-theme-$PLASMA_VERSION.tar.xz")"
-  cmake -S "$s" -B "$s/_build" -DCMAKE_INSTALL_PREFIX="$PREFIX" -DECM_DIR="$PREFIX/share/ECM/cmake"
+  cmake -S "$s" -B "$s/_build" -DCMAKE_INSTALL_PREFIX="$PREFIX" -DECM_DIR="$PREFIX/share/ECM/cmake" \
+    -DCMAKE_PREFIX_PATH="$QT_HOST_PATH"  # ECM 6.32 asks qtpaths (host Qt) for the install dirs
   cmake --install "$s/_build"
   test -e "$PREFIX/share/sounds/ocean/index.theme"
 }
@@ -507,11 +546,11 @@ build_ocean_sound_theme() {
 build_qtmultimedia() {
   # qt_src applies patches/qtmultimedia-everywhere-src (the demuxer's).
   local s; s="$(qt_src qtmultimedia)"
-  grep -q "DeskDroid: a packet without a timestamp" "$s/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegdemuxer.cpp"
+  grep -q "DeskDroid: the first packets and why demuxing ends" "$s/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegdemuxer.cpp"
   local j="$s/src/android/jar/src/org/qtproject/qt/android/multimedia/QtAudioDeviceManager.java"
-  perl -0pi -e 's/(private static void setAudioOutput\(AudioDeviceInfo deviceInfo,[^)]*\)\s*\{).*?(\n\s*m_currentOutputId = deviceInfo\.getId\(\);)/$1\n        \/\/ DeskDroid: the desktop leaves the phone audio mode and routing alone.$2/s' "$j"
+  perl -0pi -e 's/(private static boolean prepareAudioOutput\(int id\)\s*\{.*?if \(deviceInfo\.getId\(\) == id\) \{).*?(\n\s*\}\n\s*\}\n\s*return false;)/$1\n               \/\/ DeskDroid: the desktop leaves the phone audio mode and routing alone.\n               m_currentOutputId = id;\n               return true;$2/s' "$j"
   grep -q "DeskDroid: the desktop leaves" "$j"
-  ! grep -q "m_audioManager.setMode(mode)" "$j"
+  ! sed -n '/prepareAudioOutput(int id)/,/^    }/p' "$j" | grep -q "prepareAudioDevice"
   rm -f "$PREFIX"/plugins/multimedia/*androidmediaplugin* "$PREFIX"/lib/cmake/Qt6Multimedia/Qt6QAndroidMediaPlugin*
   qt_module_in "$s" -DFEATURE_ffmpeg=ON -DFFMPEG_DIR="$PREFIX/ffmpeg" -DFEATURE_native_android_backend=OFF \
     -DFEATURE_spatialaudio=OFF -DFEATURE_spatialaudio_quick3d=OFF
@@ -553,14 +592,16 @@ build_qttools() {
 
 # ---- KDE Frameworks and Plasma libraries (stage 3c) ------------------------
 
-KF_VERSION=6.16.0
-PLASMA_VERSION=6.4.5
+KF_VERSION=6.32.0
+PLASMA_VERSION=6.8.3
 kf_src() { # <name>: a framework's source
   unpack "https://download.kde.org/stable/frameworks/${KF_VERSION%.*}/$1-$KF_VERSION.tar.xz" "$1-$KF_VERSION.tar.xz"
 }
 # kde_cmake <src> [options...]: a KDE project for Android, through Qt's
 # toolchain file, with build tools (kconfig_compiler...) from the host builds.
 kde_cmake() {
+  # Qt 6.10+ loads FooPrivate targets only when asked by name; Plasma 6.4 and
+  # some apps use them without asking (QT_FIND_PRIVATE_MODULES brings them back).
   # AUTORCC on plain add_library targets uses the host rcc's zstd, which this Qt
   # (built without zstd) can't read: undefined qt_resourceFeatureZstd.
   local src="$1"; shift
@@ -571,6 +612,7 @@ kde_cmake() {
     -DKF6_HOST_TOOLING="$HOSTPREFIX/lib/cmake" -DKF_IGNORE_PLATFORM_CHECK=ON \
     -DWayland_DATADIR="$HOSTPREFIX/share/wayland" -DWaylandProtocols_DATADIR="$PREFIX/share/wayland-protocols" \
     -DCMAKE_AUTORCC_OPTIONS=--no-zstd \
+    -DQT_FIND_PRIVATE_MODULES=ON \
     -DSKIP_APPSTREAM=ON -DBUILD_TESTING=OFF -DBUILD_QCH=OFF -DBUILD_PYTHON_BINDINGS=OFF -DBUILD_DESIGNERPLUGIN=OFF "$@"
   cmake --build "$src/_android" -j "$JOBS" ${KEEP_GOING:+-- -k 0}
   cmake --install "$src/_android"
@@ -698,7 +740,7 @@ build_kservice() { kf kservice; }
 build_ksvg() { kf ksvg; }
 
 build_plasma_wayland_protocols() {
-  local s; s="$(unpack https://download.kde.org/stable/plasma-wayland-protocols/plasma-wayland-protocols-1.18.0.tar.xz plasma-wayland-protocols-1.18.0.tar.xz)"
+  local s; s="$(unpack https://download.kde.org/stable/plasma-wayland-protocols/plasma-wayland-protocols-1.23.0.tar.xz plasma-wayland-protocols-1.23.0.tar.xz)"
   kde_cmake "$s"
 }
 build_kiconthemes() {
@@ -728,21 +770,39 @@ build_breeze() {
 inputs_aurorae() { cat "$HERE"/patches/aurorae/*; }
 build_aurorae() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/aurorae-$PLASMA_VERSION.tar.xz" "aurorae-$PLASMA_VERSION.tar.xz")"
-  sed -i 's/^add_subdirectory(config)/# add_subdirectory(config)/' "$s/src/CMakeLists.txt"
-  grep -q "^# add_subdirectory(config)" "$s/src/CMakeLists.txt"
-  sed -i 's/^add_subdirectory(themes)/# add_subdirectory(themes)/' "$s/CMakeLists.txt"
-  grep -q "^# add_subdirectory(themes)" "$s/CMakeLists.txt"
+  # (Plasma 6.6: the QML Aurorae, org.kde.kwin.aurorae, is in v1/; v2/ is the new C++ one.)
+  sed -i 's/^add_subdirectory(config)/# add_subdirectory(config)/' "$s/CMakeLists.txt"
+  grep -q "^# add_subdirectory(config)" "$s/CMakeLists.txt"
+  sed -i 's/^add_subdirectory(themes)/# add_subdirectory(themes)/' "$s/v1/CMakeLists.txt"
+  grep -q "^# add_subdirectory(themes)" "$s/v1/CMakeLists.txt"
   # GLES 2's headers have no GL_RGBA8 (its value is GLES 3's and desktop GL's).
-  sed -i 's/setInternalTextureFormat(GL_RGBA8)/setInternalTextureFormat(0x8058 \/* GL_RGBA8 *\/)/' "$s/src/renderer.cpp"
-  grep -q "0x8058" "$s/src/renderer.cpp"
+  sed -i 's/setInternalTextureFormat(GL_RGBA8)/setInternalTextureFormat(0x8058 \/* GL_RGBA8 *\/)/' "$s/v1/renderer.cpp"
+  grep -q "0x8058" "$s/v1/renderer.cpp"
   # The first window after Plasma starts: its title bar's SVGs load again
   # once things are up (patches/aurorae/reload-first-svgs.py).
   python3 "$HERE/patches/aurorae/reload-first-svgs.py" "$s"
+  # DD Party's window titles in Orbitron (patches/aurorae/dd-party-title-font.py).
+  python3 "$HERE/patches/aurorae/dd-party-title-font.py" "$s"
   unandroid "$s"
   kde_cmake "$s"
   test -e "$PREFIX/plugins/org.kde.kdecoration3/org.kde.kwin.aurorae.so"
   test -e "$PREFIX/share/kwin/aurorae/aurorae.qml"
 }
+# Plasma 6.6's day/night schedule library (plasma-workspace needs it: the
+# wallpaper, the look-and-feel switcher). Without its daemon (knighttimed,
+# Qt Positioning): the schedule falls back to fixed times.
+# plasma5support 6.6's unit-conversion data engine.
+build_kunitconversion() { kf kunitconversion; }
+build_kholidays() { kf kholidays -DBUILD_QML=OFF; }
+build_knighttime() {
+  local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/knighttime-$PLASMA_VERSION.tar.xz" "knighttime-$PLASMA_VERSION.tar.xz")"
+  sed -i 's/^add_subdirectory(daemon)/# add_subdirectory(daemon)/' "$s/src/CMakeLists.txt"
+  perl -0pi -e 's/(find_package\(Qt6 [^)]*?)\n    Positioning\n/$1\n/s or die "positioning"' "$s/CMakeLists.txt"
+  unandroid "$s"
+  kde_cmake "$s"
+  test -e "$PREFIX/lib/cmake/KNightTime/KNightTimeConfig.cmake"
+}
+
 build_kdecoration() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/kdecoration-$PLASMA_VERSION.tar.xz" "kdecoration-$PLASMA_VERSION.tar.xz")"
   kde_cmake "$s"
@@ -761,8 +821,13 @@ build_kwin() {
   unandroid "$s"
   # Our backend: KWin's desktop as a window of DeskDroid's Android compositor.
   python3 "$HERE/kwin-nativedesk/add-to-kwin.py" "$s"
+  # Launch feedback (the app's icon bouncing while it starts) for touch too:
+  # upstream gives up while a finger has hidden the pointer.
+  python3 "$HERE/kwin-nativedesk/startup-feedback.py" "$s"
   # Xwayland: sockets in $XDG_RUNTIME_DIR, the X server from $KWIN_XWAYLAND.
   python3 "$HERE/kwin-nativedesk/xwayland-android.py" "$s"
+  # Plasma 6.8: a render device for Android's EGL, which has no DRM node.
+  python3 "$HERE/kwin-nativedesk/render-device-android.py" "$s"
   # Android is Linux underneath: /proc/self/exe, the same scheduler and so on.
   grep -rl --include=CMakeLists.txt 'CMAKE_SYSTEM_NAME MATCHES "Linux"' "$s" | xargs sed -i 's/CMAKE_SYSTEM_NAME MATCHES "Linux"/CMAKE_SYSTEM_NAME MATCHES "Linux|Android"/'
   # The "kill this frozen window" helper is X11 only, and the wrapper that
@@ -771,10 +836,14 @@ build_kwin() {
   # No sound theme to play the system bell with.
   sed -i 's/^find_package(Canberra REQUIRED)/find_package(Canberra)/' "$s/CMakeLists.txt"
   sed -i 's/^add_subdirectory(systembell)/# add_subdirectory(systembell)/' "$s/src/plugins/CMakeLists.txt"
-  # The software cursor is painted in screen pixels at its position in logical
-  # ones, so at scale 1.5 it showed at two thirds of where the pointer was
-  # (the scene's painter maps logical to screen pixels; the cursor's didn't).
-  perl -0pi -e 's/(    QPainter painter\(buffer\);\n)/$1    painter.setWindow(m_output->geometry());\n/ or die "cursor patch"' "$s/src/scene/cursordelegate_qpainter.cpp"
+  # Plasma 6.6: Night Light needs KNightTime (Qt Positioning, KHolidays); Android has its own.
+  perl -0pi -e 's/(find_package\(KNightTime [^\n]*\n.*?TYPE )REQUIRED/$1OPTIONAL/s or die "knighttime"' "$s/CMakeLists.txt"
+  # KWin 6.8 asks for libcap on Linux (Android too, after the sed above) to
+  # give kwin_wayland CAP_SYS_NICE, which an app can't have anyway.
+  perl -0pi -e 's/(find_package\(Libcap\)\n.*?TYPE )REQUIRED/$1OPTIONAL/s or die "libcap"' "$s/CMakeLists.txt"
+  sed -i 's/^add_subdirectory(nightlight)/# add_subdirectory(nightlight)/' "$s/src/plugins/CMakeLists.txt"
+  # (6.6 draws the software cursor as a scene item, in the scene's own scale:
+  # the old cursor-delegate fix for scale 1.5 is gone with it.)
   # memfd_create and friends are API 30+; the Pixel has them, so link them weakly.
   # Big build, many fixes to come: keep going past errors so a run shows them all.
   KEEP_GOING=1 kde_cmake "$s" -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ -I$HERE/x11-qt" -DCMAKE_C_FLAGS=-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ -DKWIN_BUILD_KCMS=OFF -DKWIN_BUILD_NOTIFICATIONS=OFF -DKWIN_BUILD_SCREENLOCKER=OFF \
@@ -811,11 +880,20 @@ build_solid() { local s; s="$(kf_src solid)"; kde_cmake "$s" -DUSE_DBUS=ON; }
 # qtbase built again with it as a recipe of its own, so the packages built on
 # the first qtbase don't all build again: TLS only adds to Qt's API.
 build_openssl() {
-  local s; s="$(unpack https://github.com/openssl/openssl/releases/download/openssl-3.5.4/openssl-3.5.4.tar.gz openssl-3.5.4.tar.gz)"
+  local s; s="$(unpack https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz openssl-3.5.9.tar.gz)"
   (cd "$s" && export ANDROID_NDK_ROOT="$NDK" PATH="$BIN:$PATH" && ./Configure android-arm64 -D__ANDROID_API__=$API \
     --prefix="$PREFIX" --libdir=lib shared no-tests no-docs no-apps \
     && make -j"$JOBS" && make install_sw)
   test -e "$PREFIX/lib/libssl.so"
+}
+# Qt 6.10+ has the Wayland client in Qt Gui, and Qt Gui's plugins ask for
+# the host's wayland-scanner: point every build on this prefix (the APK's
+# nativedesk demo, the store's apps) at the one built here.
+build_qt_toolchain_scanner() {
+  local t="$PREFIX/lib/cmake/Qt6/qt.toolchain.cmake"
+  sed -i '/# DeskDroid: the host wayland-scanner/d' "$t"
+  echo 'set(WaylandScanner_EXECUTABLE "${CMAKE_CURRENT_LIST_DIR}/../../../host/bin/wayland-scanner" CACHE FILEPATH "") # DeskDroid: the host wayland-scanner' >> "$t"
+  test -x "$PREFIX/host/bin/wayland-scanner"
 }
 build_qtbase_ssl() {
   eval "$(declare -f build_qtbase | sed '1s/build_qtbase/qtbase_with_ssl/; s/ -feature-dbus / -feature-dbus -openssl-linked /')"
@@ -834,9 +912,10 @@ build_kio() {
   sed -i 's|install(TARGETS kioworker DESTINATION ${KDE_INSTALL_LIBEXECDIR_KF})|install(TARGETS kioworker LIBRARY DESTINATION ${KDE_INSTALL_LIBDIR})|' "$s/src/kioworker/CMakeLists.txt"
   grep -q "kioworker LIBRARY DESTINATION" "$s/src/kioworker/CMakeLists.txt"
   python3 "$HERE/patches/kio/preview-plugins.py" "$s"
-  python3 "$HERE/patches/kio/fileitem-groups.py" "$s"
   python3 "$HERE/patches/kio/diroperator-path.py" "$s"
   python3 "$HERE/patches/kio/file-shared-storage.py" "$s"
+  python3 "$HERE/patches/kio/launch-feedback.py" "$s"
+  python3 "$HERE/patches/kio/trash-android.py" "$s"
   unandroid "$s"
   kde_cmake "$s" -DWITH_X11=OFF -DUSE_DBUS=ON -DWITH_WAYLAND=ON
 }
@@ -854,6 +933,11 @@ build_libplasma() {
   unandroid "$s"
   # KX11Extras and KWindowInfo are X11 only, and libplasma (like plasmashell)
   # uses them, if only when on X11: do-nothing stand-ins (x11-stubs/) for them.
+  # (6.8 dropped libplasma's own X11 code: the theme's compositing check and
+  # the blur watcher's event filter, which needed patches for 6.4 and 6.6.)
+  # Qt5Compat.GraphicalEffects is in the prefix, but ECM looks for QML modules
+  # by running the target's qml tool, which can't run here.
+  sed -i 's/^ecm_find_qmlmodule(Qt5Compat.GraphicalEffects REQUIRED)$//' "$s/CMakeLists.txt"
   KEEP_GOING=1 kde_cmake "$s" -DWITHOUT_X11=ON -DCMAKE_CXX_FLAGS="-I$HERE/x11-stubs"
 }
 inputs_libplasma() { cat "$HERE"/x11-stubs/* "$HERE"/patches/libplasma/*; }
@@ -904,9 +988,7 @@ build_qqc2_desktop_style() {
 build_plasma_integration() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-integration-$PLASMA_VERSION.tar.xz" "plasma-integration-$PLASMA_VERSION.tar.xz")"
   local t="$s/qt6/src/platformtheme"
-  perl -0pi -e 's/find_package\(X11\)\s*set_package_properties\(X11 [^)]*\)/set(X11_FOUND OFF)/' "$t/CMakeLists.txt"
-  grep -q "set(X11_FOUND OFF)" "$t/CMakeLists.txt"
-  cp "$HERE/patches/plasma-integration/x11integration.cpp" "$t/x11integration.cpp"
+  # (6.8 has a WITH_X11 switch: no stand-in x11integration.cpp needed.)
   # Direct touch: Qt Widgets' scroll areas (lists, settings pages, text
   # views) follow the finger with a flick scroller, as QtQuick's do by
   # themselves; without it a touch drag there selects instead of scrolling.
@@ -917,10 +999,10 @@ build_plasma_integration() {
   # "Open With" asks xdg-desktop-portal-kde for its app chooser over D-Bus;
   # there's no portal here, so the dialog never appeared. Without that
   # handler KIO shows its own Open With dialog in the app.
-  sed -i 's/KIO::JobUiDelegate(flags, window, {new KIOOpenWith(window, nullptr)})/KIO::JobUiDelegate(flags, window, {})/' "$t/kiodelegate.cpp"
+  sed -i 's/KIO::JobUiDelegate(flags, window, {makeOpenWithHandlerInterface(window)})/KIO::JobUiDelegate(flags, window, {})/' "$t/kiodelegate.cpp"
   grep -q "KIO::JobUiDelegate(flags, window, {})" "$t/kiodelegate.cpp"
   unandroid "$s"
-  kde_cmake "$s" -DBUILD_QT5=OFF -DBUILD_QT6=ON
+  kde_cmake "$s" -DBUILD_QT5=OFF -DBUILD_QT6=ON -DWITH_X11=OFF
   test -e "$PREFIX/plugins/platformthemes/KDEPlasmaPlatformTheme6.so" || ls "$PREFIX"/plugins/platformthemes/ | grep -q KDEPlasma
 }
 inputs_plasma_integration() { cat "$HERE"/patches/plasma-integration/*; }
@@ -969,24 +1051,23 @@ build_breeze_gtk() {
 }
 inputs_breeze_gtk() { cat "$HERE/shell/ddparty/color-schemes/DDParty.colors"; }
 build_breeze_icons() {
-  local s d; s="$(kf_src breeze-icons)"; d="$(mktemp -d)"
-  sed -i -E 's/^add_subdirectory\((autotests|src)\)/# &/' "$s/CMakeLists.txt"
-  ! grep -qE '^add_subdirectory\(src\)' "$s/CMakeLists.txt"
-  perl -0pi -e 's/install\(EXPORT KF6BreezeIconsTargets.*?\)\n//s or die "breeze-icons export"' "$s/CMakeLists.txt"
-  perl -0pi -e 's/\n\s*foreach \(icon_file \$\{BREEZE_LIGHT_ICONS\}\).*?endforeach\(\)//s or die "breeze-dark fallback copies"' "$s/icons-dark/CMakeLists.txt"
-  kde_cmake "$s" -DWITH_ICON_GENERATION=OFF
-  cat > "$d/CMakeLists.txt" <<EOF2
-cmake_minimum_required(VERSION 3.16)
-project(breeze_icons_host_tools CXX)
-find_package(Qt6 REQUIRED COMPONENTS Core)
-add_executable(generate-symbolic-dark "$s/src/tools/generate-symbolic-dark.cpp")
-target_link_libraries(generate-symbolic-dark Qt6::Core)
-EOF2
-  cmake -S "$d" -B "$d/_host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_HOST_PATH"
-  cmake --build "$d/_host"
-  "$d/_host/generate-symbolic-dark" "$s/icons" "$d/dark"
-  find "$d/dark" -xtype l -delete
-  cp -a "$d/dark/." "$PREFIX/share/icons/breeze-dark/"
+  # KF 6.32: icons only (no library), built for the host with its own tools
+  # (generate-symbolic-dark makes the dark theme's recoloured symbolic icons).
+  local s; s="$(kf_src breeze-icons)"
+  sed -i -E 's/^add_subdirectory\(autotests\)/# &/' "$s/CMakeLists.txt"
+  # Qt Gui is for the library only (the host Qt's needs OpenGL headers).
+  sed -i 's/^\(find_package(Qt6 .* COMPONENTS Core\) Gui)$/\1)/' "$s/CMakeLists.txt"
+  grep -q 'REQUIRED COMPONENTS Core)$' "$s/CMakeLists.txt"
+  # breeze-dark inherits breeze: no copies of every light icon in it.
+  perl -0pi -e 's/\n\s*install\(DIRECTORY \$\{breeze_icon_dirs\} DESTINATION \$\{BREEZE_DARK_INSTALL_DIR\}\)//s or die "breeze-dark fallback copies"' "$s/icons/CMakeLists.txt"
+  cmake -S "$s" -B "$s/_host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_HOST_PATH" \
+    -DECM_DIR="$PREFIX/share/ECM/cmake" -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DWITH_ICON_GENERATION=OFF -DWITH_ICONS_LIBRARY=OFF -DBUILD_TESTING=OFF
+  cmake --build "$s/_host"
+  # Only the icons library's resource would run it; run it before installing.
+  "$(find "$s/_host" -type f -name generate-symbolic-dark -perm -u+x | head -1)" "$s/icons" "$s/_host/breeze/icons-dark"
+  cmake --install "$s/_host"
+  find "$PREFIX/share/icons/breeze-dark" -xtype l -delete
   test -e "$PREFIX/share/icons/breeze/index.theme"
   test -e "$PREFIX/share/icons/breeze-dark/index.theme"
   test -n "$(find "$PREFIX/share/icons/breeze-dark/places" -name 'folder*.svg' | head -1)"
@@ -1014,7 +1095,7 @@ EOF2
 
 # ---- Apps (stage 5) -----------------------------------------------------------
 
-GEAR_VERSION=25.08.2
+GEAR_VERSION=26.08.3
 # Dolphin, as a library QtHost starts (apps/as-library.py), like plasmashell.
 build_dolphin() {
   local s; s="$(unpack "https://download.kde.org/stable/release-service/$GEAR_VERSION/src/dolphin-$GEAR_VERSION.tar.xz" "dolphin-$GEAR_VERSION.tar.xz")"
@@ -1053,10 +1134,22 @@ inputs_kcm_componentchooser() { cat "$HERE"/componentchooser/*; }
 build_kcm_aboutphone() {
   local s="$WORK/src/aboutphone"
   rm -rf "$s" && mkdir -p "$WORK/src" && cp -r "$HERE/aboutphone" "$s"
+  # The user manual it opens in a window (also the website's manual.html).
+  cp "$HERE/../../docs/manual/deskdroid-manual.md" "$s/"
   kde_cmake "$s"
   find "$PREFIX/plugins" -name '*kcm_aboutphone*' | grep -q .
 }
-inputs_kcm_aboutphone() { cat "$HERE"/aboutphone/* "$HERE"/aboutphone/ui/*; }
+inputs_kcm_aboutphone() { cat "$HERE"/aboutphone/* "$HERE"/aboutphone/ui/* "$HERE"/../../docs/manual/deskdroid-manual.md; }
+# Display & Monitor › Display Settings (displaysettings/): DeskDroid's own
+# page, in place of kscreen's Display Configuration: scaling, the graphics
+# backend and the Legacy Graphics Compatibility Fall back (deskdroidrc).
+build_kcm_displaysettings() {
+  local s="$WORK/src/displaysettings"
+  rm -rf "$s" && mkdir -p "$WORK/src" && cp -r "$HERE/displaysettings" "$s"
+  kde_cmake "$s"
+  find "$PREFIX/plugins" -name '*kcm_displaysettings*' | grep -q .
+}
+inputs_kcm_displaysettings() { cat "$HERE"/displaysettings/* "$HERE"/displaysettings/ui/*; }
 # Gestures (gestures/): DeskDroid's own System Settings category, with Edge
 # Swipes and Taps pages for the phone's touch gestures (app: Gestures.kt).
 build_kcm_gestures() {
@@ -1065,9 +1158,11 @@ build_kcm_gestures() {
   kde_cmake "$s"
   find "$PREFIX/plugins" -name '*kcm_gestureswipes*' | grep -q .
   find "$PREFIX/plugins" -name '*kcm_gesturetaps*' | grep -q .
+  find "$PREFIX/plugins" -name '*kcm_deskdroidtouchpad*' | grep -q .
+  find "$PREFIX/plugins" -name '*kcm_deskdroidmouse*' | grep -q .
   test -e "$PREFIX/share/systemsettings/categories/settings-gestures.desktop"
 }
-inputs_kcm_gestures() { cat "$HERE"/gestures/*.* "$HERE"/gestures/CMakeLists.txt "$HERE"/gestures/swipes/* "$HERE"/gestures/taps/*; }
+inputs_kcm_gestures() { cat "$HERE"/gestures/*.* "$HERE"/gestures/CMakeLists.txt "$HERE"/gestures/swipes/* "$HERE"/gestures/taps/* "$HERE"/gestures/touchpad/* "$HERE"/gestures/mouse/*; }
 # The Steam Installation Assistant (steamassistant/): DeskDroid's own app,
 # bin/steam-assistant, in the party look with the phone app's fonts.
 build_steam_assistant() {
@@ -1088,13 +1183,32 @@ build_software() {
   test -e "$PREFIX/lib/libsoftware.so" && test -e "$PREFIX/share/mime/packages/deskdroid-adpk.xml"
 }
 inputs_software() { cat "$HERE"/software/*.* "$HERE"/software/qml/* "$HERE"/steamassistant/qml/* "$HERE"/kwin-nativedesk/qthost_entry.cpp; }
+# Milou's QML module (org.kde.milou): KWin's Overview searches with it, and
+# without it the Overview doesn't load. Not its search applet.
+build_milou() {
+  local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/milou-$PLASMA_VERSION.tar.xz" "milou-$PLASMA_VERSION.tar.xz")"
+  sed -i 's/^add_subdirectory(plasmoid)$/# add_subdirectory(plasmoid)/' "$s/CMakeLists.txt"
+  kde_cmake "$s"
+  test -e "$PREFIX/qml/org/kde/milou/qmldir" || test -e "$PREFIX/lib/qml/org/kde/milou/qmldir"
+}
+# Union (Plasma 6.8's style engine): Application Style lists its styles, so
+# plasma-workspace needs the library. Just the library: its styles' CSS input
+# needs a Rust CSS parser, and nothing here draws with it yet.
+build_union() {
+  local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/union-$PLASMA_VERSION.tar.xz" "union-$PLASMA_VERSION.tar.xz")"
+  kde_cmake "$s" -DBUILD_TOOLS=OFF -DBUILD_WITH_KDEFRAMEWORKS=OFF -DBUILD_INPUT_CSS=OFF -DBUILD_INPUT_PLASMASVG=OFF \
+    -DBUILD_OUTPUT_QTQUICK=OFF -DBUILD_OUTPUT_QTWIDGETS=OFF
+  test -e "$PREFIX/lib/cmake/Union/UnionConfig.cmake"
+}
 # Appearance & Style: plasma-workspace's Colors, Icons, Plasma Style,
-# Application Style, Fonts, Cursors, Wallpaper, System Sounds and Global Theme pages
-# (workspacekcms/).
+# Application Style, Fonts, Cursors, Wallpaper, System Sounds and Global Theme pages,
+# and System › Autostart (workspacekcms/).
 build_kcms_workspace() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-workspace-$PLASMA_VERSION.tar.xz" "plasma-workspace-$PLASMA_VERSION.tar.xz")"
   unandroid "$s"
   python3 "$HERE/workspacekcms/patch.py" "$s"
+  # No kded: Global Theme's day/night switcher (6.6) is a kded module.
+  sed -i 's/^add_subdirectory(kded)$/# add_subdirectory(kded)/' "$s/kcms/lookandfeel/CMakeLists.txt"
   cp "$HERE/workspacekcms/fonts.cmake" "$s/kcms/fonts/CMakeLists.txt"
   cp "$HERE/workspacekcms/cursortheme.cmake" "$s/kcms/cursortheme/CMakeLists.txt"
   # Colors › Edit Scheme starts kcolorschemeeditor: an app here, as a
@@ -1106,7 +1220,7 @@ build_kcms_workspace() {
   KEEP_GOING=1 kde_cmake "$s/_kcms" -DWORKSPACE_SRC="$s" -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__"
   # No kcminit here (it applies the style at login on Linux).
   rm -f "$PREFIX/plugins/plasma/kcminit/kcm_style_init.so"
-  for k in colors icons desktoptheme style fonts lookandfeel cursortheme wallpaper soundtheme; do
+  for k in colors icons desktoptheme style fonts lookandfeel cursortheme wallpaper soundtheme autostart; do
     find "$PREFIX/plugins/plasma/kcms/systemsettings" -name "*kcm_$k.so" | grep -q .
   done
   # Breeze and Breeze Dark (global themes, plasmashell's) use the Breeze
@@ -1119,7 +1233,7 @@ build_kcms_workspace() {
   rm -f "$PREFIX/bin/kcolorschemeeditor" # an earlier build's program
 }
 # Again after plasmashell, whose look-and-feel packages it edits.
-inputs_kcms_workspace() { cat "$HERE"/workspacekcms/*.* "$HERE"/workspacekcms/x11-shim/*.* "$HERE"/workspacekcms/x11-shim/*/*.h "$HERE"/workspacekcms/x11-shim/*/*/*.h "$HERE"/apps/as-library.py "$HERE"/kwin-nativedesk/qthost_entry.cpp; cat "$STAMPS/plasmashell" 2>/dev/null || true; }
+inputs_kcms_workspace() { cat "$HERE"/workspacekcms/*.* "$HERE"/apps/as-library.py "$HERE"/kwin-nativedesk/qthost_entry.cpp; cat "$STAMPS/plasmashell" 2>/dev/null || true; }
 # Apps & Windows: KWin's pages (kwinkcms/), built against the installed KWin.
 build_kcms_kwin() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/kwin-$PLASMA_VERSION.tar.xz" "kwin-$PLASMA_VERSION.tar.xz")"
@@ -1172,7 +1286,9 @@ build_taglib() {
 # music files show their cover art (audiothumbnail).
 build_kio_extras() {
   local s; s="$(unpack "https://download.kde.org/stable/release-service/$GEAR_VERSION/src/kio-extras-$GEAR_VERSION.tar.xz" "kio-extras-$GEAR_VERSION.tar.xz")"
-  perl -0pi -e 's/\n    DNSSD\n/\n/ or die "dnssd"; s/find_package\(QCoro6 REQUIRED COMPONENTS Core\)\nqcoro_enable_coroutines\(\)\n// or die "qcoro"; s/^add_subdirectory\(kcms\)\n.*?(?=^if\(BUILD_DOC\)\n    add_subdirectory\(doc\))/add_subdirectory(thumbnail)\n\n/ms or die "subdirs"' "$s/CMakeLists.txt"
+  # Only the thumbnail worker and its thumbnailers (Gear 26.08: DNSSD and QCoro are only asked for by
+  # the workers left out here).
+  perl -0pi -e 's/^if\(BUILD_KCMS\)\n.*?(?=^configure_file \(config-runtime\.h\.cmake)/add_subdirectory(thumbnail)\n\n/ms or die "subdirs"' "$s/CMakeLists.txt"
   # The worker draws offscreen, a Qt platform this build leaves out on
   # Android: it keeps the app's Wayland one (it makes no windows).
   perl -0pi -e 's/^(    qputenv\("QT_QPA_PLATFORM", "offscreen"\);)$/#ifndef Q_OS_ANDROID\n$1\n#endif/m or die "offscreen"' "$s/thumbnail/thumbnail.cpp"
@@ -1190,8 +1306,11 @@ for f in pathlib.Path(sys.argv[1]).glob("*thumbnail.json"):
 PY
   grep -q '"Id": "imagethumbnail"' "$s/thumbnail/imagethumbnail.json"
   # Comic books need KArchive's 7-Zip, built without here.
-  perl -0pi -e 's/^add_library\(comicbookthumbnail .*?^install\(TARGETS comicbookthumbnail [^\n]*\n//ms or die "comic"' "$s/thumbnail/CMakeLists.txt"
+  perl -0pi -e 's/^kcoreaddons_add_plugin\(comicbookthumbnail\n.*?^target_link_libraries\(comicbookthumbnail\n.*?\)\n//ms or die "comic"' "$s/thumbnail/CMakeLists.txt"
   unandroid "$s"
+  # Qt5Compat.GraphicalEffects is in the prefix, but ECM looks for QML modules
+  # by running the target's qml tool, which can't run here.
+  sed -i 's/^ecm_find_qmlmodule(Qt5Compat.GraphicalEffects REQUIRED)$//' "$s/CMakeLists.txt"
   KEEP_GOING=1 kde_cmake "$s" -DWITHOUT_X11=ON -DBUILD_DOC=OFF -DUSE_DBUS=ON -DBUILD_ACTIVITIES=OFF
   test -e "$PREFIX/plugins/kf6/kio/thumbnail.so"
   test -e "$PREFIX/plugins/kf6/thumbcreator/imagethumbnail.so"
@@ -1236,6 +1355,9 @@ build_kwrite() {
   # sessions and split views. Its target is kate-bin, named kate.
   perl -0pi -e 's/^add_executable\(kate-bin\n/add_executable(kate-bin)\ntarget_sources(kate-bin PRIVATE\n/m or die "kate-bin"' "$s/apps/kate/CMakeLists.txt"
   python3 "$HERE/apps/as-library.py" "$s" apps/kate/CMakeLists.txt kate-bin apps/kate/main.cpp
+  # Wayland only: no X11 startup handling (it wants Qt's private X11 header).
+  grep -rl --include=main.cpp '^#define HAVE_X11 __has_include(<KX11Extras>)' "$s/apps" | xargs -r sed -i 's/^#define HAVE_X11 __has_include(<KX11Extras>)$/#define HAVE_X11 0/'
+  ! grep -rq --include=main.cpp '^#define HAVE_X11 __has_include' "$s/apps"
   unandroid "$s"
   KEEP_GOING=1 kde_cmake "$s" -DBUILD_addons=OFF -DBUILD_doc=OFF -DENABLE_PCH=OFF -DUSE_DBUS=ON \
     -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__"
@@ -1264,6 +1386,9 @@ build_gwenview() {
   sed -i 's|^add_executable(gwenview ${gwenview_SRCS})|add_executable(gwenview)\ntarget_sources(gwenview PRIVATE ${gwenview_SRCS})|' "$s/app/CMakeLists.txt"
   python3 "$HERE/apps/as-library.py" "$s" app/CMakeLists.txt gwenview app/main.cpp
   unandroid "$s"
+  # Qt5Compat.GraphicalEffects is in the prefix, but ECM looks for QML modules
+  # by running the target's qml tool, which can't run here.
+  sed -i 's/^ecm_find_qmlmodule(Qt5Compat.GraphicalEffects REQUIRED)$//' "$s/CMakeLists.txt"
   KEEP_GOING=1 kde_cmake "$s" -DWITHOUT_X11=ON -DGWENVIEW_IMAGEANNOTATOR=OFF -DGWENVIEW_NO_WAYLAND_GESTURES=ON \
     -DGWENVIEW_SEMANTICINFO_BACKEND=None -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__"
   test -e "$PREFIX/lib/libgwenview.so"
@@ -1325,7 +1450,7 @@ build_konsole() {
   sed -i 's|QStringLiteral("/bin/sh")};|QStringLiteral("/system/bin/sh")};|' "$s/src/session/Session.cpp"
   grep -q '"/system/bin/sh"' "$s/src/session/Session.cpp"
   unandroid "$s"
-  KEEP_GOING=1 kde_cmake "$s" -DWITH_X11=OFF -DUSE_DBUS=ON -DENABLE_PLUGIN_SSHMANAGER=OFF -DENABLE_PLUGIN_QUICKCOMMANDS=OFF \
+  KEEP_GOING=1 kde_cmake "$s" -DWITH_X11=OFF -DUSE_DBUS=ON -DENABLE_PLUGIN_SSHMANAGER=OFF -DWITH_LIBSSH=OFF -DENABLE_PLUGIN_QUICKCOMMANDS=OFF \
     -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__"
   test -e "$PREFIX/lib/libkonsole.so"
 }
@@ -1404,6 +1529,7 @@ build_pango() {
 }
 build_gdk_pixbuf() {
   : against GNU libintl, 2 # (rebuilt when GLib stopped bringing its own)
+  gimp_pc # libpng's pkg-config file asks for zlib's
   local s; s="$(unpack https://download.gnome.org/sources/gdk-pixbuf/2.42/gdk-pixbuf-2.42.12.tar.xz gdk-pixbuf-2.42.12.tar.xz)"
   meson_cross "$s" -Dpng=enabled -Djpeg=enabled -Dtiff=disabled -Dothers=disabled -Dbuiltin_loaders=png,jpeg \
     -Dintrospection=disabled -Dman=false -Dgtk_doc=false -Dtests=false -Dinstalled_tests=false
@@ -1544,7 +1670,7 @@ build_libarchive() {
   test -e "$PREFIX/lib/pkgconfig/libarchive.pc"
 }
 build_curl() {
-  local s; s="$(unpack https://curl.se/download/curl-8.14.1.tar.xz curl-8.14.1.tar.xz)"
+  local s; s="$(unpack https://curl.se/download/curl-8.23.0.tar.xz curl-8.23.0.tar.xz)"
   cmake_cross "$s" -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF \
     -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF -DENABLE_CURL_MANUAL=OFF -DCURL_USE_OPENSSL=ON \
     -DCURL_USE_LIBPSL=OFF -DUSE_LIBIDN2=OFF -DCURL_USE_LIBSSH2=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF \
@@ -1586,7 +1712,15 @@ build_qcoro() {
   test -e "$PREFIX/lib/libQCoro6DBus.so"
 }
 # Sharing menus (KDE apps' Share actions).
-build_purpose() { kf purpose; }
+build_purpose() {
+  # KF 6.32: its QR code plugin needs Prison (not built here); share without it.
+  local s; s="$(kf_src purpose)"
+  sed -i 's/^ecm_find_qmlmodule(org.kde.prison REQUIRED)$//' "$s/CMakeLists.txt"
+  sed -i 's/^\( *\)add_subdirectory(barcode)/\1# add_subdirectory(barcode)/' "$s/src/plugins/CMakeLists.txt"
+  ! grep -q 'org.kde.prison' "$s/CMakeLists.txt"
+  unandroid "$s"
+  kde_cmake "$s" -DWITH_X11=OFF -DUSE_DBUS=ON
+}
 # The library only (Script-Fu calls GIMP through it); no typelibs, which
 # would mean running Android programs on the build machine.
 build_gobject_introspection() {
@@ -1665,6 +1799,9 @@ build_plasmashell() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-workspace-$PLASMA_VERSION.tar.xz" "plasma-workspace-$PLASMA_VERSION.tar.xz")"
   python3 "$HERE/plasmashell/add-to-workspace.py" "$s"
   unandroid "$s"
+  # Plasma 6.6's applets carry their QML in the plugin: an older prefix's
+  # packages of them would shadow it.
+  rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.plasma."{digitalclock,icon,panelspacer,systemtray,mediacontroller}
   KEEP_GOING=1 kde_cmake "$s" -DCMAKE_CXX_FLAGS="-D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ -I$HERE/x11-stubs"
   test -e "$PREFIX/lib/libplasmashell.so"
   test -e "$PREFIX/lib/libksmserver-logout-greeter.so"
@@ -1673,32 +1810,33 @@ build_plasmashell() {
 # shell's views and settings.
 build_plasma_desktop_packages() {
   local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-desktop-$PLASMA_VERSION.tar.xz" "plasma-desktop-$PLASMA_VERSION.tar.xz")"
-  rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.panel"
-  mkdir -p "$PREFIX/share/plasma/plasmoids"
-  cp -r "$s/containments/panel" "$PREFIX/share/plasma/plasmoids/org.kde.panel"
-  rm -f "$PREFIX/share/plasma/plasmoids/org.kde.panel/Messages.sh"
-  test -e "$PREFIX/share/plasma/plasmoids/org.kde.panel/contents/ui/main.qml"
   # Plasma's desktop shell views and settings (edit mode, panel settings,
   # Add Widgets) under DeskDroid's shell; its own files go over these.
   python3 "$HERE/patches/desktoppackage/shell-from-desktop.py" "$s" "$PREFIX/share/plasma/shells/org.deskdroid.desktop"
   # Add Widgets: the phone's widgets in a section of their own, below Plasma's.
   python3 "$HERE/patches/desktoppackage/explorer-android.py" "$PREFIX/share/plasma/shells/org.deskdroid.desktop"
   test -e "$PREFIX/share/plasma/shells/org.deskdroid.desktop/contents/configuration/PanelConfiguration.qml"
-  # The application menu.
-  rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kickoff"
-  cp -r "$s/applets/kickoff/package" "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kickoff"
-  test -e "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kickoff/contents/ui/main.qml"
-  # Application Menu (Kicker), the cascading menu, as an alternative to
-  # Kickoff: the same C++ plugin and the same categories.
-  rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kicker"
-  cp -r "$s/applets/kicker/package" "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kicker"
-  test -e "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kicker/contents/ui/main.qml"
-  # No power options in either menu (Session only), apps sorted A to Z.
-  python3 "$HERE/patches/desktoppackage/menus.py" "$PREFIX/share/plasma/plasmoids"
   # Add Panel's choices (Default Panel, Empty Panel): without them its menu
   # was empty. The default panel leaves out widgets not built yet.
   python3 "$HERE/patches/desktoppackage/layout-templates.py" "$s" "$PREFIX/share/plasma/layout-templates"
   test -e "$PREFIX/share/plasma/layout-templates/org.kde.plasma.desktop.defaultPanel/contents/layout.js"
+}
+inputs_plasma_desktop_applets() { cat "$HERE"/desktopapplets/* "$HERE"/patches/desktoppackage/menus.py; }
+# The panel, the application menu (Kickoff) and Application Menu (Kicker),
+# the cascading one, with the same C++ plugin and categories: compiled
+# applets since Plasma 6.6, built from plasma-desktop's source. No power
+# options in either menu (Session only), apps sorted A to Z (menus.py).
+build_plasma_desktop_applets() {
+  local s; s="$(unpack "https://download.kde.org/stable/plasma/$PLASMA_VERSION/plasma-desktop-$PLASMA_VERSION.tar.xz" "plasma-desktop-$PLASMA_VERSION.tar.xz")"
+  # The packages earlier builds installed would shadow the plugins.
+  rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.panel" "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kickoff" "$PREFIX/share/plasma/plasmoids/org.kde.plasma.kicker"
+  python3 "$HERE/patches/desktoppackage/menus.py" "$s"
+  unandroid "$s"
+  rm -rf "$s/_applets" && cp -r "$HERE/desktopapplets" "$s/_applets"
+  kde_cmake "$s/_applets" -DDESKTOP_SRC="$s"
+  for id in org.kde.panel org.kde.plasma.kickoff org.kde.plasma.kicker; do
+    test -n "$(find "$PREFIX/plugins/plasma/applets" -name "*$id*.so" | head -1)"
+  done
 }
 # The application menu (Kickoff): KRunner's library and activity stats for
 # its models, Kirigami Addons for its header.
@@ -1708,7 +1846,7 @@ build_plasma_activities_stats() {
   unandroid "$s"
   kde_cmake "$s"
 }
-KIRIGAMI_ADDONS_VERSION=1.9.0
+KIRIGAMI_ADDONS_VERSION=1.16.1
 build_kirigami_addons() {
   local s; s="$(unpack "https://download.kde.org/stable/kirigami-addons/kirigami-addons-$KIRIGAMI_ADDONS_VERSION.tar.xz" "kirigami-addons-$KIRIGAMI_ADDONS_VERSION.tar.xz")"
   unandroid "$s"
@@ -1725,9 +1863,20 @@ build_plasma_desktop_folder() {
   unandroid "$s"
   rm -rf "$s/_folderview" && cp -r "$HERE/desktopcontainment" "$s/_folderview"
   kde_cmake "$s/_folderview" -DDESKTOP_SRC="$s"
+  mkdir -p "$PREFIX/share/plasma/plasmoids"
   rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
   cp -r "$s/containments/desktop/package" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
   test -e "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
+  # Desktop widgets dragged onto a Widget Pager go into it.
+  python3 "$HERE/desktopcontainment/pager-drop.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
+  grep -q "ddPagerDrop" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
+  # Widgets move only in edit mode, not after a press and hold.
+  python3 "$HERE/desktopcontainment/widget-hold.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
+  grep -q "widget-hold.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/main.qml"
+  # The selection box only follows a held button (a press that lost its
+  # release made it draw with the button up after a touch mode switch).
+  python3 "$HERE/desktopcontainment/marquee-reset.py" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment"
+  grep -q "DeskDroid: no button held" "$PREFIX/share/plasma/plasmoids/org.kde.desktopcontainment/contents/ui/FolderView.qml"
   # The desktop containment alone is Plasma's "Desktop" layout, which shows
   # no files; "Folder View" (org.kde.plasma.folder) is its metadata with
   # the desktop containment's files as its root.
@@ -1745,7 +1894,8 @@ build_plasma_desktop_taskmanager() {
   rm -rf "$s/_taskmanager" && cp -r "$HERE/taskmanager" "$s/_taskmanager"
   rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.plasma.taskmanager"
   kde_cmake "$s/_taskmanager" -DDESKTOP_SRC="$s"
-  test -e "$PREFIX/share/plasma/plasmoids/org.kde.plasma.taskmanager/contents/ui/main.qml"
+  test -n "$(find "$PREFIX/plugins/plasma/applets" -name '*org.kde.plasma.taskmanager*.so' | head -1)"
+  mkdir -p "$PREFIX/share/plasma/plasmoids"
   rm -rf "$PREFIX/share/plasma/plasmoids/org.kde.plasma.icontasks"
   cp -r "$s/applets/icontasks" "$PREFIX/share/plasma/plasmoids/org.kde.plasma.icontasks"
   grep -q '"X-Plasma-RootPath": "org.kde.plasma.taskmanager"' "$PREFIX/share/plasma/plasmoids/org.kde.plasma.icontasks/metadata.json"
@@ -1781,25 +1931,36 @@ inputs_plasma_desktop_folder() { cat "$HERE"/desktopcontainment/*; echo folder-p
 inputs_plasma_desktop_packages() { cat "$HERE"/patches/desktoppackage/*; }
 inputs_plasmashell() { cat "$HERE"/plasmashell/* "$HERE"/apps/as-library.py "$HERE"/kwin-nativedesk/qthost_entry.cpp "$HERE"/x11-stubs/*; }
 
-ALL=(expat libffi wayland wayland_protocols xkbcommon dbus epoxy lcms2 libdrm libxcvt hwdata
+ALL=(expat libffi wayland wayland_protocols xkbcommon dbus epoxy lcms2 libdrm vulkan_headers libxcvt hwdata
      libdisplay_info freetype fontconfig udev mtdev libevdev libinput xkeyboard_config xorgproto xcb_proto libxau libxcb gbm
      xcb_util xcb_util_renderutil xcb_util_image xcb_util_cursor xcb_util_keysyms xcb_util_wm xtrans libx11 libxfixes xkbcommon_x11
-     qtbase qtdeclarative qtsvg qtshadertools qt5compat qtsensors ffmpeg libintl libsndfile libpulse libogg libvorbis libcanberra ocean_sound_theme qtmultimedia qtspeech qtwayland qttools deskdroid_ahb
-     ecm plasma_wayland_protocols kconfig_host karchive kconfig kcoreaddons ki18n kwidgetsaddons kguiaddons kwindowsystem
+     qtbase qtdeclarative qtsvg qtshadertools qt5compat qtsensors ffmpeg firefox_ffmpeg libintl libsndfile libpulse libogg libvorbis libcanberra qtmultimedia qtspeech qtwayland qttools deskdroid_ahb
+     ecm ocean_sound_theme plasma_wayland_protocols kconfig_host karchive kconfig kcoreaddons ki18n kwidgetsaddons kguiaddons kwindowsystem
      kdbusaddons kcolorscheme kidletime kauth kcrash kglobalaccel kpackage kservice kirigami ksvg
-     kdecoration kwayland kiconthemes breeze
-     kcodecs kitemviews kcompletion kbookmarks kconfigwidgets knotifications kjobwidgets solid openssl qtbase_ssl kio kglobalacceld kwin
-     kxmlgui kstatusnotifieritem plasma_activities libplasma layer_shell_qt kitemmodels kdeclarative kcmutils plasma5support
-     sonnet ktextwidgets kparts attica syndication knewstuff aurorae krunner plasma_activities_stats kirigami_addons qqc2_desktop_style plasma_integration plasmashell plasma_desktop_packages plasma_desktop_folder plasma_desktop_taskmanager mime_stubs app_menu kfilemetadata breeze_icons kcmutils_host dolphin
+     kdecoration kwayland kiconthemes breeze kholidays knighttime
+     kcodecs kitemviews kcompletion kbookmarks kconfigwidgets knotifications kjobwidgets solid openssl qtbase_ssl qt_toolchain_scanner kio kglobalacceld kwin
+     kxmlgui kstatusnotifieritem plasma_activities libplasma layer_shell_qt kitemmodels kdeclarative kcmutils kcmutils_host kunitconversion plasma5support
+     sonnet ktextwidgets kparts attica syndication knewstuff aurorae krunner milou plasma_activities_stats kirigami_addons qqc2_desktop_style plasma_integration plasmashell plasma_desktop_packages plasma_desktop_applets plasma_desktop_folder plasma_desktop_taskmanager mime_stubs app_menu kfilemetadata breeze_icons dolphin
      syntax_highlighting taglib kio_extras ffmpegthumbs ktexteditor kwrite libjpeg_turbo libpng exiv2 gwenview gmp mpfr mpc kcalc icu kpty knotifyconfig konsole
      pcre2 glib pixman fribidi harfbuzz cairo pango gdk_pixbuf atk gtk3 breeze_gtk
      xz bzip2 libtiff libxml2 json_glib babl gegl gexiv2 json_c libmypaint mypaint_brushes libcroco librsvg libarchive
      curl libfyaml libxmlb appstream gobject_introspection poppler poppler_data gimp
-     systemsettings kcm_componentchooser kcm_aboutphone kcm_gestures steam_assistant software kcms_workspace kcms_kwin kcms_desktop ksplash
+     systemsettings kcm_componentchooser kcm_aboutphone kcm_displaysettings kcm_gestures steam_assistant software union kcms_workspace kcms_kwin kcms_desktop ksplash
      qcoro purpose)
 
 # Files outside a recipe that it builds from, so changing them builds it again.
 inputs_kwin() { cat "$HERE"/x11-qt/private/* "$HERE"/kwin-nativedesk/*.* "$HERE"/kwin-nativedesk/CMakeLists.txt "$HERE/../nativedesk/protocol.h" "$HERE/ahb/deskdroid_ahb.h"; }
+
+# The upstream versions a recipe builds: its body names only the variable (or
+# a helper that does), so a version bump changes its stamp through these.
+versions_of() {
+  local b; b="$(declare -f "build_$1")"
+  if grep -qE 'qt_src|qt_module|QT_VERSION' <<<"$b"; then echo "qt $QT_VERSION"; fi
+  if grep -qE 'kf_src|(^|[^a-z_])kf |KF_VERSION' <<<"$b"; then echo "kf $KF_VERSION"; fi
+  if grep -q PLASMA_VERSION <<<"$b"; then echo "plasma $PLASMA_VERSION"; fi
+  if grep -q GEAR_VERSION <<<"$b"; then echo "gear $GEAR_VERSION"; fi
+  if grep -q KIRIGAMI_ADDONS_VERSION <<<"$b"; then echo "kirigami-addons $KIRIGAMI_ADDONS_VERSION"; fi
+}
 
 failed=()
 after_qtbase=0
@@ -1807,7 +1968,7 @@ for pkg in "${@:-${ALL[@]}}"; do
   pkg="${pkg//-/_}"
   # The stamp holds the recipe's hash, so a changed recipe builds again.
   # Everything after qtbase is built against it, so a new qtbase rebuilds them.
-  recipe="$( { declare -f "build_$pkg"; if declare -F "inputs_$pkg" >/dev/null; then "inputs_$pkg"; fi; if [ "$after_qtbase" = 1 ]; then cat "$STAMPS/qtbase" 2>/dev/null || true; fi; } | sha256sum | cut -c1-16)"
+  recipe="$( { declare -f "build_$pkg"; if declare -F "inputs_$pkg" >/dev/null; then "inputs_$pkg"; fi; versions_of "$pkg"; if [ "$after_qtbase" = 1 ]; then cat "$STAMPS/qtbase" 2>/dev/null || true; fi; } | sha256sum | cut -c1-16)"
   [ "$pkg" = qtbase ] && after_qtbase=1
   if [ "$(cat "$STAMPS/$pkg" 2>/dev/null)" = "$recipe" ]; then echo "== $pkg: already built"; continue; fi
   echo "== $pkg"

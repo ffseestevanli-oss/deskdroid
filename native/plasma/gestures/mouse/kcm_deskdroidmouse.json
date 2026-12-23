@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Description": "Pointer speed, scrolling, double-click time and the mouse buttons",
+        "Icon": "input-mouse",
+        "Name": "Mouse"
+    },
+    "X-KDE-Keywords": "mouse,pointer,speed,sensitivity,acceleration,scroll,scrolling,natural scrolling,double click,left handed,buttons,touchpad,scroll pad",
+    "X-KDE-System-Settings-Parent-Category": "pointing-devices",
+    "X-KDE-Weight": 0
+}

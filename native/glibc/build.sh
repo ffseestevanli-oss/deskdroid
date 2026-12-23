@@ -16,17 +16,18 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$(mkdir -p "$1" && cd "$1" && pwd)"
-VERSION=2.42
-COMMIT=d2097651cc57834dbfcaa102ddfacae0d86cfb66 # tag glibc-2.42
-REPO=https://github.com/bminor/glibc # mirror of sourceware.org/git/glibc.git
-PREFIX=/data/data/io.deskdroid.app/files/glibc
+VERSION=2.44
+COMMIT=c3a3a9808ad3ab4a3336836833f83288b672ccbf # tag glibc-2.44
+REPO=https://sourceware.org/git/glibc.git # (the GitHub mirror, bminor/glibc, stops before 2.43)
+# DESKDROID_APP_ID: io.deskdroid.dbg for DeskDroid Debug (app/build.gradle.kts).
+PREFIX=/data/data/${DESKDROID_APP_ID:-io.deskdroid.app}/files/glibc
 # DESKDROID_GLIBC_ARCH=x86_64 (with CROSS= or CROSS=x86_64-linux-gnu-) builds
 # the same glibc for a desktop machine, for test/android-sim.sh.
 ARCH="${DESKDROID_GLIBC_ARCH:-aarch64}"
 CROSS="${CROSS-$ARCH-linux-gnu-}"
 command -v "${CROSS}gcc" >/dev/null || { echo "glibc: no ${CROSS}gcc, skipped" >&2; exit 0; }
 
-key="$( { cat "$HERE/build.sh" "$HERE/patch.py"; echo "$ARCH"; } | sha256sum | cut -c1-16)"
+key="$( { cat "$HERE/build.sh" "$HERE/patch.py"; echo "$ARCH $PREFIX"; } | sha256sum | cut -c1-16)"
 CACHE="${DESKDROID_GLIBC_CACHE:-$HOME/.cache/deskdroid/glibc}/$key"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

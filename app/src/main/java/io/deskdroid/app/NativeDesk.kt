@@ -25,7 +25,7 @@ import kotlin.math.abs
 
 /** The menu's desktop scales; 0 is automatic (from the screen's density). */
 private val SCALES = listOf(0f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
-/** A monitor's scales (its own, apart from the phone's): 1 (100%) whenever a monitor connects. */
+/** A monitor's scales (its own, apart from the phone's): remembered per monitor (MonitorScales). */
 private val EXTERNAL_SCALES = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 /** KWin's log lines that say whether the desktop composites on the GPU, and why not (GPU report). */
 private val KWIN_GRAPHICS_LINES = listOf(
@@ -34,9 +34,26 @@ private val KWIN_GRAPHICS_LINES = listOf(
     "Failed to compile", "Failed to link", "Driver does not recommend")
 private const val EDGE_DP = 56f // how far up from the bottom a corner swipe may start
 private const val SIDE_DP = 20f // how far in from an edge an edge swipe may start (Gestures)
+// Android's kept bars: a light tint over the blurred wallpaper, so it shows
+// through; a stronger one before the first snapshot. Snapshot every 5 s.
+private const val BAR_TINT = 0x330C0C16
+private const val BAR_TINT_SOLID = 0x800C0C16.toInt()
+private const val BAR_REFRESH_MS = 5000L
+private const val DRAWER_FLICK_MS = 250L // a swipe up from anywhere opens the app drawer if it's this quick (Direct touch)
+private const val STATUS_ZONE = "status_bar" // a pull down from the top edge with no gesture: Android's status bar (held back from the desktop)
 private const val SWIPE_MS = 500L // a swipe in from an edge or corner is clear by then, or it isn't one
 private const val THREE_DOWN_MS = 250L // a three-finger tap's third finger lands this soon after the first
 private const val THREE_TAP_MS = 500L // and all three are up again this soon
+private const val THREE_HOLD_MS = 450L // three fingers resting this long: the three-finger hold (grab a window)
+private const val THUMBS_MS = 500L // two thumbs landing this close together in the bottom corners: maybe the game controls' swipe
+private const val THUMBS_DP = 40f // both moving up this far: the game controls come up
+private const val THREE_SWIPE_DP = 48f // three fingers moving this far together: a three-finger swipe
+private const val PINCH_RATIO = 0.55f // fingers closing to this share of their first spread: a pinch
+private const val PINCH_MIN_DP = 40f // and they started at least this far from their middle
+private const val FOUR_DOWN_MS = 500L // a four-finger pinch's fourth finger lands this soon after the first
+private const val TWO_DOWN_MS = 150L // a two-finger tap's (or scroll's) second finger lands this soon after the first
+private const val TWO_TAP_MS = 400L // and both are up again this soon
+private const val WINDOW_DRAG_MS = 6000L // a Move/Resize window gesture waits this long for its drag
 private const val TAP_SLOP_DP = 16f // a tap moves less
 
 /**
@@ -48,17 +65,55 @@ private const val TAP_SLOP_DP = 16f // a tap moves less
  * is for. Nothing here touches the Linux desktop or its files.
  */
 object NativeDesk {
+    /**
+     * Debug Mode's DD menu tiles (DD Home › Settings › Debug Mode), for the
+     * phone's DD menu and the touchpad screen's: Save log (as in Settings), and
+     * whole copies of Steam's logs, and of dd-hd's plus pasted paths (DebugLogs).
+     */
+    fun debugTiles(a: Activity, ui: io.deskdroid.app.ui.Ui, close: () -> Unit): List<android.view.View> {
+        val P = io.deskdroid.app.ui.Party
+        return listOf(
+            ui.tile("Save log", P.PINK) { close(); LogExport.saveAndToast(a) },
+            ui.tile("Steam logs", P.CYAN) { close(); DebugLogs.gatherSteam(a) },
+            ui.tile("More logs", P.ORANGE) { close(); DebugLogs.askAndGatherMore(a) },
+        )
+    }
+
     init {
+        // The compositor's socket name (protocol.h) for this edition, before it listens.
+        android.system.Os.setenv("DESKDROID_NDESK_SOCKET", Edition.ndeskSocket, true)
         System.loadLibrary("nativedesk")
     }
 
     @JvmStatic external fun nativeStart(surface: Surface): Boolean
     @JvmStatic external fun nativeStop()
     @JvmStatic external fun nativePointerRaw(x: Float, y: Float, buttons: Int)
+    /**
+     * The game controls' mouse (GameOverlay): moved by dx, dy screen pixels
+     * with these buttons held (bit 1 left, 2 right, 4 middle). KWin gets it
+     * as relative motion, which games that lock the pointer (first-person
+     * mouse look) see; nativePointer's absolute positions never turned them.
+     */
+    @JvmStatic external fun nativeRelative(dx: Float, dy: Float, buttons: Int)
     @JvmStatic external fun nativeKey(keycode: Int, unicode: Int, down: Boolean)
     /** Text from the phone's keyboard for the focused field (protocol.h's TEXT), in UTF-8. */
     @JvmStatic external fun nativeText(kind: Int, utf8: ByteArray, cursor: Int)
     private var pointerButtons = 0
+
+    /**
+     * Lets go of everything the desktop may think is held: mouse buttons and
+     * fingers. For a switch between Touchpad and Direct touch (or of the
+     * mouse's capture): a press sent by one way of input, whose release would
+     * have come from it too, left the desktop with the left button down for
+     * good, so a selection box drew with the button up and stopped with it held.
+     */
+    @JvmStatic fun releaseAll() {
+        if (pointerButtons != 0) {
+            pointerButtons = 0
+            nativePointerRaw(cursorX.coerceAtLeast(0f), cursorY.coerceAtLeast(0f), 0)
+        }
+        nativeTouch(TOUCH_CANCEL, 0, 0f, 0f)
+    }
 
     /** The pointer (screen pixels) and the buttons held (bit 1 left, 2 right, 4 middle). */
     @JvmStatic fun nativePointer(x: Float, y: Float, buttons: Int) {
@@ -96,7 +151,13 @@ object NativeDesk {
     @JvmStatic external fun nativeResized()
     @JvmStatic external fun nativeDetach()
     @JvmStatic external fun nativeSetScale(scale: Float)
-    @JvmStatic external fun nativeSetSafeArea(left: Float, top: Float, right: Float, bottom: Float)
+    /**
+     * Screen pixels for KWin to keep out of: [left] and [right], the cutout and
+     * rounded corners (panels dodge them sideways); [top], [bottom], [barLeft]
+     * and [barRight], Android's bars kept over the desktop (panels and windows
+     * stay clear of them, the wallpaper shows through them).
+     */
+    @JvmStatic external fun nativeSetSafeArea(left: Float, top: Float, right: Float, bottom: Float, barLeft: Float, barRight: Float)
     /** Screen pixels the phone's keyboard covers at the desktop's bottom (0: down); KWin fits the active window above it in portrait. */
     @JvmStatic external fun nativeSetKeyboard(height: Float)
     /** Android's clipboard has new text: desktop apps can paste it (SharedClipboard). */
@@ -169,10 +230,26 @@ object NativeDesk {
     const val ACTION_SHOW_DESKTOP = 1
     /** NDESK_ACTION_BACK: leaves Plasma's edit mode, else Escape (Back). */
     const val ACTION_BACK = 4
+    /** NDESK_ACTION_SLEEP / WAKE: KWin suspends every window (as if minimized, in place) while asleep (SleepMode). */
+    const val ACTION_SLEEP = 16
+    const val ACTION_WAKE = 17
+    /** NDESK_ACTION_MINIMIZE_ALL: every window minimized into the taskbar, or back again (a gesture). */
+    const val ACTION_MINIMIZE_ALL = 18
     /** NDESK_ACTION_LAUNCHER: Plasma's start menu (a gesture, System Settings › Gestures). */
     const val ACTION_LAUNCHER = 5
     /** NDESK_ACTION_OVERVIEW: KWin's Overview (a gesture). */
     const val ACTION_OVERVIEW = 6
+    /** NDESK_ACTION_LEAVE_EDIT: Plasma's edit mode off, if it's on (the app drawer opening). */
+    const val ACTION_LEAVE_EDIT = 7
+    /** NDESK_ACTION_WINDOW_*: the focused window, through KWin's own shortcuts (gestures); minimize takes the front window. */
+    const val ACTION_WINDOW_MAXIMIZE = 8
+    const val ACTION_WINDOW_MINIMIZE = 9
+    const val ACTION_WINDOW_TILE_LEFT = 10
+    const val ACTION_WINDOW_TILE_RIGHT = 11
+    const val ACTION_WINDOW_TILE_TOP = 12
+    const val ACTION_WINDOW_TILE_BOTTOM = 13
+    const val ACTION_WINDOW_FULLSCREEN = 14
+    const val ACTION_WINDOW_CLOSE = 15
     /** The phone asleep (SleepMode): the compositor hands out a frame a second, not twenty. */
     @JvmStatic external fun nativeSetSleeping(sleeping: Boolean)
     /** The power profile's frame cap (PowerProfile): at most fps frames a second, 0 for the screen's rate. */
@@ -185,16 +262,81 @@ object NativeDesk {
     /** Plasma's usual size on a phone (about twice the panel's pixels), or the menu's choice. */
     fun desktopScale(c: android.content.Context): Float =
         if (onMonitor) Prefs.externalScale(c).takeIf { it > 0f } ?: 1f
-        else Prefs.nativeScale(c).takeIf { it > 0f }
-            ?: ((c.resources.displayMetrics.density / 1.75f * 4).toInt().coerceIn(4, 12) / 4f)
+        else Prefs.nativeScale(c).takeIf { it > 0f } ?: autoPhoneScale(c)
 
-    /** The monitor's next scale (the Scale button on the phone's touchpad screen and the menu), applied now. */
+    /** The phone's automatic scale, from the screen's density. */
+    fun autoPhoneScale(c: android.content.Context): Float =
+        (c.resources.displayMetrics.density / 1.75f * 4).toInt().coerceIn(4, 12) / 4f
+
+    /** The monitor's next scale (the Scale button on the phone's touchpad screen), applied now. */
     fun nextExternalScale(c: android.content.Context): Float {
         val i = (EXTERNAL_SCALES.indexOf(Prefs.externalScale(c)) + 1) % EXTERNAL_SCALES.size
-        Prefs.setExternalScale(c, EXTERNAL_SCALES[i])
+        return setExternalScale(c, EXTERNAL_SCALES[i])
+    }
+
+    /**
+     * The monitor's scale, applied now: the DD menu's Scale buttons and
+     * System Settings › Display Settings both come here.
+     */
+    fun setExternalScale(c: android.content.Context, s: Float): Float {
+        Prefs.setExternalScale(c, s)
+        if (onMonitor) MonitorScales.remember(c, s) // this monitor keeps it
         if (running && onMonitor) nativeSetScale(desktopScale(c))
-        AppLog.i("Native desktop: monitor scale ${scaleText(EXTERNAL_SCALES[i])}")
-        return EXTERNAL_SCALES[i]
+        AppLog.i("Native desktop: monitor scale ${scaleText(s)}")
+        DisplaySettings.publish(c)
+        return s
+    }
+
+    /**
+     * The DD menu's Scale [-] and [+]: one step down (dir -1) or up (+1) from
+     * the scale in use, applied now. The phone's automatic scale counts as
+     * the value it works out to, so - and + go either way from it; Auto
+     * itself comes back with a tap on the value. False at either end.
+     */
+    fun stepScale(c: android.content.Context, dir: Int): Boolean {
+        val steps = if (onMonitor) EXTERNAL_SCALES else SCALES.filter { it > 0f }
+        val now = desktopScale(c)
+        val next = (if (dir > 0) steps.firstOrNull { it > now + 0.001f } else steps.lastOrNull { it < now - 0.001f })
+            ?: return false
+        if (onMonitor) { setExternalScale(c, next); return true }
+        setPhoneScale(c, next)
+        return true
+    }
+
+    /** The phone's scale back to automatic (from the screen's density), applied now. */
+    fun autoScale(c: android.content.Context) {
+        if (onMonitor) return
+        setPhoneScale(c, 0f)
+    }
+
+    /**
+     * The phone screen's scale (0: automatic), applied now when the desktop is
+     * on the phone: the DD menu's Scale buttons and System Settings › Display
+     * Settings both come here, so the two always do the same thing. On a
+     * monitor it's kept for when the desktop comes back to the phone.
+     */
+    fun setPhoneScale(c: android.content.Context, s: Float) {
+        Prefs.setNativeScale(c, s)
+        if (running && !onMonitor) nativeSetScale(desktopScale(c))
+        AppLog.i("Native desktop: scale " + if (s == 0f) "automatic (${scaleText(autoPhoneScale(c))})" else scaleText(s))
+        DisplaySettings.publish(c)
+    }
+
+    /**
+     * The phone screen's forced aspect ratio ("native" or one of
+     * Prefs.ASPECT_RATIOS), applied now: the DD menu and System Settings ›
+     * Display Settings both come here. The phone's window puts the desktop in
+     * a box of that shape (NativeDeskActivity.fitBox) and KWin gets the box's
+     * size, as after a rotation. Kept while the desktop is on a monitor, which
+     * always uses its whole screen.
+     */
+    fun setAspectRatio(c: android.content.Context, r: String): Boolean {
+        if (r !in Prefs.ASPECT_RATIOS || r == Prefs.aspectRatio(c)) return false
+        Prefs.setAspectRatio(c, r)
+        AppLog.i("Native desktop: aspect ratio ${Prefs.aspectLabel(r)}")
+        (activity?.get() as? NativeDeskActivity)?.let { a -> a.runOnUiThread { a.aspectChanged() } }
+        DisplaySettings.publish(c)
+        return true
     }
 
     fun scaleText(s: Float) = "%.2f".format(java.util.Locale.ROOT, s).trimEnd('0').trimEnd('.') + "×"
@@ -209,6 +351,48 @@ object NativeDesk {
     /** From the compositor: a pipe for the shared clipboard (protocol.h's CLIP), which Java now owns. */
     @JvmStatic @androidx.annotation.Keep
     fun onClipboard(kind: Int, fd: Int) = SharedClipboard.fromDesktop(kind, fd)
+
+    /**
+     * What the last finger to land touched, from KWin (protocol.h's TOUCHED):
+     * 1 a window or panel, 0 the bare desktop, -1 not heard yet (reset as
+     * each touch starts). The app drawer's swipe up from anywhere needs 0.
+     */
+    @Volatile var touched = -1
+
+    // The desktop's commands (bin/) and environment, as plasmashell has them,
+    // so the app can start a desktop program itself (launchDesktopApp).
+    @Volatile var desktopBin: java.io.File? = null
+    @Volatile var desktopEnv: (MutableMap<String, String>.() -> Unit)? = null
+
+    /**
+     * Starts a desktop program (bin/<name>) as Plasma's menu would, with the
+     * desktop's environment: Agora from the DD menu. False if the desktop
+     * isn't up or the program isn't there.
+     */
+    fun launchDesktopApp(name: String): Boolean {
+        val exe = desktopBin?.let { java.io.File(it, name) }?.takeIf { it.exists() } ?: return false
+        val env = desktopEnv ?: return false
+        return try {
+            val p = ProcessBuilder(exe.path).redirectErrorStream(true).also { it.environment().apply(env) }.start()
+            Thread {
+                p.inputStream.bufferedReader().forEachLine { AppLog.i("[$name] $it") }
+                AppLog.i("[$name] exited (${p.waitFor()})")
+            }.apply { isDaemon = true }.start()
+            AppLog.i("Native desktop: started $name")
+            true
+        } catch (e: Exception) {
+            AppLog.i("Native desktop: couldn't start $name: $e")
+            false
+        }
+    }
+
+    /** Agora, the desktop's Software app (native/plasma/software), from the DD menu. */
+    fun openAgora(c: android.content.Context) {
+        if (!launchDesktopApp("software"))
+            android.widget.Toast.makeText(c, "Agora isn't available until the desktop is running", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    @JvmStatic @androidx.annotation.Keep
+    fun onTouched(onWindow: Int) { touched = onWindow }
 
     /** From the compositor: desktop media players playing (2), paused (1) or gone (0), for the phone's media buttons. */
     @JvmStatic @androidx.annotation.Keep
@@ -237,6 +421,13 @@ object NativeDesk {
     val apps = mutableListOf<Process>()
     // Plays the sound server's output (startSound) while the desktop runs.
     @Volatile var sound: AudioBridge? = null
+    /** The GPU server for Linux programs and the watch on Display Settings' choice (startGpu). */
+    @Volatile var gpuServer: Process? = null
+    @Volatile var gpuWatcher: android.os.FileObserver? = null
+    /** The GL layer's server couldn't start its renderer this session: stay on virgl until the desktop restarts. */
+    @Volatile var gpuLayerFailed = false
+    /** Venus's dma-buf server couldn't share memory with an app (export_blob -22): use the AHardwareBuffer one until the desktop restarts. */
+    @Volatile var venusAhb = false
     @Volatile var running = false
     @Volatile var activity: java.lang.ref.WeakReference<Activity>? = null
     // The window the compositor draws into now (the phone's or a monitor's), and its size.
@@ -270,8 +461,10 @@ object NativeDesk {
         if (onMonitor == on) return
         onMonitor = on
         AppLog.i("Native desktop: " + if (on) "on a monitor, Android apps leave Plasma's menus" else "back on the phone, Android apps are in Plasma's menus again")
-        // A monitor gets its own scale, 1× (100%) each time one connects; the phone's comes back with the phone.
-        if (on) Prefs.setExternalScale(c, 1f)
+        // A monitor gets its own scale: the one picked for it before (by its EDID), else
+        // the default for its resolution (MonitorScales); the phone's comes back with the phone.
+        if (on) Prefs.setExternalScale(c, MonitorScales.scaleFor(c, MonitorScales.current(c)))
+        DisplaySettings.publish(c)
         if (!running) return
         nativeSetScale(desktopScale(c))
         runCatching { writeMenu(c) }.onFailure { AppLog.i("Native desktop: couldn't write the menu: $it") }
@@ -387,6 +580,13 @@ object NativeDesk {
                 if (SoftwareBridge.handle(c, path)) return
                 // Software (the app store) in Plasma's menu, when the desktop's
                 // own Software app isn't in this build: the phone's.
+                if (path == "deskdroid:messages") {
+                    Handler(Looper.getMainLooper()).post {
+                        val a = activity?.get() ?: c
+                        a.startActivity(android.content.Intent(a, io.deskdroid.app.messages.MessagesActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    return
+                }
                 if (path == "deskdroid:store") {
                     Handler(Looper.getMainLooper()).post {
                         val a = activity?.get() ?: c
@@ -402,6 +602,12 @@ object NativeDesk {
                 }
                 // dd-log in the desktop's terminal (deskdroid-shrc): Save log, as in
                 // Settings; it waits for ~/deskdroid-log.txt.
+                // dd-power in the desktop's terminal: a 5 s power measurement into
+                // ~/deskdroid-power.txt (PowerLog), which it waits for.
+                if (path == "deskdroid:power-report") {
+                    PowerLog.report(c)
+                    return
+                }
                 if (path == "deskdroid:save-log") {
                     AppLog.i("Save log from the desktop's terminal (dd-log)")
                     LogExport.saveAndToast(c)
@@ -423,7 +629,13 @@ object NativeDesk {
                 if (path == "deskdroid:touchmode:toggle") {
                     Handler(Looper.getMainLooper()).post {
                         Prefs.setTouchMode(c, if (Prefs.touchMode(c) == "direct") "touchpad" else "direct")
+                        (activity?.get() as? NativeDeskActivity)?.inputModeChanged()
                     }
+                    return
+                }
+                // System Settings › Display Settings: phone, monitor, reset (DisplaySettings.kt).
+                if (path.startsWith("deskdroid:scale:")) {
+                    Handler(Looper.getMainLooper()).post { DisplaySettings.request(c, path.removePrefix("deskdroid:scale:")) }
                     return
                 }
                 // The Battery item's power profiles (PowerProfile.kt).
@@ -539,12 +751,7 @@ object NativeDesk {
     }
 
     /** DeskDroid is the phone's home app (launcher mode): the desktop restarts, it doesn't end. */
-    fun isHomeApp(c: android.content.Context): Boolean {
-        val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
-        return runCatching {
-            c.packageManager.resolveActivity(home, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == c.packageName
-        }.getOrDefault(false)
-    }
+    fun isHomeApp(c: android.content.Context): Boolean = runCatching { Checks.isHomeApp(c) }.getOrDefault(false)
 
     /**
      * The phone's Private Space while it's unlocked (its apps can run, and
@@ -611,14 +818,22 @@ object NativeDesk {
 
     /** Ends the desktop: its processes, the compositor, the service and the window. */
     fun stop(c: android.content.Context, why: String) {
+        // System Settings › Autostart's logout scripts, while the desktop is still up.
+        if (running) Autostart.logoutScripts(File(c.filesDir, "config"), desktopEnv)
         // Apps the CPU cap paused can't act on being told to quit: they go again first.
         PowerProfile.stop()
+        PowerLog.stop()
         synchronized(apps) {
             apps.forEach { it.destroy() }
             apps.clear()
         }
         sound?.stop()
         sound = null
+        gpuWatcher?.stopWatching()
+        gpuWatcher = null
+        gpuServer = null
+        gpuLayerFailed = false
+        venusAhb = false
         openWatcher?.stopWatching()
         openWatcher = null
         AndroidWidgets.stop()
@@ -662,8 +877,33 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             }
             e[0] = side; e[2] = side
         }
-        NativeDesk.nativeSetSafeArea(e[0], e[1], e[2], e[3])
+        val bars = keptBars()
+        // In a forced aspect ratio's box, only what reaches into the box.
+        val g = gap
+        NativeDesk.nativeSetSafeArea((e[0] - g.left).coerceAtLeast(0f), (bars.top - g.top).coerceAtLeast(0).toFloat(),
+            (e[2] - g.right).coerceAtLeast(0f), (bars.bottom - g.bottom).coerceAtLeast(0).toFloat(),
+            (bars.left - g.left).coerceAtLeast(0).toFloat(), (bars.right - g.right).coerceAtLeast(0).toFloat())
     }
+
+    /**
+     * Where Android's bars sit over the desktop while "Show Android bars" keeps
+     * them: the status bar's height at the top (upright only: in landscape it
+     * hides, see systemBars) and the navigation bar's at its edge. Their full
+     * size whether they're showing this moment or not, so the DD menu
+     * bringing the status bar for a while doesn't move the desktop's windows.
+     */
+    private fun keptBars(): android.graphics.Rect {
+        val r = android.graphics.Rect()
+        val insets = lastInsets
+        if (Build.VERSION.SDK_INT < 30 || insets == null || !keepBars() || NativeDesk.onMonitor) return r
+        val nav = insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+        r.set(nav.left, nav.top, nav.right, nav.bottom)
+        if (!landscape()) r.top = maxOf(r.top, insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top)
+        return r
+    }
+
+    private fun landscape() =
+        resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     /**
      * How much of the desktop the phone's keyboard covers: KWin fits the
      * active window above it while it's up (portrait), and puts it back after.
@@ -674,11 +914,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         val insets = lastInsets
         if (Build.VERSION.SDK_INT >= 30 && insets != null && !external && !NativeDesk.onMonitor &&
                 insets.isVisible(WindowInsets.Type.ime()) && ::surfaceView.isInitialized) {
-            // The desktop may end above Android's navigation bar ("Show Android bars").
-            val below = (surfaceView.layoutParams as? FrameLayout.LayoutParams)?.bottomMargin ?: 0
+            // The desktop may end above the screen's bottom (a forced aspect ratio's box).
+            val below = gap.bottom
             h = (insets.getInsets(WindowInsets.Type.ime()).bottom - below).coerceAtLeast(0).toFloat()
         }
         NativeDesk.nativeSetKeyboard(h)
+        // The touchpad overlay covers the whole window: the keyboard's own height, Android's bar included.
+        padOverlay.keyboard = if (h > 0f && Build.VERSION.SDK_INT >= 30) (insets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0).toFloat() else 0f
     }
 
     /** On a monitor (display out): the phone becomes its touchpad and keyboard. */
@@ -730,12 +972,28 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             visibility = android.view.View.GONE // only for a failed start
         }
         setContentView(FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK) // around a forced aspect ratio's box
             addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
             addView(stats, FrameLayout.LayoutParams(-2, -2))
+            buildBarGlass().forEach { addView(it) }
+            addView(padOverlay, FrameLayout.LayoutParams(-1, -1))
+            addView(gameOverlay, FrameLayout.LayoutParams(-1, -1))
             addView(buildAppDrawer(), FrameLayout.LayoutParams(-1, -1))
             addView(buildMenu(), FrameLayout.LayoutParams(-1, -1))
         })
         applyKeepAwake()
+        // Android's bars are see-through over the desktop (Android 15 and later
+        // draw them that way anyway): no colour, and no scrim behind the
+        // navigation bar's buttons. What shows through is barGlass.
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         // Samsung DeX: the Meta key opens the desktop's menu, not DeX's.
         if (external) MonitorGuard.dexMetaKeys(this, true)
         // Dodge display cutouts: tell KWin which screen edges the camera cutout
@@ -747,6 +1005,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             padMenu()
             padAppDrawer()
             fitSurface()
+            unwantedBars(insets)
             v.onApplyWindowInsets(insets)
         }
         systemBars(false) // full screen, unless the menu's Android bars are on
@@ -755,7 +1014,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         NativeDesk.privateInDrawer = Gestures.privateSpaceInDrawer()
         Prefs.writeTouchMode(this) // the system tray's touch mode item
         Gestures.changed = onGesturesChanged
-        window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> claimSideEdges() }
+        window.decorView.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or_, ob ->
+            claimSideEdges()
+            // A new window size (a rotation): the aspect ratio's box again, after this layout.
+            if (r - l != or_ - ol || b - t != ob - ot) main.post { fitSurface() }
+        }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -813,6 +1076,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         PhoneStatus.start(applicationContext)
         SleepMode.start(applicationContext)
         PowerProfile.start(applicationContext)
+        PowerLog.start(applicationContext)
         SharedClipboard.start(applicationContext)
         DesktopMedia.start(applicationContext)
         startForegroundService(android.content.Intent(this, NativeDeskService::class.java))
@@ -831,6 +1095,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     /** This window shows the desktop now; on a monitor, the phone becomes its touchpad. */
     private fun tookSurface() {
         NativeDesk.owner = java.lang.ref.WeakReference(this)
+        main.post { refreshPadOverlay() }
+        SleepMode.soundCycles(applicationContext) // on screen again: what players ask for
         // A new screen size: the pointer starts again in the middle.
         NativeDesk.cursorX = -1f; NativeDesk.cursorY = -1f
         if (!(external && MonitorOverlay.active))
@@ -866,6 +1132,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         if (started && NativeDesk.owner?.get() === this && !(external && MonitorOverlay.active)) {
             NativeDesk.nativeDetach()
             NativeDesk.owner = null
+            SleepMode.soundCycles(applicationContext) // off screen: bigger sound cycles
         }
         started = false
     }
@@ -925,6 +1192,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     put("QT_QPA_PLATFORM", platform)
                     put("QT_QPA_FONTDIR", "/system/fonts")
                     put("HOME", filesDir.path)
+                    put("DESKDROID_FILES", filesDir.path) // flatpak.sh, sound.sh, fex-run.sh: this app's folder
+                    put("DESKDROID_NDESK_SOCKET", Edition.ndeskSocket) // the compositor KWin connects to (protocol.h)
                     put("DESKDROID_USER_NAME", NativeDesk.userName(this@NativeDeskActivity))
                     put("TMPDIR", cacheDir.path)
                     put("XDG_RUNTIME_DIR", (kwinRuntime ?: cacheDir).path)
@@ -983,12 +1252,15 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             // KWin remembers each screen's scale; the app sets it at every start.
             File(filesDir, "config/kwinoutputconfig.json").delete()
             val runtime = File(cacheDir, "runtime").apply { mkdirs(); setReadable(true, true); setWritable(true, true); setExecutable(true, true) }
-            val fonts = File(data, "fonts.conf").apply { writeText(fontsConf()) }
+            val fonts = File(data, "fonts.conf").apply { writeText(fontsConf(data)) }
             val config = File(filesDir, "config").apply { mkdirs() }
             // Breeze cursors (shipped in KWin's data) unless the user picked others.
             File(config, "kcminputrc").takeUnless { it.exists() }
                 ?.writeText("[Mouse]\ncursorTheme=breeze_cursors\ncursorSize=24\n")
             applyDarkDefault(config, data)
+            // Party or Sober, as picked on the welcome screen (Flavor.kt); the
+            // defaults again in the look it switched to.
+            if (applyFlavor(config, data)) applyDarkDefault(config, data)
             applyFontDefaults(config)
             applySplashDefaults(config, data)
             // KDE's app database (ksycoca) lists only the apps a menu file takes in;
@@ -1045,6 +1317,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                         "[Mapping]\nfirefox-default=org.deskdroid.firefox\nfirefox=org.deskdroid.firefox\n")
                     else text + "\n[Mapping]\nfirefox-default=org.deskdroid.firefox\nfirefox=org.deskdroid.firefox\n")
             }
+            // Messages (messages/ddmsgd): its service runs with the desktop, so the desktop's
+            // window and the phone's share one set of chats; the menu entry opens it.
+            io.deskdroid.app.messages.MessagesDaemon.startInBackground(applicationContext)
+            File(filesDir, ".local/share/applications/org.deskdroid.messages.desktop").writeText(
+                "[Desktop Entry]\nType=Application\nName=Messages\nGenericName=Text messages\n" +
+                "Comment=Your phone's texts (RCS through Google Messages, or SMS only)\n" +
+                "Icon=dialog-messages\nExec=android-open deskdroid:messages\nCategories=Network;Chat;\nKeywords=SMS;RCS;text;\n")
             // The panel's keyboard button (an Icon widget on this file).
             File(filesDir, ".local/share/applications/org.deskdroid.keyboard.desktop").writeText(
                 "[Desktop Entry]\nType=Application\nName=Keyboard\nGenericName=Show or hide the phone's keyboard\n" +
@@ -1052,9 +1331,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             PhoneInfo.write(applicationContext) // System Settings › About This Phone
             writeAndroidSettingsEntry(applicationContext)
             NativeDesk.watchOpenRequests(applicationContext)
+            DisplaySettings.start(applicationContext) // System Settings › Display Settings
             NativeDesk.refreshAndroidApps { writeAndroidApps(applicationContext); AndroidWidgets.writeCatalog(applicationContext) } // before plasmashell reads the menu (KWin starts first)
             watchAndroidApps()
             val bus = startSessionBus(libs, data, runtime)
+            if (bus != null) DesktopMedia.watch(File(runtime, "bus")) // what's playing, for Bluetooth and the lock screen
             startSound(libs, runtime)
             startGpu(libs, runtime)
             val scale = NativeDesk.desktopScale(this).toDouble()
@@ -1065,6 +1346,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             val xwayland = File(libs, "libdd_xwayland.so").takeIf {
                 it.exists() && File(libs, "libdd_flatpakcli.so").exists() && !File(filesDir, "kwin-no-x11").exists()
             }
+            val noKdeTheme = File(filesDir, "kwin-no-kde-theme")
+            val kdeTheme = !noKdeTheme.exists() && !File(filesDir, "android-style").exists()
+            val kwinStarted = android.os.SystemClock.elapsedRealtime()
             val p = ProcessBuilder(
                 listOf("/system/bin/app_process", "-Xnoimage-dex2oat", "/",
                     QtHost::class.java.name, libs, "libkwin_wayland.so",
@@ -1077,6 +1361,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     put("LD_LIBRARY_PATH", libs)
                     ddmask(this, libs)
                     put("HOME", filesDir.path)
+                    put("DESKDROID_FILES", filesDir.path) // flatpak.sh, sound.sh, fex-run.sh: this app's folder
+                    put("DESKDROID_NDESK_SOCKET", Edition.ndeskSocket) // the compositor KWin connects to (protocol.h)
                     put("DESKDROID_USER_NAME", NativeDesk.userName(this@NativeDeskActivity))
                     put("TMPDIR", cacheDir.path)
                     put("XDG_RUNTIME_DIR", runtime.path)
@@ -1091,15 +1377,27 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     if (bus != null) put("DBUS_SESSION_BUS_ADDRESS", bus)
                     put("FONTCONFIG_FILE", fonts.path)
                     put("QT_QPA_FONTDIR", "/system/fonts")
-                    // KWin composites on the phone's GPU (OpenGL ES), falling back to the CPU (QPainter) by itself.
-                    // A file named kwin-cpu in the app's files folder forces the CPU, to compare.
-                    if (File(filesDir, "kwin-cpu").exists()) put("KWIN_COMPOSE", "Q")
+                    // KWin composites on the phone's GPU (OpenGL ES through Android's EGL). Plasma 6.8
+                    // has no CPU fallback. Its Vulkan support wants a DRM render node, which apps can't
+                    // open: off (render-device-android.py).
+                    put("KWIN_DISABLE_VULKAN", "1")
                     // KWin's own Qt Quick windows (OSDs, effects) would draw with GL through
                     // a DRM device, which there isn't here: Qt's software renderer for those.
                     put("QT_QUICK_BACKEND", "software")
                     put("KDE_DEBUG", "1")
                     put("QT_LOGGING_RULES", "js=true;kde.plasma.activitiesstats=false;qt.sql.qsqldatabase=false") // no KCrash handler: our own prints where a crash happened
                     put("KWIN_FORCE_OWN_QPA", "1") // KWin only takes its own Qt platform plugin when the program is named kwin_wayland; ours is app_process
+                    // KDE's colours, fonts and icons in KWin, as in a Plasma session
+                    // (where KWin takes the "kde" platform theme): window borders
+                    // (Aurorae, Kirigami) then follow the colour scheme and its
+                    // accent colour (DD Party's title bar tint). plasma-integration
+                    // leaves its Wayland-client part out of KWin by itself. A file
+                    // named kwin-no-kde-theme (or android-style) in the app's files
+                    // folder turns it off; a KWin that crashes as it starts makes it.
+                    if (kdeTheme) {
+                        put("QT_QPA_PLATFORMTHEME", "kde")
+                        put("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+                    }
                     xwayland?.let { put("KWIN_XWAYLAND", it.path) }
                     ddmaskHostEnv(this)
                 }
@@ -1131,6 +1429,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 qtStatus = "KWin: exited with code $code" + if (code > 128) " (signal ${code - 128})" else ""
                 AppLog.i("[kwin] exited ($code)")
                 if (code == 137) AppLog.i("[kwin] killed: " + AppLog.memoryReport(this))
+                // Crashed (not stopped or killed) right after starting with KDE's
+                // platform theme: the next start goes without it.
+                if (kdeTheme && code > 128 && code != 137 && code != 143 &&
+                    android.os.SystemClock.elapsedRealtime() - kwinStarted < 30_000) {
+                    noKdeTheme.writeText("KWin crashed at its start (exit code $code). Delete this file to try KDE's theme in KWin again.\n")
+                    AppLog.i("[kwin] crashed at start: KDE's theme in KWin is off from the next start (kwin-no-kde-theme)")
+                }
             }.apply { isDaemon = true }.start()
         } catch (e: Exception) {
             qtStatus = "KWin: couldn't start: $e"
@@ -1167,7 +1472,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         File(config, "kdeglobals").let { g ->
             val t = g.readText()
             val migrated = File(config, "deskdroid-icons-migrated")
-            val icons = if (File(data, "share/icons/$PARTY_ICONS/index.theme").exists()) PARTY_ICONS else "breeze-dark"
+            val own = if (flavorSober(data)) SOBER_ICONS else PARTY_ICONS
+            val icons = if (File(data, "share/icons/$own/index.theme").exists()) own else "breeze-dark"
             if (!t.contains("[Icons]") && !kdeDefaults(config, "kdeglobals").contains("[Icons]")) g.appendText("\n[Icons]\nTheme=$icons\n")
             else if (!migrated.exists() && t.contains("[Icons]\nTheme=breeze\n")) g.writeText(t.replace("[Icons]\nTheme=breeze\n", "[Icons]\nTheme=breeze-dark\n"))
             migrated.writeText("")
@@ -1212,6 +1518,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             put("LD_LIBRARY_PATH", libs)
             ddmask(this, libs)
             put("HOME", filesDir.path)
+            put("DESKDROID_FILES", filesDir.path) // flatpak.sh, sound.sh, fex-run.sh: this app's folder
+            put("DESKDROID_NDESK_SOCKET", Edition.ndeskSocket) // the compositor KWin connects to (protocol.h)
             put("DESKDROID_USER_NAME", NativeDesk.userName(this@NativeDeskActivity))
             put("LANG", java.util.Locale.getDefault().let { "${it.language}_${it.country}.UTF-8" }) // the phone's language, for dates, times and text
             put("TMPDIR", cacheDir.path)
@@ -1257,6 +1565,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             sessionBus?.let { put("DBUS_SESSION_BUS_ADDRESS", it) }
             ddmaskHostEnv(this)
         }
+        // System Settings › Autostart's pre-startup scripts (Autostart.kt): what
+        // they set reaches plasmashell and the apps started from the desktop.
+        val fromScripts = Autostart.envScripts(config, HashMap(System.getenv()).apply(shellEnv))
+        val desktopEnv: MutableMap<String, String>.() -> Unit =
+            if (fromScripts.isEmpty()) shellEnv else ({ shellEnv(); putAll(fromScripts) })
+        NativeDesk.desktopBin = bin
+        NativeDesk.desktopEnv = desktopEnv
         // Plasma's splash screen (System Settings › Splash Screen), up until
         // plasmashell says the desktop is ready.
         if (File(libs, "libdd_ksplashqml.so").exists() && splashEnabled(config)) startSplash(libs, shellEnv)
@@ -1265,7 +1580,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                 "/system/bin/app_process", "-Xnoimage-dex2oat", "/",
                 QtHost::class.java.name, libs, "libplasmashell.so",
                 "--no-respawn", "-p", "org.deskdroid.desktop"
-            ).redirectErrorStream(true).also { pb -> pb.environment().apply(shellEnv) }.start()
+            ).redirectErrorStream(true).also { pb -> pb.environment().apply(desktopEnv) }.start()
             apps += p
             Thread {
                 p.inputStream.bufferedReader().outputLines {
@@ -1651,7 +1966,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      * Konsole spread every character over the widest one's cell.
      * ~/.local/share/fonts takes fonts the user adds.
      */
-    private fun fontsConf(): String {
+    private fun fontsConf(data: File): String {
         val mono = monospaceFont()
         fun alias(families: List<String>, prefer: List<String>) = families.joinToString("") { f ->
             "  <alias binding=\"same\"><family>$f</family><prefer>" +
@@ -1659,6 +1974,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }
         return "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<fontconfig>\n" +
             "  <dir>/system/fonts</dir>\n  <dir>${File(filesDir, ".local/share/fonts").path}</dir>\n" +
+            // The desktop's own fonts (DD Party's Orbitron, for window titles).
+            "  <dir>${File(data, "share/fonts").path}</dir>\n" +
             "  <cachedir>${File(cacheDir, "fontconfig").path}</cachedir>\n" +
             alias(listOf("monospace", "Monospace", "Hack", "DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", "Courier", "Courier New"),
                 listOf(mono, "Droid Sans Mono", "Cutive Mono")) +
@@ -1700,7 +2017,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     "Environment=TERM=xterm-256color,COLORTERM=truecolor,SHELL=/system/bin/sh,ENV=${rc.path}\n" +
                     "\n[Appearance]\nFont=$font\n")
             // DD Party Glass's terminal colours (see-through), unless the profile has its own.
-            val konsoleScheme = listOf("DDPartyGlass", "DDParty").firstOrNull { File(filesDir, "kwin/share/konsole/$it.colorscheme").exists() }
+            val konsoleScheme = (if (flavorSober(File(filesDir, "kwin"))) listOf(SOBER_DECO) else listOf("DDPartyGlass", "DDParty"))
+                .firstOrNull { File(filesDir, "kwin/share/konsole/$it.colorscheme").exists() }
             File(filesDir, ".local/share/konsole/DeskDroid.profile").takeIf { p ->
                 konsoleScheme != null &&
                     p.exists() && !p.readText().contains("ColorScheme=") && p.readText().contains("[Appearance]\n")
@@ -1758,7 +2076,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             switched.writeText("")
         }
         // DD Party Glass replaced the flat DD Party as the default (the flat one
-        // is a download in Software now): a desktop on the flat one moves to
+        // was a download in Software, and is discontinued since DD Party 1.5): a desktop on the flat one moves to
         // Glass once, as it isn't in the APK any more. Installing the flat one
         // and picking it in Global Theme afterwards sticks.
         val glassed = File(config, "deskdroid-ddparty-glass")
@@ -1796,7 +2114,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         // so a theme chosen in the editor's settings wins.
         val xdg = File(config.parentFile, "deskdroid-xdg").apply { mkdirs() }
         val katerc = File(xdg, "katerc")
-        if (File(data, "share/org.kde.syntax-highlighting/themes/dd-party.theme").exists())
+        // (Sober: Kate's own Breeze Dark.)
+        val currentScheme = Regex("(?m)^ColorScheme=(.*)$").findAll(if (globals.exists()) globals.readText() else "")
+            .map { it.groupValues[1] }.lastOrNull { it != "Breeze Dark" }
+            ?: Regex("(?m)^ColorScheme=(.*)$").find(defaults)?.groupValues?.get(1)
+        if (currentScheme != SOBER_SCHEME && File(data, "share/org.kde.syntax-highlighting/themes/dd-party.theme").exists())
             Tuning.writeIfChanged(katerc, "[KTextEditor Renderer]\nAuto Color Theme Selection=false\nColor Theme=DD Party\n")
         else katerc.delete()
         // DD Party Glass's window borders (Aurorae, theme/dd-party), see-through
@@ -1804,14 +2126,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         // default, Breeze. A system default too, so a border picked in System
         // Settings (or a Global Theme) wins.
         val kwinrc = File(xdg, "kwinrc")
-        val currentScheme = Regex("(?m)^ColorScheme=(.*)$").findAll(if (globals.exists()) globals.readText() else "")
-            .map { it.groupValues[1] }.lastOrNull { it != "Breeze Dark" }
-            ?: Regex("(?m)^ColorScheme=(.*)$").find(defaults)?.groupValues?.get(1)
+        // Sober's (SoberGlass) with its colours.
+        val deco = when (currentScheme) { "DDParty" -> PARTY_DECO; SOBER_SCHEME -> SOBER_DECO; else -> null }
         val aurorae = File(applicationInfo.nativeLibraryDir, "libplugins_org.kde.kdecoration3_org.kde.kwin.aurorae.so").exists() &&
-            File(data, "share/aurorae/themes/$PARTY_DECO/metadata.desktop").exists()
-        if (aurorae && currentScheme == "DDParty")
-            Tuning.writeIfChanged(kwinrc, "[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\ntheme=__aurorae__svg__$PARTY_DECO\n" +
-                "\n[Plugins]\nblurEnabled=true\ncontrastEnabled=true\n\n[Effect-blur]\nBlurStrength=12\n")
+            deco != null && File(data, "share/aurorae/themes/$deco/metadata.desktop").exists()
+        if (aurorae)
+            Tuning.writeIfChanged(kwinrc, "[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\ntheme=__aurorae__svg__$deco\n" +
+                "\n[Plugins]\nblurEnabled=true\ncontrastEnabled=true\n\n[Effect-blur]\nBlurStrength=4\n")
         else kwinrc.delete()
         // GTK programs (Floorp): Breeze for GTK (breeze-gtk), light or dark as
         // Plasma's colour scheme is, at every start. A settings.ini without
@@ -1824,9 +2145,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             // DD Party's own GTK theme (Breeze for GTK in its colours, build-deps.sh)
             // and icons with its colour scheme.
             val party = scheme == "DDParty" && File(data, "share/themes/DD-Party/gtk-3.0/gtk.css").exists()
+            // Sober: Breeze for GTK, dark, with Sober's icons.
+            val sober = scheme == SOBER_SCHEME && File(data, "share/icons/$SOBER_ICONS/index.theme").exists()
             gtk.parentFile?.mkdirs()
             gtk.writeText("$GTK_MARK\n[Settings]\ngtk-theme-name=${if (party) "DD-Party" else if (light) "Breeze" else "Breeze-Dark"}\n" +
-                "gtk-icon-theme-name=${if (party) PARTY_ICONS else if (light) "breeze" else "breeze-dark"}\n" +
+                "gtk-icon-theme-name=${if (party) PARTY_ICONS else if (sober) SOBER_ICONS else if (light) "breeze" else "breeze-dark"}\n" +
                 "gtk-application-prefer-dark-theme=${!light}\ngtk-cursor-theme-name=breeze_cursors\n")
         }
     }
@@ -1892,6 +2215,71 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private val PARTY_STYLE = "dd-party-glass"
     private val PARTY_DECO = "DDPartyGlass"
     private val PARTY_ICONS = "DD-Party"
+    // DeskDroid Sober's (theme/dd-party/gen/sober.sh), beside them.
+    private val SOBER_LNF = "org.deskdroid.sober.glass"
+    private val SOBER_STYLE = "sober-glass"
+    private val SOBER_DECO = "SoberGlass"
+    private val SOBER_SCHEME = "SoberGlass"
+    private val SOBER_ICONS = "DD-Sober"
+
+    /** Sober is picked (Flavor.kt) and this build's desktop data has it. */
+    private fun flavorSober(data: File) =
+        io.deskdroid.app.Flavor.get(this) == io.deskdroid.app.Flavor.SOBER && File(data, "share/color-schemes/$SOBER_SCHEME.colors").exists()
+
+    /**
+     * Moves the desktop to the look picked in the app (Flavor.kt), Party or
+     * Sober, when it isn't in it yet: config/deskdroid-flavor names the one it
+     * is in (none: Party, as every desktop before 1167 was). Each of Party's
+     * pieces where it's set (colour scheme, global theme, Plasma style, window
+     * borders, icons, the default wallpaper, Konsole's colours) becomes
+     * Sober's, or back. Pieces the user picked from elsewhere (Breeze, another
+     * wallpaper) are kept. True when it changed something.
+     */
+    private fun applyFlavor(config: File, data: File): Boolean {
+        val marker = File(config, "deskdroid-flavor")
+        val have = marker.takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { null } ?: io.deskdroid.app.Flavor.PARTY
+        val want = if (flavorSober(data)) io.deskdroid.app.Flavor.SOBER else io.deskdroid.app.Flavor.PARTY
+        if (have == want) return false
+        val toSober = want == io.deskdroid.app.Flavor.SOBER
+        // Wallpaper paths end in kwin/share/wallpapers/<name>/ (layout.js), whichever
+        // path to the app's files the desktop wrote them with (/data/data or /data/user/0).
+        val wallpapers = "/kwin/share/wallpapers"
+        val moves = if (toSober) listOf(
+            Regex("(?m)^LookAndFeelPackage=${Regex.escape(PARTY_LNF)}$") to "LookAndFeelPackage=$SOBER_LNF",
+            Regex("(?m)^name=${Regex.escape(PARTY_STYLE)}$") to "name=$SOBER_STYLE",
+            Regex("(?m)^theme=__aurorae__svg__$PARTY_DECO$") to "theme=__aurorae__svg__$SOBER_DECO",
+            Regex("(?m)^Theme=$PARTY_ICONS$") to "Theme=$SOBER_ICONS",
+            Regex("(?m)^ColorScheme=DDPartyGlass$") to "ColorScheme=$SOBER_DECO",
+            // DeskDroid's default wallpaper, or Party's: Sober's.
+            Regex(Regex.escape("$wallpapers/") + "(DeskDroid|DDPartyGlass)(?=/|$)", RegexOption.MULTILINE) to "$wallpapers/SoberGlass",
+        ) else listOf(
+            Regex("(?m)^LookAndFeelPackage=${Regex.escape(SOBER_LNF)}$") to "LookAndFeelPackage=$PARTY_LNF",
+            Regex("(?m)^name=${Regex.escape(SOBER_STYLE)}$") to "name=$PARTY_STYLE",
+            Regex("(?m)^theme=__aurorae__svg__$SOBER_DECO$") to "theme=__aurorae__svg__$PARTY_DECO",
+            Regex("(?m)^Theme=$SOBER_ICONS$") to "Theme=$PARTY_ICONS",
+            Regex("(?m)^ColorScheme=$SOBER_DECO$") to "ColorScheme=DDPartyGlass",
+            Regex(Regex.escape("$wallpapers/") + "SoberGlass(?=/|$)", RegexOption.MULTILINE) to "$wallpapers/DeskDroid",
+        )
+        val files = listOf("plasmarc", "kdeglobals", "kwinrc", "kdedefaults/plasmarc", "kdedefaults/kdeglobals", "kdedefaults/kwinrc",
+            "plasma-org.deskdroid.desktop-appletsrc").map { File(config, it) } +
+            (File(filesDir, ".local/share/konsole").listFiles { f -> f.name.endsWith(".profile") }?.toList() ?: emptyList())
+        for (f in files.filter { it.exists() }) {
+            val t = f.readText()
+            val n = moves.fold(t) { acc, (re, to) -> re.replace(acc, to) }
+            if (n != t) f.writeText(n)
+        }
+        // The colour scheme itself: its colours appended, as Plasma's colour
+        // settings write them (KConfig takes the last of repeated groups and keys).
+        val (fromScheme, toScheme) = if (toSober) "DDParty" to SOBER_SCHEME else SOBER_SCHEME to "DDParty"
+        val colors = File(data, "share/color-schemes/$toScheme.colors")
+        for (f in listOf(File(config, "kdeglobals"), File(config, "kdedefaults/kdeglobals")).filter { it.exists() }) {
+            val last = Regex("(?m)^ColorScheme=(.*)$").findAll(f.readText()).map { it.groupValues[1] }.lastOrNull { it != "Breeze Dark" }
+            if (last == fromScheme && colors.exists()) f.appendText("\n" + colors.readText() + "\n[General]\nColorScheme=$toScheme\n")
+        }
+        marker.writeText(want)
+        AppLog.i("Native desktop test: the desktop's look moved to ${if (toSober) "DeskDroid Sober" else "DD Party"}")
+        return true
+    }
 
     /**
      * The home folder stays in app storage (KDE's config, caches and sockets need a real
@@ -1952,8 +2340,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         )
         // The desktop shows the phone's Desktop folder when DeskDroid has All files
         // access: files/Desktop (where the desktop and user-dirs point) links to it.
+        // Not in DeskDroid Debug, so its desktop icons don't land on mainline's.
         val desktop = File(home, "Desktop")
-        if (Storage.granted(this)) {
+        if (Storage.granted(this) && !Edition.debug) {
             val phoneDesktop = File(android.os.Environment.getExternalStorageDirectory(), "Desktop").apply { mkdirs() }
             try {
                 val link = java.nio.file.Files.isSymbolicLink(desktop.toPath())
@@ -2050,34 +2439,89 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     }
 
     /**
-     * The GPU for Linux programs (Flathub apps): Android's own GLES driver,
-     * through virglrenderer's vtest server (native/virgl, VenusServer.kt) on
-     * $XDG_RUNTIME_DIR/virgl.sock; apps use Mesa's virpipe driver from their
-     * runtime (native/flatpak/adpk-run.sh). Without it they draw with llvmpipe. Experimental: only with
-     * Settings' "GPU for Linux apps" on.
+     * The GPU for Linux programs (Flathub apps): the GPU server (virglrenderer's
+     * vtest server, native/virgl, VenusServer.kt) on $XDG_RUNTIME_DIR/virgl.sock;
+     * apps use Mesa's virpipe driver from their runtime (native/flatpak/adpk-run.sh).
+     * What the server draws with is GpuBackend's choice (Display Settings): the
+     * phone's GLES (virgl), or DeskDroid HD, dd-hd (Zink on the phone's Vulkan
+     * driver). Without a server they draw with llvmpipe. Saving Display Settings
+     * restarts the server; apps opened afterwards use the new backend.
      */
     private fun startGpu(libs: String, runtime: File) {
-        val socket = File(runtime, "virgl.sock").apply { delete() }
-        File(runtime, "venus.sock").delete()
-        // virgl: apps' OpenGL goes to the server, which draws with Android's own
-        // GLES driver, the one KWin and plasmashell use. (Venus, Vulkan to
-        // Android's Vulkan driver, couldn't share buffers on the Pixel 10 Pro:
-        // export_blob -22, Kdenlive stuck at its splash screen.)
-        if (!Prefs.linuxAppsGpu(this)) { AppLog.i("[virgl] GPU for Linux apps is off: they draw in software"); return }
+        GpuBackend.prepare(applicationContext)
+        startGpuServer(runtime)
+        NativeDesk.gpuWatcher?.stopWatching()
+        NativeDesk.gpuWatcher = GpuBackend.watch(applicationContext) {
+            AppLog.i("[gpu] Display Settings changed the graphics backend: restarting the GPU server")
+            startGpuServer(runtime)
+        }
+    }
+
+    @Synchronized
+    private fun startGpuServer(runtime: File) {
+        NativeDesk.gpuServer?.let { old -> old.destroy(); synchronized(apps) { apps -= old } }
+        NativeDesk.gpuServer = null
+        val virglSocket = File(runtime, "virgl.sock").apply { delete() }
+        val venusSocket = File(runtime, "venus.sock").apply { delete() }
+        // (Venus, Vulkan to Android's Vulkan driver, couldn't share buffers on the
+        // Pixel 10 Pro: export_blob -22, Kdenlive stuck at its splash screen. The
+        // GL layer keeps Vulkan inside the server, so nothing is shared. Display
+        // Settings offers Venus again as DeskDroid HD's experimental backend.)
+        var choice = GpuBackend.choose(applicationContext)
+        if (choice.backend == "zink" && NativeDesk.gpuLayerFailed) {
+            AppLog.i("[gpu] dd-hd failed earlier in this session: using Android's GLES until the desktop restarts")
+            choice = GpuBackend.Choice("virgl", choice.legacy, choice.fps, choice.asked)
+        }
+        GpuBackend.writeClientEnv(runtime, choice)
+        if (choice.backend == "software") { AppLog.i("[virgl] GPU for Linux apps is off: they draw in software"); return }
+        AppLog.i("[gpu] backend ${choice.backend} (asked ${choice.asked}${if (choice.legacy) ", Legacy" else ""}): ${GpuBackend.describe(choice.backend)}")
         try {
-            val p = VenusServer.startServer(this, Paths(this), socket, venus = false) { proc ->
-                Thread {
-                    proc.inputStream.bufferedReader().outputLines { AppLog.i("[virgl] $it") }
-                    AppLog.i("[virgl] exited (${proc.waitFor()})")
-                }.apply { isDaemon = true }.start()
+            var socket = if (choice.backend == "venus") venusSocket else virglSocket
+            var p = startServerFor(choice, socket, runtime)
+            if (p == null && (choice.backend == "zink" || choice.backend == "venus")) {
+                AppLog.i("[gpu] dd-hd's ${choice.backend} server didn't start: falling back to Android's GLES")
+                socket = virglSocket
+                choice = GpuBackend.Choice("virgl", choice.legacy, choice.fps, choice.asked)
+                GpuBackend.writeClientEnv(runtime, choice)
+                p = startServerFor(choice, socket, runtime)
             }
             if (p == null) { AppLog.i("[virgl] no GPU server: Linux programs draw in software"); return }
+            NativeDesk.gpuServer = p
             apps += p
-            AppLog.i("[virgl] Linux programs' OpenGL goes to Android's GLES (server on ${socket.path})")
+            AppLog.i("[virgl] Linux programs' ${if (choice.backend == "venus") "Vulkan and OpenGL go" else "OpenGL goes"} to ${GpuBackend.describe(choice.backend)} (server on ${socket.path})")
         } catch (e: Exception) {
             AppLog.i("[virgl] couldn't start the GPU server: $e")
         }
     }
+
+    private fun startServerFor(choice: GpuBackend.Choice, socket: File, runtime: File): Process? =
+        VenusServer.startServer(this, Paths(this), socket, venus = choice.backend == "venus",
+            memory = if (choice.backend == "venus") GpuBackend.venusMemory(applicationContext, NativeDesk.venusAhb) else null,
+            extraEnv = GpuBackend.serverEnv(applicationContext, choice),
+            label = if (choice.backend == "zink") "DeskDroid HD (dd-hd): Zink on the phone's Vulkan" else "Android's GLES") { proc ->
+            Thread {
+                proc.inputStream.bufferedReader().outputLines { line ->
+                    AppLog.i("[virgl] $line")
+                    // The server only sets up its renderer when the first app connects,
+                    // so a GL layer that can't draw shows up here: that app is lost, the
+                    // next ones get Android's GLES.
+                    // Venus on a driver that can't export dma-bufs (PowerVR): the app
+                    // that hit it is lost; the next ones get the AHardwareBuffer server.
+                    if (choice.backend == "venus" && "export_blob which failed" in line && !NativeDesk.venusAhb &&
+                        GpuBackend.venusMemory(applicationContext, false) == "dmabuf" && GpuBackend.hasVenusAhb(applicationContext)) {
+                        NativeDesk.venusAhb = true
+                        AppLog.i("[gpu] Venus couldn't share GPU memory as dma-buf: restarting it with AHardwareBuffer memory")
+                        Thread { startGpuServer(runtime) }.start()
+                    }
+                    if (choice.backend == "zink" && "failed to initialise renderer" in line && !NativeDesk.gpuLayerFailed) {
+                        NativeDesk.gpuLayerFailed = true
+                        AppLog.i("[gpu] dd-hd couldn't set up OpenGL: switching Linux apps to Android's GLES")
+                        Thread { startGpuServer(runtime) }.start()
+                    }
+                }
+                AppLog.i("[virgl] exited (${proc.waitFor()})")
+            }.apply { isDaemon = true }.start()
+        }
 
     private fun startSessionBus(libs: String, data: File, runtime: File): String? {
         val exe = File(libs, "libdd_dbus-daemon.so")
@@ -2149,17 +2593,188 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     private val touchpad = Touchpad()
     private val touchScreen by lazy { NativeTouch(surfaceView) }
+    private val windowDrag = WindowDrag()
+
+    // The touch mode a gesture started in: it keeps it to the last finger, so
+    // a switch mid-gesture (the tray item, a gesture) can't leave a press or
+    // a finger down that the other mode never lets go of.
+    private var gestureMode = ""
+    private var lastGestureMode = ""
+
+    /** Touchpad <-> Direct touch (or the mouse's capture) changed: nothing stays held. */
+    fun inputModeChanged() {
+        touchScreen.release()
+        touchpad.release()
+        windowDrag.release()
+        NativeDesk.releaseAll()
+        padOverlay.held = 0; padOverlay.scrolling = false; padButtonFingers.clear()
+        refreshPadOverlay()
+    }
+
+    // ---- The touchpad overlay (TouchpadOverlay.kt): in Touchpad mode, a pad
+    // across the bottom of the screen (landscape: on the right, its buttons on
+    // the left); a touch elsewhere does nothing but the phone's gestures. Off in Direct touch, on a monitor (the phone is all touchpad
+    // there), under the game controls, and with DD menu › Touchpad overlay › Hide.
+    private val padOverlay by lazy { TouchpadOverlay(this) }
+    // Fingers that landed on the overlay's L or R (pointer id -> 1 left, 2 right): each holds its button until it lifts.
+    private val padButtonFingers = HashMap<Int, Int>()
+
+    fun refreshPadOverlay() {
+        val show = started && !external && Prefs.touchpadOverlay(this) && Prefs.touchMode(this) != "direct" && !gameOverlay.active
+        val v = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        padOverlay.mods = Prefs.touchpadMods(this)
+        padOverlay.alpha = Prefs.touchpadOpacity(this) / 100f
+        if (!padOverlay.mods) releaseMods()
+        if (padOverlay.visibility == v) return
+        padOverlay.visibility = v
+        if (!show) { releasePadButton(); releaseMods() }
+        AppLog.i("Touchpad overlay: ${if (show) "shown" else "hidden"}")
+    }
+
+    private fun modKey(part: Int) = when (part) {
+        TouchpadOverlay.CTRL -> KeyEvent.KEYCODE_CTRL_LEFT
+        TouchpadOverlay.ALT -> KeyEvent.KEYCODE_ALT_LEFT
+        TouchpadOverlay.SHIFT -> KeyEvent.KEYCODE_SHIFT_LEFT
+        else -> KeyEvent.KEYCODE_META_LEFT
+    }
+
+    /** A modifier key above the pad tapped: down until it's tapped again (or the overlay goes, or the screen). */
+    private fun toggleMod(part: Int) {
+        val on = part !in padOverlay.latched
+        if (on) padOverlay.latched += part else padOverlay.latched -= part
+        NativeDesk.nativeKey(modKey(part), 0, on)
+        padOverlay.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        padOverlay.invalidate()
+    }
+
+    private fun releaseMods() {
+        for (part in padOverlay.latched) NativeDesk.nativeKey(modKey(part), 0, false)
+        if (padOverlay.latched.isNotEmpty()) { padOverlay.latched.clear(); padOverlay.invalidate() }
+    }
+
+    private fun releasePadButton() {
+        padButtonFingers.clear()
+        padOverlay.held = 0
+        touchpad.overlayButtons(0)
+    }
+
+    private fun padButtonsChanged() {
+        val held = padButtonFingers.values.fold(0) { m, b -> m or b }
+        padOverlay.held = held
+        touchpad.overlayButtons(held)
+    }
+
+    /** Where a touch landing at (rawX, rawY) belongs, with the overlay up: the pad, its buttons, or the desktop directly. */
+    private fun padRoute(e: MotionEvent, mode: String): String {
+        if (padOverlay.visibility != android.view.View.VISIBLE) return mode
+        val at = IntArray(2); padOverlay.getLocationOnScreen(at)
+        val part = padOverlay.at(e.rawX - at[0], e.rawY - at[1])
+        return when (part) {
+            TouchpadOverlay.PAD, TouchpadOverlay.LEFT, TouchpadOverlay.RIGHT -> "padtouch"
+            TouchpadOverlay.SCROLL -> "padscroll"
+            TouchpadOverlay.CTRL, TouchpadOverlay.ALT, TouchpadOverlay.SHIFT, TouchpadOverlay.SUPER -> { toggleMod(part); "offpad" }
+            // Off the pad: nothing for the desktop (Steven, build 1150). The
+            // phone's gestures there (edges, three fingers...) are taken
+            // before this, in dispatchTouchEvent, and still work.
+            else -> "offpad"
+        }
+    }
+
+    private var stripY = 0f
+
+    /** A touch that started on the scroll strip: up and down scroll, as long as the first finger stays. */
+    private fun padScroll(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touchpad.wheel = Prefs.scrollWheel(this)
+                touchpad.stripStart(); stripY = e.getY(0); padOverlay.scrolling = true
+            }
+            MotionEvent.ACTION_MOVE -> { val y = e.getY(0); touchpad.strip(y - stripY); stripY = y }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> padOverlay.scrolling = false
+        }
+    }
+
+    /**
+     * A touch that started on the overlay's pad or its L or R. Each finger
+     * belongs to where it landed: one landing on L or R (first, second or
+     * third) holds that button until it lifts, even while fingers rest or move
+     * on the pad; one that lands on the pad is the touchpad's, and sliding onto
+     * a button later presses nothing. The touchpad sees only its own fingers
+     * (padOnly), and drags with the held buttons (Touchpad.overlayButtons).
+     */
+    private fun padTouch(e: MotionEvent) {
+        val act = e.actionMasked
+        if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_POINTER_DOWN) {
+            if (act == MotionEvent.ACTION_DOWN) releasePadButton()
+            val i = e.actionIndex
+            val at = IntArray(2); padOverlay.getLocationOnScreen(at)
+            val part = padOverlay.at(e.getRawX(i) - at[0], e.getRawY(i) - at[1])
+            if (part == TouchpadOverlay.LEFT || part == TouchpadOverlay.RIGHT) {
+                padButtonFingers[e.getPointerId(i)] = if (part == TouchpadOverlay.LEFT) 1 else 2
+                padButtonsChanged()
+                padOverlay.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                return
+            }
+        }
+        if (act == MotionEvent.ACTION_POINTER_UP && padButtonFingers.remove(e.getPointerId(e.actionIndex)) != null) {
+            padButtonsChanged(); return
+        }
+        padOnly(e)?.let { touchpad.onTouch(it, surfaceView.width.toFloat(), surfaceView.height.toFloat()); it.recycle() }
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) releasePadButton()
+    }
+
+    /** The touch without the fingers holding L or R, as the touchpad would have seen it alone (null: no pad finger in it). */
+    private fun padOnly(e: MotionEvent): MotionEvent? {
+        val act = e.actionMasked
+        val keep = (0 until e.pointerCount).filter { e.getPointerId(it) !in padButtonFingers }
+        if (keep.isEmpty()) return null
+        if (keep.size == e.pointerCount) return MotionEvent.obtain(e)
+        val props = Array(keep.size) { MotionEvent.PointerProperties().also { p -> e.getPointerProperties(keep[it], p) } }
+        val coords = Array(keep.size) { MotionEvent.PointerCoords().also { c -> e.getPointerCoords(keep[it], c) } }
+        val action = when (act) {
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                val idx = keep.indexOf(e.actionIndex)
+                if (idx < 0) return null
+                val first = keep.size == 1
+                if (act == MotionEvent.ACTION_POINTER_DOWN) (if (first) MotionEvent.ACTION_DOWN else act or (idx shl MotionEvent.ACTION_POINTER_INDEX_SHIFT))
+                else (if (first) MotionEvent.ACTION_UP else act or (idx shl MotionEvent.ACTION_POINTER_INDEX_SHIFT))
+            }
+            else -> act
+        }
+        return MotionEvent.obtain(e.downTime, e.eventTime, action, keep.size, props, coords, e.metaState, e.buttonState,
+            e.xPrecision, e.yPrecision, e.deviceId, e.edgeFlags, e.source, e.flags)
+    }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!started) return false
         toSurface(e)
-        val mode = Prefs.touchMode(this)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN || gestureMode.isEmpty()) {
+            gestureMode = Prefs.touchMode(this)
+            if (lastGestureMode.isNotEmpty() && lastGestureMode != gestureMode) inputModeChanged()
+            lastGestureMode = gestureMode
+            if (e.actionMasked == MotionEvent.ACTION_DOWN && gestureMode != "direct") gestureMode = padRoute(e, gestureMode)
+            // A finger on the black around a forced aspect ratio's box touches nothing.
+            if (e.actionMasked == MotionEvent.ACTION_DOWN && gestureMode == "direct" && !e.isFromSource(InputDevice.SOURCE_MOUSE) && offBox(e))
+                gestureMode = "offpad"
+        }
+        val mode = gestureMode
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) gestureMode = ""
         when {
             e.isFromSource(InputDevice.SOURCE_MOUSE) -> mouse(e)
+            mode == "padtouch" -> {
+                touchpad.wheel = Prefs.scrollWheel(this)
+                touchpad.enhanced = Gestures.switch(Gestures.ENHANCED_TOUCHPAD)
+                padTouch(e)
+            }
+            mode == "padscroll" -> padScroll(e)
+            mode == "offpad" -> {}
+            // A Move/Resize window gesture's drag (direct touch: where the finger is).
+            mode == "direct" && windowDrag.onTouch(e) -> {}
             // Direct touch: the fingers themselves, to KDE (NativeTouch).
             mode == "direct" -> touchScreen.onTouch(e)
             else -> {
                 touchpad.wheel = Prefs.scrollWheel(this)
+                touchpad.enhanced = Gestures.switch(Gestures.ENHANCED_TOUCHPAD)
                 touchpad.onTouch(e, surfaceView.width.toFloat(), surfaceView.height.toFloat())
             }
         }
@@ -2182,8 +2797,11 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     /** A real mouse: absolute position, its own buttons (bit 1 left, 2 right, 4 middle). */
     private fun mouse(e: MotionEvent) {
+        // Kept on the desktop's box (a forced aspect ratio leaves black around it).
+        if (offBox(e) && surfaceView.width > 0 && surfaceView.height > 0)
+            e.setLocation(e.x.coerceIn(0f, surfaceView.width - 1f), e.y.coerceIn(0f, surfaceView.height - 1f))
         touchpad.moveTo(e.x, e.y)
-        NativeDesk.nativePointer(e.x, e.y, e.buttonState)
+        NativeDesk.nativePointer(e.x, e.y, Touchpad.hand(e.buttonState))
         // On a monitor, Android's cursor over the desktop while another window
         // (the phone's touchpad, a phone app) has the focus: the desktop takes
         // the focus, and with it the mouse, before the cursor reaches an edge
@@ -2199,7 +2817,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // Keys held when the keyboard moves elsewhere would otherwise stay down in the desktop.
-        if (!hasFocus) NativeDesk.releaseKeys()
+        if (!hasFocus) { NativeDesk.releaseKeys(); gameOverlay.releaseAll(); releasePadButton() }
+        // Latched modifiers stay latched while a dialog has the focus, but not once DeskDroid leaves the screen.
         // Android shows its clipboard to focused windows only: a copy made in another app meanwhile.
         if (hasFocus && NativeDesk.running) SharedClipboard.focused()
         // The monitor's window took the focus: the mouse is the desktop's
@@ -2292,16 +2911,32 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private val appDrawerOpen get() = appDrawer?.isOpen == true
 
     private fun buildAppDrawer(): android.view.View {
-        val d = PhoneAppDrawer(this, onDesktop = true) { appDrawerClosed() }
+        val d = PhoneAppDrawer(this, onDesktop = true, desktop = surfaceView) { appDrawerClosed() }
         appDrawer = d
+        // The desktop steps back under the drawer as it comes up (blurred and
+        // darkened by the drawer's veil, and a little smaller), and forward
+        // again as it goes down.
+        d.onProgress = { p ->
+            val scale = 1f - 0.06f * p
+            surfaceView.scaleX = scale
+            surfaceView.scaleY = scale
+        }
         d.view.visibility = android.view.View.GONE
         d.view.elevation = dp(12f)
         return d.view
     }
 
-    private fun showAppDrawer() {
+    /**
+     * The app drawer, on the apps ([page] 0) or the DD menu (1). With the app
+     * drawer switched off (Edge Swipes), the DD menu still opens, alone.
+     */
+    private fun showAppDrawer(follow: Boolean = false, page: Int = 0) {
         val d = appDrawer ?: return
-        if (appDrawerOpen || !Gestures.switch(Gestures.APP_DRAWER_ON)) return
+        val drawerOn = Gestures.switch(Gestures.APP_DRAWER_ON)
+        if (appDrawerOpen) { if (drawerOn && d.page != page) { if (page == 1) fillMenu(); d.showPage(page) }; return }
+        if (!drawerOn && page == 0) return
+        fillMenu() // the DD menu page, fresh, ready to swipe to
+        if (started) NativeDesk.nativeAction(NativeDesk.ACTION_LEAVE_EDIT) // the drawer over the desktop ends its edit mode
         if (menu.visibility == android.view.View.VISIBLE) showMenu(false)
         softKeyboard(false)
         releaseMouse() // the mouse can reach the drawer
@@ -2309,12 +2944,73 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         systemBars(true)
         padAppDrawer()
         d.view.visibility = android.view.View.VISIBLE
-        d.show()
+        d.show(follow, page, onlyMenu = !drawerOn)
+    }
+
+    // The app drawer coming up under the finger (hold 4): from the bottom
+    // edge's swipe, or (Direct touch, Gestures.DRAWER_ANYWHERE) a quick swipe
+    // up from anywhere on the desktop, as on a launcher's home screen.
+    private var drawerVelocity: android.view.VelocityTracker? = null
+
+    /**
+     * A one-finger touch in Direct touch, already the desktop's, that is a
+     * quick swipe up: the desktop's touch is cancelled (no drag, no click)
+     * and the drawer follows the finger. Slower moves stay the desktop's
+     * (dragging a window, scrolling slowly, a selection).
+     */
+    private fun drawerSwipeAnywhere(e: MotionEvent): Boolean {
+        if (e.actionMasked != MotionEvent.ACTION_MOVE || e.pointerCount != 1 || !started ||
+            menu.visibility == android.view.View.VISIBLE || appDrawerOpen ||
+            !Gestures.switch(Gestures.DRAWER_ANYWHERE) || !Gestures.switch(Gestures.APP_DRAWER_ON) ||
+            Prefs.touchMode(this) != "direct") return false
+        // Only on the bare desktop: on a window or a panel the swipe is the app's
+        // (a page scrolling). There, the bottom edge's swipe still opens the drawer.
+        if (NativeDesk.touched != 0) return false
+        val up = downY - e.rawY
+        if (e.eventTime - e.downTime > DRAWER_FLICK_MS || up < dp(56f) || abs(e.rawX - downX) > up * 0.5f) return false
+        val cancel = MotionEvent.obtain(e)
+        cancel.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+        startDrawerFollow(e)
+        return true
+    }
+
+    private fun startDrawerFollow(e: MotionEvent) {
+        hold = 4
+        drawerVelocity?.recycle()
+        drawerVelocity = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
+        AppLog.i("Gestures: app_drawer (follows the finger)")
+        showAppDrawer(follow = true)
+        appDrawer?.follow(downY - e.rawY)
+    }
+
+    /** hold 4: the drawer follows the finger until it lifts. */
+    private fun drawerFollow(e: MotionEvent): Boolean {
+        val d = appDrawer
+        val v = drawerVelocity
+        val end = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+        if (d == null || !d.isOpen) {
+            if (end) { hold = 0; v?.recycle(); drawerVelocity = null }
+            return true
+        }
+        v?.addMovement(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> d.follow(downY - e.rawY)
+            MotionEvent.ACTION_UP -> {
+                v?.computeCurrentVelocity(1000)
+                d.release(v?.yVelocity ?: 0f)
+            }
+            MotionEvent.ACTION_CANCEL -> d.release(Float.MAX_VALUE)
+        }
+        if (end) { hold = 0; v?.recycle(); drawerVelocity = null }
+        return true
     }
 
     /** The drawer is put away (PhoneAppDrawer.close): the desktop is full screen and has the mouse again. */
     private fun appDrawerClosed() {
         appDrawer?.view?.visibility = android.view.View.GONE
+        surfaceView.scaleX = 1f; surfaceView.scaleY = 1f
         if (menu.visibility != android.view.View.VISIBLE) systemBars(false)
         surfaceView.requestFocus()
         captureMouse()
@@ -2322,33 +3018,49 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     /** The drawer between Android's bars and clear of the cutout and the phone's keyboard. */
     private fun padAppDrawer() {
-        val v = appDrawer?.view ?: return
+        val d = appDrawer ?: return
         val i = if (Build.VERSION.SDK_INT >= 30)
             lastInsets?.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else null
         val ime = if (Build.VERSION.SDK_INT >= 30) lastInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0 else 0
-        v.setPadding(i?.left ?: 0, i?.top ?: 0, i?.right ?: 0, maxOf(i?.bottom ?: 0, ime))
+        d.setInsets(i?.left ?: 0, i?.top ?: 0, i?.right ?: 0, maxOf(i?.bottom ?: 0, ime))
     }
 
-    // ---- The DD menu: a sheet that slides up from the bottom, where the
-    // keyboard sits. Swipe up from the bottom right corner opens it (Back
-    // closes it); swipe up from the bottom left corner brings the keyboard.
+    // ---- The DD menu: a full-screen sheet of frosted glass that slides up
+    // from the bottom. Swipe up from the bottom right corner opens it; Back,
+    // or a swipe down while its list is at the top, closes it. Swipe up from
+    // the bottom left corner brings the keyboard.
 
     private lateinit var menu: FrameLayout
-    private lateinit var panel: LinearLayout
+    private lateinit var panel: io.deskdroid.app.ui.SwipeSheet
+    /** The sheet's frosted-glass background: the desktop behind it, blurred. */
+    private lateinit var glass: io.deskdroid.app.ui.FrostedGlass
 
     private fun buildMenu(): android.view.View {
         menu = FrameLayout(this).apply {
-            setBackgroundColor(0x55000000)
+            setBackgroundColor(0x40000000) // dims the desktop as the sheet is swiped away
             visibility = android.view.View.GONE
-            setOnClickListener { showMenu(false) } // a tap outside the sheet closes it
         }
-        panel = LinearLayout(this).apply {
+        panel = io.deskdroid.app.ui.SwipeSheet(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(io.deskdroid.app.ui.Party.PANEL)
-            elevation = dp(16f)
+            // See-through, so no elevation: its shadow would show through the glass.
             isClickable = true // touches don't fall through to the desktop
+            onDismiss = { showMenu(false) }
         }
-        menu.addView(panel, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL))
+        // The glass runs under Android's bars too; the contents stay clear of them (padPanel).
+        glass = io.deskdroid.app.ui.FrostedGlass(panel, surfaceView, edge = false)
+        // The DD menu is the app drawer's second page: a swipe sideways from
+        // the apps turns to it (and back). The drawer's veil is the blurred
+        // desktop behind it, so the page itself is only a see-through tint,
+        // and the drawer does the pulling down.
+        val drawer = appDrawer
+        if (drawer != null) {
+            panel.background = android.graphics.drawable.ColorDrawable(PhoneAppDrawer.PAGE_TINT)
+            panel.pullEnabled = false
+            drawer.setMenuPage(panel)
+        } else {
+            panel.background = glass
+            menu.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        }
         return menu
     }
 
@@ -2358,25 +3070,59 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      * buttons stay put; the settings between them scroll, under small
      * category headings.
      */
+    /** The DD menu's landscape tab (Input, Display, Keyboard, Power), kept while the desktop runs. */
+    private var menuTab = 0
+
+    /**
+     * Landscape on a phone (wide and short): the DD menu's two panes. Tall
+     * screens, and wide ones with height to spare, keep the one column.
+     */
+    private fun landscapeMenu(): Boolean {
+        val c = resources.configuration
+        return c.screenWidthDp >= 600 && c.screenWidthDp > c.screenHeightDp && c.screenHeightDp < 600
+    }
+
+    /**
+     * The sheet's contents, made again each time it opens (the dock and the
+     * layout follow changes and rotation). The title, the dock and the action
+     * buttons stay put; the settings between them scroll, under small
+     * category headings. In landscape (landscapeMenu) a rail on the left
+     * holds the title, the shortcut tiles, the log tiles and the session
+     * buttons, and the settings sit on the right, one line each, under
+     * Input / Display / Keyboard / Power tabs: in one tall column the parts
+     * that stay put took the whole height, and the settings had no room.
+     */
     private fun fillMenu() {
         val ui = io.deskdroid.app.ui.Ui(this)
         val wide = resources.configuration.screenWidthDp >= 600
+        val land = landscapeMenu()
         val P = io.deskdroid.app.ui.Party
         panel.removeAllViews()
-        panel.setPadding(dp(16), dp(10), dp(16), dp(14))
+        padPanel()
 
-        // A grab handle, like a bottom sheet.
+        // A grab handle, like a bottom sheet: a swipe down from it (or from
+        // anywhere, with the list at the top) puts the sheet away.
         panel.addView(android.view.View(this).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(2f); setColor(P.BORDER)
+                cornerRadius = dp(2f); setColor(0xFF4A4A66.toInt())
             }
-        }, LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
-        panel.addView(ui.row {
+        }, LinearLayout.LayoutParams(dp(48), dp(4)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; bottomMargin = dp(if (land) 4 else 8) })
+        val title = ui.row {
             addView(ui.text("DESKDROID", 15f).apply { typeface = P.orbitron(context); letterSpacing = 0.08f })
             spacer()
             addView(ui.outlineButton("✕", P.TEXT) { showMenu(false) }, LinearLayout.LayoutParams(dp(40), dp(40)))
-        }, LinearLayout.LayoutParams(-1, -2))
-        panel.addView(dockRow(ui), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(6) })
+        }
+        if (!land) panel.addView(title, LinearLayout.LayoutParams(-1, -2))
+        // The dock: pinned at the bottom of the app drawer's apps page, or here
+        // in the DD menu while the app drawer is switched off (in landscape, in the rail).
+        val drawer = appDrawer
+        var dock: android.view.View? = null
+        if (drawer != null && Gestures.switch(Gestures.APP_DRAWER_ON)) drawer.setDock(dockRow(ui))
+        else {
+            drawer?.setDock(null)
+            dock = dockRow(ui)
+            if (!land) panel.addView(dock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(6) })
+        }
 
         fun heading(title: String) = ui.text("— ${title.uppercase()} —", 11f, P.MUTED, 700).apply {
             gravity = android.view.Gravity.CENTER
@@ -2386,110 +3132,118 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             addView(heading(title), LinearLayout.LayoutParams(-1, -2))
             views.forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
         }
+        // A choice's words: in landscape the row's label says what it's about,
+        // so the buttons can be short.
+        fun say(long: String, short: String) = if (land) short else long
+        fun seg(labels: List<String>, selected: Int, onPick: (Int) -> Unit) =
+            io.deskdroid.app.ui.Segmented(ui, labels, selected, onPick).view
 
-        val scaleTile = ui.tile(scaleLabel(), P.YELLOW) {}
-        scaleTile.setOnClickListener {
-            // On a monitor: the monitor's own scale.
-            if (NativeDesk.onMonitor) { NativeDesk.nextExternalScale(this); scaleTile.text = scaleLabel(); return@setOnClickListener }
-            val i = (SCALES.indexOf(Prefs.nativeScale(this)) + 1) % SCALES.size
-            Prefs.setNativeScale(this, SCALES[i])
-            scaleTile.text = scaleLabel()
-            // Applied now: KWin lays the desktop out again at the new scale.
-            if (started) NativeDesk.nativeSetScale(NativeDesk.desktopScale(this))
-        }
-        val sections = listOf(
-            section("Touchscreen mode",
-                io.deskdroid.app.ui.Segmented(ui, Prefs.TOUCH_MODE_LABELS,
-                    maxOf(0, Prefs.TOUCH_MODES.indexOf(Prefs.touchMode(this)))) { i ->
+        // [-] Scale 2.0 [+]: a step down or up (on a monitor, the monitor's
+        // own scale). Applied now: KWin lays the desktop out again, and the
+        // glass takes a new picture of it. A tap on the value goes back to Auto.
+        val scaleTile = scaleStepper(ui)
+        // [‹] 16:9 [›]: the phone screen's forced aspect ratio, a step through
+        // Prefs.ASPECT_RATIOS; a tap on the value goes back to Native.
+        val aspectTile = aspectStepper(ui)
+        // Each setting: its landscape tab (0 Input, 1 Display, 2 Keyboard,
+        // 3 Power), its section heading in the one column, its row label in
+        // landscape, and its control. In the one column's order.
+        class Item(val tab: Int, val section: String, val label: String, val view: android.view.View)
+        val items = listOf(
+            Item(0, "Touchscreen mode", "Touchscreen mode",
+                seg(Prefs.TOUCH_MODE_LABELS, maxOf(0, Prefs.TOUCH_MODES.indexOf(Prefs.touchMode(this)))) { i ->
                     Prefs.setTouchMode(this, Prefs.TOUCH_MODES[i])
-                }.view),
-            section("Scroll behavior",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Wheel", "Touchpad"),
-                    if (Prefs.scrollWheel(this)) 0 else 1) { i ->
+                    inputModeChanged()
+                }),
+            Item(0, "Touchpad overlay", "Touchpad overlay",
+                seg(listOf("Show", "Hide"), if (Prefs.touchpadOverlay(this)) 0 else 1) { i ->
+                    Prefs.setTouchpadOverlay(this, i == 0)
+                    refreshPadOverlay()
+                }),
+            // Ctrl, Alt, Shift and Super above the pad, each tapped on and off.
+            Item(0, "Touchpad overlay", "Modifier keys",
+                seg(listOf(say("Ctrl Alt Shift Super keys", "Show"), say("No modifier keys", "Hide")),
+                    if (Prefs.touchpadMods(this)) 0 else 1) { i ->
+                    Prefs.setTouchpadMods(this, i == 0)
+                    refreshPadOverlay()
+                }),
+            // How see-through the whole overlay is (Steven, build 1157).
+            Item(0, "Touchpad overlay", "Opacity",
+                seg(Prefs.TOUCHPAD_OPACITIES.map { "$it%" },
+                    maxOf(0, Prefs.TOUCHPAD_OPACITIES.indexOf(Prefs.touchpadOpacity(this)))) { i ->
+                    Prefs.setTouchpadOpacity(this, Prefs.TOUCHPAD_OPACITIES[i])
+                    refreshPadOverlay()
+                }),
+            Item(0, "Scroll behavior", "Scroll behavior",
+                seg(listOf("Wheel", "Touchpad"), if (Prefs.scrollWheel(this)) 0 else 1) { i ->
                     Prefs.setScrollWheel(this, i == 0)
-                }.view),
-            section("Mouse",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Captured", "Free"),
-                    if (Prefs.mouseCapture(this)) 0 else 1) { i ->
+                }),
+            Item(0, "Mouse", "Mouse",
+                seg(listOf("Captured", "Free"), if (Prefs.mouseCapture(this)) 0 else 1) { i ->
                     Prefs.setMouseCapture(this, i == 0)
-                }.view),
-            section("Panel display behavior",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Full screen", "Dodge cutouts"),
-                    if (Prefs.dodgeCutouts(this)) 1 else 0) { i ->
+                    inputModeChanged()
+                }),
+            Item(1, "Panel display behavior", "Panel",
+                seg(listOf("Full screen", "Dodge cutouts"), if (Prefs.dodgeCutouts(this)) 1 else 0) { i ->
                     Prefs.setDodgeCutouts(this, i == 1)
                     sendSafeArea()
-                }.view,
-                // Android's status and navigation bars: hidden (swipe from an
-                // edge to see them), or always there with the desktop between them.
-                io.deskdroid.app.ui.Segmented(ui, listOf("Hide Android bars", "Show Android bars"),
+                }),
+            // Android's status and navigation bars: hidden (swipe from an
+            // edge to see them), or always there with the desktop between them.
+            Item(1, "Panel display behavior", "Android bars",
+                seg(listOf(say("Hide Android bars", "Hide"), say("Show Android bars", "Show")),
                     if (Prefs.systemBars(this)) 1 else 0) { i ->
                     Prefs.setSystemBars(this, i == 1)
                     fitSurface()
-                }.view),
-            section("Keyboard spawning",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Manual", "Automatic"),
-                    if (Prefs.autoKeyboard(this)) 1 else 0) { i ->
+                }),
+            Item(2, "Keyboard spawning", "Keyboard spawning",
+                seg(listOf("Manual", "Automatic"), if (Prefs.autoKeyboard(this)) 1 else 0) { i ->
                     Prefs.setAutoKeyboard(this, i == 1)
-                }.view),
+                }),
             // In desktop text fields: the phone keyboard's swipe typing,
             // autocorrect and suggestions, or plain keys as before.
-            section("Phone keyboard typing",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Plain keys", "Swipe & autocorrect"),
-                    if (Prefs.smartTyping(this)) 1 else 0) { i ->
+            Item(2, "Phone keyboard typing", "Phone keyboard typing",
+                seg(listOf("Plain keys", "Swipe & autocorrect"), if (Prefs.smartTyping(this)) 1 else 0) { i ->
                     Prefs.setSmartTyping(this, i == 1)
                     DeskInput.prefChanged(surfaceView)
-                }.view),
-            section("Display options",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Screen may sleep", "Keep awake"),
-                    if (Prefs.keepAwake(this)) 1 else 0) { i ->
+                }),
+            Item(1, "Display options", "Screen",
+                seg(listOf(say("Screen may sleep", "May sleep"), "Keep awake"), if (Prefs.keepAwake(this)) 1 else 0) { i ->
                     Prefs.setKeepAwake(this, i == 1)
                     applyKeepAwake()
-                }.view,
-                // Screen off: the desktop winds down (SleepMode), music and downloads go on.
-                io.deskdroid.app.ui.Segmented(ui, listOf("Full power when off", "Save power when off"),
+                }),
+            // Screen off: the desktop winds down (SleepMode), music and downloads go on.
+            Item(1, "Display options", "Screen off",
+                seg(listOf(say("Full power when off", "Full power"), say("Save power when off", "Save power")),
                     if (Prefs.sleepSaver(this)) 1 else 0) { i ->
                     Prefs.setSleepSaver(this, i == 1)
                     SleepMode.prefChanged()
-                }.view,
-                scaleTile),
+                }),
+            Item(1, "Display options", "Scale", scaleTile),
+            Item(1, "Display options", "Aspect ratio", aspectTile),
             // Power Save, Balanced, Performance: the desktop's CPU and frame rate (PowerProfile).
-            section("Power profile",
-                io.deskdroid.app.ui.Segmented(ui, listOf("Power Save", "Balanced", "Performance"),
+            Item(3, "Power profile", "Power profile",
+                seg(listOf("Power Save", "Balanced", "Performance"),
                     PowerProfile.NAMES.indexOf(Prefs.powerProfile(this)).coerceAtLeast(0)) { i ->
                     PowerProfile.set(this, PowerProfile.NAMES[i])
-                }.view,
-                io.deskdroid.app.ui.Segmented(ui, listOf("Ignore Battery Saver", "Power Save with Battery Saver"),
+                }),
+            Item(3, "Power profile", "Battery Saver",
+                seg(listOf(say("Ignore Battery Saver", "Ignore"), say("Power Save with Battery Saver", "Follow")),
                     if (Prefs.followBatterySaver(this)) 1 else 0) { i ->
                     Prefs.setFollowBatterySaver(this, i == 1)
                     PowerProfile.prefChanged()
-                }.view),
+                }),
         )
-        val settings = ui.column(14) {
-            setPadding(0, dp(4), 0, dp(8))
-            // Two sections side by side on a wide (landscape) screen.
-            sections.chunked(if (wide) 2 else 1).forEach { pair ->
-                addView(ui.row(10) { pair.forEach { addView(ui.weight(it)) } }, LinearLayout.LayoutParams(-1, -2))
-            }
-        }
-        panel.addView(android.widget.ScrollView(this).apply {
-            isVerticalScrollBarEnabled = true
-            isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength(dp(24))
-            addView(settings, FrameLayout.LayoutParams(-1, -2))
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val actions = listOfNotNull(
-            ui.tile("Apps", P.PURPLE) { showAppDrawer() }.takeIf { Gestures.switch(Gestures.APP_DRAWER_ON) },
+            ui.tile("Apps", P.PURPLE) { showAppDrawer(page = 0) }.takeIf { Gestures.switch(Gestures.APP_DRAWER_ON) },
             ui.tile("Keyboard", P.CYAN) { showMenu(false); toggleKeyboard() },
-            ui.tile("Agora (Software)", P.GREEN) {
-                showMenu(false)
-                startActivity(android.content.Intent(this@NativeDeskActivity, StoreActivity::class.java))
-            },
-            // The same log as Settings › Save log, without leaving the desktop.
-            ui.tile("Save log", P.PINK) { showMenu(false); LogExport.saveAndToast(this@NativeDeskActivity) },
+            ui.tile("Game controls", P.PINK) { showMenu(false); if (started) { gameOverlay.show(); refreshPadOverlay() } },
+            // Agora, the desktop's own Software app (the phone-side store had fallen behind it).
+            ui.tile(say("Agora (Software)", "Agora"), P.GREEN) { showMenu(false); NativeDesk.openAgora(this@NativeDeskActivity) },
         )
-        panel.addView(ui.row(6) { actions.forEach { addView(ui.weight(it)) } },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        // Debug Mode (DD Home › Settings): the log tiles.
+        val debug = if (Prefs.debugMode(this)) NativeDesk.debugTiles(this, ui) { showMenu(false) } else emptyList()
 
         // Session: Restart Desktop, End Session (not as the home app, which
         // can only restart), and Lock Private Profile while the Private Space
@@ -2498,7 +3252,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             typeface = P.orbitron(context)
             letterSpacing = 0.08f
             gravity = android.view.Gravity.CENTER
-            minHeight = dp(44)
+            minHeight = dp(if (land) 40 else 44)
             setPadding(dp(6), 0, dp(6), 0)
             background = io.deskdroid.app.ui.ChamferDrawable(dp(12f), stroke = color, strokeWidth = dp(1.5f))
             setOnClickListener { onTap() }
@@ -2508,22 +3262,226 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (!NativeDesk.isHomeApp(this@NativeDeskActivity))
                 add(sessionButton("END SESSION", 0xFFFF6B82.toInt()) { confirmSession(restart = false) })
             if (NativeDesk.openPrivateProfile(this@NativeDeskActivity) != null)
-                add(sessionButton("\uD83D\uDD12 LOCK PRIVATE PROFILE", P.CYAN) {
+                add(sessionButton("🔒 LOCK PRIVATE PROFILE", P.CYAN) {
                     showMenu(false)
                     NativeDesk.lockPrivateProfile(this@NativeDeskActivity)
                 })
         }
+
+        if (land) {
+            fillMenuLandscape(ui, title, dock, items.map { Triple(it.tab, it.label, it.view) }, actions, debug, session)
+            return
+        }
+
+        val sections = items.groupBy { it.section }.map { (name, its) -> section(name, *its.map { it.view }.toTypedArray()) }
+        val settings = ui.column(14) {
+            setPadding(0, dp(4), 0, dp(8))
+            // Two sections side by side on a wide screen.
+            sections.chunked(if (wide) 2 else 1).forEach { pair ->
+                addView(ui.row(10) { pair.forEach { addView(ui.weight(it)) } }, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        panel.addView(android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false // no scroll bar, as on the app drawer's page
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(24))
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER // at the top, a pull down closes the sheet instead
+            addView(settings, FrameLayout.LayoutParams(-1, -2))
+            panel.scroller = this
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        panel.addView(ui.row(6) { actions.forEach { addView(ui.weight(it)) } },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        if (debug.isNotEmpty())
+            panel.addView(ui.row(6) { debug.forEach { addView(ui.weight(it)) } },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         panel.addView(ui.row(6) { session.forEach { addView(ui.weight(it)) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+    }
 
-        // A fixed height, about half the screen (most of it when the screen is
-        // wide and short); the settings scroll inside it.
-        val dm = resources.displayMetrics
-        (panel.layoutParams as FrameLayout.LayoutParams).apply {
-            width = if (wide) minOf(dp(720), dm.widthPixels) else -1
-            height = (dm.heightPixels * if (dm.heightPixels > dm.widthPixels) 0.5f else 0.85f).toInt()
+    /**
+     * The landscape DD menu (fillMenu): the rail on the left (title, dock,
+     * shortcut and log tiles that scroll if they must, session buttons at
+     * the bottom), and on the right the tabs over the chosen tab's settings
+     * ([items]: tab, row label, control), which scroll.
+     */
+    private fun fillMenuLandscape(
+        ui: io.deskdroid.app.ui.Ui, title: android.view.View, dock: android.view.View?,
+        items: List<Triple<Int, String, android.view.View>>,
+        actions: List<TextView>, debug: List<android.view.View>, session: List<TextView>,
+    ) {
+        val P = io.deskdroid.app.ui.Party
+        fun railHeading(s: String) = ui.text(s, 10f, P.DIM, 700).apply {
+            typeface = P.orbitron(context, 700)
+            letterSpacing = 0.12f
         }
-        panel.requestLayout()
+        val tiles = ui.column(6) {
+            actions.chunked(2).forEach { pair ->
+                addView(ui.row(6) {
+                    pair.forEach { it.minHeight = dp(46); addView(ui.weight(it)) }
+                    if (pair.size == 1) spacer()
+                }, LinearLayout.LayoutParams(-1, -2))
+            }
+            if (debug.isNotEmpty()) {
+                addView(railHeading("DEBUG LOGS"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+                addView(ui.row(6) {
+                    debug.forEach { v ->
+                        (v as? TextView)?.apply { minHeight = dp(38); textSize = 12f }
+                        addView(ui.weight(v))
+                    }
+                }, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        val rail = ui.column(8) {
+            addView(title, LinearLayout.LayoutParams(-1, -2))
+            if (dock != null) addView(dock, LinearLayout.LayoutParams(-1, -2))
+            addView(android.widget.ScrollView(context).apply {
+                isVerticalScrollBarEnabled = false
+                isVerticalFadingEdgeEnabled = true
+                setFadingEdgeLength(dp(16))
+                overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                addView(tiles, FrameLayout.LayoutParams(-1, -2))
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            session.forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        }
+
+        // The settings of one tab, one line each: the label, then the control.
+        val content = ui.column()
+        val scroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false // no scroll bar, as on the app drawer's page
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(24))
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER // at the top, a pull down closes the sheet instead
+            addView(content, FrameLayout.LayoutParams(-1, -2))
+            panel.scroller = this
+        }
+        val tabs = listOf("INPUT", "DISPLAY", "KEYBOARD", "POWER").map { name ->
+            ui.text(name, 11f, P.DIM, 700).apply {
+                typeface = P.orbitron(context, 700)
+                letterSpacing = 0.12f
+                gravity = android.view.Gravity.CENTER
+                minHeight = dp(44)
+                setPadding(dp(6), 0, dp(6), 0)
+                isClickable = true
+            }
+        }
+        fun showTab(t: Int) {
+            menuTab = t
+            tabs.forEachIndexed { i, v ->
+                val on = i == t
+                v.setTextColor(if (on) P.TEXT else P.DIM)
+                v.background = if (on) io.deskdroid.app.ui.ChamferDrawable(0f, cutTopLeft = false, cutBottomRight = false,
+                    accent = P.PINK, accentEdge = android.view.Gravity.BOTTOM, accentWidth = dp(2f)) else null
+            }
+            content.removeAllViews()
+            items.filter { it.first == t }.forEach { (_, label, control) ->
+                (control.parent as? android.view.ViewGroup)?.removeView(control)
+                content.addView(ui.row(16) {
+                    setPadding(0, dp(6), 0, dp(6))
+                    addView(ui.ellipsize(ui.text(label, 14f, P.TEXT, 600)), LinearLayout.LayoutParams(dp(150), -2))
+                    addView(control, LinearLayout.LayoutParams(0, -2, 1f))
+                }, LinearLayout.LayoutParams(-1, -2))
+                content.addView(android.view.View(this).apply { setBackgroundColor(P.EMPTY) }, LinearLayout.LayoutParams(-1, dp(1)))
+            }
+            scroll.scrollTo(0, 0)
+        }
+        tabs.forEachIndexed { i, v -> v.setOnClickListener { showTab(i) } }
+        val pane = ui.column {
+            addView(ui.row(14) { tabs.forEach { addView(it, LinearLayout.LayoutParams(-2, -2)) } }, LinearLayout.LayoutParams(-1, -2))
+            addView(android.view.View(context).apply { setBackgroundColor(P.EMPTY) }, LinearLayout.LayoutParams(-1, dp(1)))
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        showTab(menuTab.coerceIn(0, tabs.size - 1))
+
+        panel.addView(ui.row {
+            gravity = android.view.Gravity.TOP
+            addView(rail, LinearLayout.LayoutParams(dp(236), -1))
+            addView(android.view.View(context).apply { setBackgroundColor(P.EMPTY) },
+                LinearLayout.LayoutParams(dp(1), -1).apply { marginStart = dp(16); marginEnd = dp(16) })
+            addView(pane, LinearLayout.LayoutParams(0, -1, 1f))
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+    }
+
+    /**
+     * The sheet's contents keep clear of Android's bars (shown while it's
+     * open) and, on a wide screen, stay a readable width in the middle.
+     */
+    private fun padPanel() {
+        val i = if (Build.VERSION.SDK_INT >= 30)
+            lastInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else null
+        val w = resources.displayMetrics.widthPixels
+        // A readable width in the middle; the landscape menu's two panes take more.
+        val side = maxOf(dp(16), (w - dp(if (landscapeMenu()) 1000 else 760)) / 2)
+        // In the app drawer, room at the bottom for its pager.
+        val pager = if (appDrawer != null && Gestures.switch(Gestures.APP_DRAWER_ON)) dp(PhoneAppDrawer.INDICATOR_DP) else 0
+        panel.setPadding(side + (i?.left ?: 0), dp(10) + (i?.top ?: 0), side + (i?.right ?: 0), dp(14) + (i?.bottom ?: 0) + pager)
+    }
+
+    /**
+     * The phone screen's aspect ratio: ‹ and › step through Prefs.ASPECT_RATIOS
+     * (Native first), a tap on the value goes back to Native. Applied now
+     * (NativeDesk.setAspectRatio). On a monitor it's kept for the phone.
+     */
+    private fun aspectStepper(ui: io.deskdroid.app.ui.Ui): android.view.View {
+        val P = io.deskdroid.app.ui.Party
+        val all = Prefs.ASPECT_RATIOS
+        lateinit var prev: android.widget.TextView
+        lateinit var next: android.widget.TextView
+        lateinit var value: android.widget.TextView
+        fun refresh() {
+            val now = Prefs.aspectRatio(this)
+            val i = all.indexOf(now)
+            value.text = Prefs.aspectLabel(now) + if (NativeDesk.onMonitor) " (phone screen)" else ""
+            prev.alpha = if (i > 0) 1f else 0.35f
+            next.alpha = if (i < all.size - 1) 1f else 0.35f
+        }
+        fun step(dir: Int) {
+            val i = all.indexOf(Prefs.aspectRatio(this)) + dir
+            if (i in all.indices && NativeDesk.setAspectRatio(this, all[i])) refresh()
+        }
+        prev = ui.outlineButton("‹", P.YELLOW, P.YELLOW) { step(-1) }
+        next = ui.outlineButton("›", P.YELLOW, P.YELLOW) { step(+1) }
+        value = ui.text("", 14f, P.TEXT, 700).apply {
+            gravity = android.view.Gravity.CENTER
+            minHeight = dp(44)
+            setOnClickListener { if (NativeDesk.setAspectRatio(context, "native")) refresh() }
+        }
+        listOf(prev, next).forEach { it.textSize = 20f }
+        refresh()
+        return ui.row(8) {
+            addView(prev, LinearLayout.LayoutParams(dp(56), dp(44)))
+            addView(value, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(next, LinearLayout.LayoutParams(dp(56), dp(44)))
+        }
+    }
+
+    private fun scaleStepper(ui: io.deskdroid.app.ui.Ui): android.view.View {
+        val P = io.deskdroid.app.ui.Party
+        lateinit var minus: android.widget.TextView
+        lateinit var plus: android.widget.TextView
+        lateinit var value: android.widget.TextView
+        fun refresh() {
+            value.text = scaleLabel()
+            val now = NativeDesk.desktopScale(this)
+            val steps = if (NativeDesk.onMonitor) listOf(1f, 3f) else SCALES.filter { it > 0f }
+            minus.alpha = if (now > steps.first() + 0.001f) 1f else 0.35f
+            plus.alpha = if (now < steps.last() - 0.001f) 1f else 0.35f
+        }
+        fun changed() { refresh(); main.postDelayed({ if (menu.visibility == android.view.View.VISIBLE) glass.capture() }, 500) }
+        minus = ui.outlineButton("−", P.YELLOW, P.YELLOW) { if (NativeDesk.stepScale(this, -1)) changed() }
+        plus = ui.outlineButton("+", P.YELLOW, P.YELLOW) { if (NativeDesk.stepScale(this, +1)) changed() }
+        value = ui.text("", 14f, P.TEXT, 700).apply {
+            gravity = android.view.Gravity.CENTER
+            minHeight = dp(44)
+            setOnClickListener { if (!NativeDesk.onMonitor && Prefs.nativeScale(context) != 0f) { NativeDesk.autoScale(context); changed() } }
+        }
+        listOf(minus, plus).forEach { it.textSize = 20f }
+        refresh()
+        return ui.row(8) {
+            addView(minus, LinearLayout.LayoutParams(dp(56), dp(44)))
+            addView(value, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(plus, LinearLayout.LayoutParams(dp(56), dp(44)))
+        }
     }
 
     /** Up to 10 phone apps: tap opens one, long press takes it off, + adds one. */
@@ -2549,7 +3507,9 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         }
         return android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            addView(row)
+            isFillViewport = true // a short dock sits in the middle
+            row.gravity = android.view.Gravity.CENTER
+            addView(row, FrameLayout.LayoutParams(-2, -2))
         }
     }
 
@@ -2596,29 +3556,142 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     // A third finger landing soon after the first takes the touch from the
     // desktop (it gets a cancel, so no click); if all three lift soon without
     // moving, that's the three-finger tap, and otherwise nothing.
-    private var hold = 0 // 0 passing through, 1 maybe an edge swipe, 3 three fingers down, -1 gesture done (rest of the touch ignored)
+    // Two fingers landing together, when the two-finger tap has an action: held
+    // back until they lift (the tap: the desktop gets a cancel) or move or stay
+    // (not a tap: the desktop gets the touch as it happened, a scroll or pinch).
+    // ---- Game controls (GameControls.kt): an on-screen gamepad over the
+    // desktop. Two thumbs swiped up together from the bottom corners bring it
+    // up (as if pushing two thumbsticks), three fingers swiped down put it
+    // away (GameOverlay sees those itself, so that gesture's own action, such
+    // as minimizing the window, doesn't happen meanwhile).
+    private val gameOverlay by lazy {
+        GameOverlay(this, object : GameOverlay.Actions {
+            override fun keyboard() = toggleKeyboard()
+            override fun hidden() { refreshPadOverlay() }
+            override fun deskOrigin(): Pair<Float, Float> {
+                val at = IntArray(2); surfaceView.getLocationInWindow(at)
+                return Pair(at[0].toFloat(), at[1].toFloat())
+            }
+        })
+    }
+    // 0 nothing, 1 a thumb landed in a bottom corner, 2 and the other in the
+    // other corner (the touch is ours), 3 done: the rest of the touch ignored.
+    private var thumbs = 0
+    private var thumbsAt = 0L
+    private val thumbStart = HashMap<Int, android.graphics.PointF>()
+
+    /** Which bottom corner (-1 left, 1 right) pointer i landed in, else 0. */
+    private fun thumbCorner(e: MotionEvent, i: Int): Int {
+        val v = window.decorView
+        if (e.getY(i) < v.height * 0.72f) return 0
+        return if (e.getX(i) < v.width * 0.3f) -1 else if (e.getX(i) > v.width * 0.7f) 1 else 0
+    }
+
+    /** The two-thumb swipe up: true while it has the touch. */
+    private fun twoThumbs(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                thumbs = 0
+                thumbStart.clear()
+                if (!started || gameOverlay.active || menu.visibility == android.view.View.VISIBLE || appDrawerOpen ||
+                    thumbCorner(e, 0) == 0) return false
+                thumbs = 1
+                thumbsAt = e.eventTime
+                thumbStart[e.getPointerId(0)] = android.graphics.PointF(e.getX(0), e.getY(0))
+                return false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (thumbs == 1) {
+                val i = e.actionIndex
+                val first = thumbStart.values.first()
+                val firstCorner = if (first.x < window.decorView.width / 2) -1 else 1
+                if (e.pointerCount != 2 || e.eventTime - thumbsAt > THUMBS_MS || thumbCorner(e, i) != -firstCorner) { thumbs = 0; return false }
+                thumbs = 2
+                thumbStart[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
+                // The touch is the gesture's now: whatever started with the first thumb stops.
+                main.removeCallbacks(releaseHeld)
+                main.removeCallbacks(threeHold)
+                held.forEach { it.recycle() }; held.clear()
+                hideCornerBars()
+                val cancel = MotionEvent.obtain(e)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+                hold = -1
+                return true
+            }
+        }
+        if (thumbs < 2) {
+            if (e.pointerCount > 2) thumbs = 0
+            return false
+        }
+        val end = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+        if (thumbs == 2 && e.actionMasked == MotionEvent.ACTION_MOVE && e.pointerCount == 2) {
+            var up = 0
+            for (i in 0 until 2) {
+                val p = thumbStart[e.getPointerId(i)] ?: continue
+                val dy = p.y - e.getY(i)
+                if (dy > dp(THUMBS_DP) && dy > abs(e.getX(i) - p.x)) up++
+            }
+            if (up == 2) {
+                thumbs = 3
+                gameOverlay.show()
+                refreshPadOverlay()
+                surfaceView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            }
+        }
+        if (end) { thumbs = 0; hold = 0 }
+        return true
+    }
+
+    private var hold = 0 // 0 passing through, 1 maybe an edge swipe, 2 maybe a two-finger tap, 3 three fingers down, 4 the app drawer following the finger, -1 gesture done (rest of the touch ignored)
     private var holdZone = ""
     private var downX = 0f
     private var downY = 0f
     private val held = ArrayList<MotionEvent>()
-    // Three fingers: where each was when the third landed (by pointer id), and whether that's still a tap.
+    // Two or three fingers: where each was when the last landed (by pointer id), and whether that's still a tap.
     private val threeAt = HashMap<Int, android.graphics.PointF>()
     private var threeTap = false
+    // Three-finger swipes and hold: whether the fingers have moved (no hold then),
+    // and a window grabbed by the hold (the mouse button it holds with Meta, 0 none).
+    private var threeMoved = false
+    private var grabButton = 0
+    private var grabX = 0f      // the pointer while grabbing, on the desktop
+    private var grabY = 0f
+    private var grabLastX = 0f  // the fingers' middle at the last event, in the window
+    private var grabLastY = 0f
+    private val threeHold = Runnable { threeFingerHold() }
+    private var fourFingers = false // a fourth finger joined the three: maybe the four-finger pinch
+    // Two fingers already the desktop's: where they were as the second landed (by pointer id), for the two-finger pinch.
+    private val pinchAt = HashMap<Int, android.graphics.PointF>()
     // A finger that rests where a gesture could start, without moving: once
     // it's clearly not a gesture, the desktop gets it (a press and hold).
     private val releaseHeld = Runnable {
-        if (hold != 1) return@Runnable
-        hideCornerBars()
+        if (hold != 1 && hold != 2) return@Runnable
+        if (hold == 1) hideCornerBars()
         hold = 0
         replayHeld()
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) return super.dispatchTouchEvent(e)
+        if (twoThumbs(e)) return true
+        // The game controls take every touch while they're up (the DD menu and the app drawer aside).
+        if (gameOverlay.active) {
+            if (menu.visibility != android.view.View.VISIBLE && !appDrawerOpen) return gameOverlay.handle(e)
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) gameOverlay.releaseAll()
+        }
         val act = e.actionMasked
         if (act == MotionEvent.ACTION_DOWN) {
+            refreshPadOverlay()
+            NativeDesk.touched = -1 // KWin says what this finger lands on (onTouched)
             main.removeCallbacks(releaseHeld)
+            main.removeCallbacks(threeHold)
             held.forEach { it.recycle() }; held.clear()
+            if (grabButton != 0) { // a grab whose fingers never lifted (a lost UP): let go
+                NativeDesk.nativePointer(grabX, grabY, 0)
+                NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
+                grabButton = 0
+            }
             hold = 0
             downX = e.rawX; downY = e.rawY
             if (started && menu.visibility != android.view.View.VISIBLE && !appDrawerOpen)
@@ -2628,28 +3701,101 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             return true
         }
         val end = act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL
+        if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2) seedPinch(e)
         when (hold) {
             0 -> {
+                if (drawerSwipeAnywhere(e)) return true
+                if (twoFingerPinch(e)) return true
                 if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 3 && !appDrawerOpen && startThreeFingers(e)) return true
+                if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2 && !appDrawerOpen && startTwoFingers(e)) return true
                 return super.dispatchTouchEvent(e)
             }
+            2 -> {
+                if (act == MotionEvent.ACTION_POINTER_DOWN) {
+                    // A third finger: not a two-finger tap, maybe a three-finger one.
+                    hold = 0
+                    replayHeld()
+                    if (e.pointerCount == 3 && startThreeFingers(e)) return true
+                    return super.dispatchTouchEvent(e)
+                }
+                if (act == MotionEvent.ACTION_CANCEL || e.eventTime - e.downTime > TWO_TAP_MS || fingersMoved(e)) return replayWith(e)
+                if (act == MotionEvent.ACTION_UP) {
+                    // The tap: the desktop's first finger is cancelled, the rest it never saw.
+                    main.removeCallbacks(releaseHeld)
+                    held.forEach { it.recycle() }; held.clear()
+                    val cancel = MotionEvent.obtain(e)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    hold = 0
+                    runGesture(Gestures.action(Gestures.TWO_FINGER_TAP))
+                    return true
+                }
+                held.add(MotionEvent.obtain(e))
+                return true
+            }
             -1 -> { if (end) hold = 0; return true }
+            4 -> return drawerFollow(e)
             3 -> {
+                if (grabButton != 0) { grabMove(e); return true }
+                if (act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 4 && !fourFingers && !threeMoved &&
+                    e.eventTime - e.downTime < FOUR_DOWN_MS && Gestures.action(Gestures.FOUR_FINGER_PINCH) != Gestures.NONE) {
+                    // A fourth finger: maybe the four-finger pinch (no three-finger swipe, hold or tap now).
+                    fourFingers = true
+                    threeTap = false
+                    main.removeCallbacks(threeHold)
+                    threeAt.clear()
+                    for (i in 0 until e.pointerCount) threeAt[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
+                    return true
+                }
+                if (fourFingers) {
+                    if (act == MotionEvent.ACTION_MOVE && e.pointerCount == 4 && pinched(e, threeAt)) {
+                        gestureDone()
+                        runGesture(Gestures.action(Gestures.FOUR_FINGER_PINCH))
+                    } else if (end) hold = 0
+                    return true
+                }
+                if (act == MotionEvent.ACTION_MOVE && e.pointerCount == 3 && pinched(e, threeAt) &&
+                    Gestures.action(Gestures.THREE_FINGER_PINCH) != Gestures.NONE) {
+                    // A three-finger pinch: its action, and the rest of the touch is ignored.
+                    main.removeCallbacks(threeHold)
+                    gestureDone()
+                    runGesture(Gestures.action(Gestures.THREE_FINGER_PINCH))
+                    return true
+                }
                 if (e.pointerCount > 3 || e.eventTime - e.downTime > THREE_TAP_MS || fingersMoved(e)) threeTap = false
+                if (fingersMoved(e)) { threeMoved = true; main.removeCallbacks(threeHold) }
+                if (act == MotionEvent.ACTION_MOVE && e.pointerCount == 3) threeFingerSwipe(e)?.let { g ->
+                    // A three-finger swipe: its action, and the rest of the touch is ignored.
+                    gestureDone()
+                    runGesture(Gestures.action(g))
+                    return true
+                }
+                if (act == MotionEvent.ACTION_POINTER_UP) main.removeCallbacks(threeHold)
                 if (act == MotionEvent.ACTION_UP) {
                     hold = 0
+                    main.removeCallbacks(threeHold)
                     if (threeTap) runGesture(Gestures.action(Gestures.THREE_FINGER_TAP))
-                } else if (act == MotionEvent.ACTION_CANCEL) hold = 0
+                } else if (act == MotionEvent.ACTION_CANCEL) { hold = 0; main.removeCallbacks(threeHold) }
                 return true
             }
         }
         // hold == 1: maybe a swipe in from holdZone.
         val dx = e.rawX - downX
         val dy = e.rawY - downY
-        val along = when (holdZone) { Gestures.LEFT -> dx; Gestures.RIGHT -> -dx; Gestures.TOP -> dy; else -> -dy }
+        val along = when (holdZone) { Gestures.LEFT -> dx; Gestures.RIGHT -> -dx; Gestures.TOP, STATUS_ZONE -> dy; else -> -dy }
         val across = if (holdZone == Gestures.LEFT || holdZone == Gestures.RIGHT) abs(dy) else abs(dx)
+        if (holdZone == STATUS_ZONE && (act == MotionEvent.ACTION_CANCEL ||
+                (act == MotionEvent.ACTION_MOVE && along > dp(24f) && along > across * 1.5f))) {
+            // Android's status bar coming down: the desktop never sees this touch.
+            gestureDone()
+            return true
+        }
         if (act == MotionEvent.ACTION_MOVE && along > dp(48f) && along > across * 1.5f) {
             gestureDone()
+            // The app drawer comes up under the finger; other actions just happen.
+            if (Gestures.action(holdZone) == Gestures.APP_DRAWER && holdZone != Gestures.LEFT && holdZone != Gestures.RIGHT &&
+                holdZone != Gestures.TOP) { startDrawerFollow(e); hideCornerBars(); return true }
             runGesture(Gestures.action(holdZone))
             hideCornerBars()
             return true
@@ -2669,19 +3815,171 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private fun startThreeFingers(e: MotionEvent): Boolean {
         if (!started || menu.visibility == android.view.View.VISIBLE ||
                 e.eventTime - e.downTime > THREE_DOWN_MS ||
-                Gestures.action(Gestures.THREE_FINGER_TAP) == Gestures.NONE) return false
+                (Gestures.THREE_FINGER_GESTURES + Gestures.THREE_FINGER_PINCH + Gestures.FOUR_FINGER_PINCH)
+                    .all { Gestures.action(it) == Gestures.NONE }) return false
         val cancel = MotionEvent.obtain(e)
         cancel.action = MotionEvent.ACTION_CANCEL
         super.dispatchTouchEvent(cancel)
         cancel.recycle()
         hold = 3
         threeTap = true
+        threeMoved = false
+        fourFingers = false
+        grabButton = 0
         threeAt.clear()
         for (i in 0 until e.pointerCount) threeAt[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
+        main.removeCallbacks(threeHold)
+        if (Gestures.action(Gestures.THREE_FINGER_HOLD) != Gestures.NONE) main.postDelayed(threeHold, THREE_HOLD_MS)
         return true
     }
 
-    /** One of the three fingers moved further than a tap does. */
+    /** Three fingers moved together far enough, mostly one way: that swipe's gesture (with an action), or null. */
+    private fun threeFingerSwipe(e: MotionEvent): String? {
+        var dx = 0f; var dy = 0f
+        for (i in 0 until 3) {
+            val p = threeAt[e.getPointerId(i)] ?: return null
+            dx += e.getX(i) - p.x; dy += e.getY(i) - p.y
+        }
+        dx /= 3; dy /= 3
+        val g = when {
+            abs(dy) > dp(THREE_SWIPE_DP) && abs(dy) > abs(dx) * 1.5f -> if (dy < 0) Gestures.THREE_FINGER_UP else Gestures.THREE_FINGER_DOWN
+            abs(dx) > dp(THREE_SWIPE_DP) && abs(dx) > abs(dy) * 1.5f -> if (dx < 0) Gestures.THREE_FINGER_LEFT else Gestures.THREE_FINGER_RIGHT
+            else -> return null
+        }
+        return if (Gestures.action(g) != Gestures.NONE) g else null
+    }
+
+    /**
+     * Three fingers rested THREE_HOLD_MS: the hold's action. Move or Resize
+     * a window grabs the window under them (Direct touch) or under the pointer
+     * (Touchpad) with Meta and a mouse button held, the way Win+drag does,
+     * and the window follows the fingers until they lift.
+     */
+    private fun threeFingerHold() {
+        if (hold != 3 || threeMoved || grabButton != 0) return
+        val action = Gestures.action(Gestures.THREE_FINGER_HOLD)
+        threeTap = false
+        if (action != Gestures.MOVE_WINDOW && action != Gestures.RESIZE_WINDOW) {
+            hold = -1
+            runGesture(action)
+            return
+        }
+        grabButton = if (action == Gestures.MOVE_WINDOW) 1 else 2
+        val w = surfaceView.width.toFloat(); val h = surfaceView.height.toFloat()
+        if (Prefs.touchMode(this) == "direct") {
+            var cx = 0f; var cy = 0f
+            for (p in threeAt.values) { cx += p.x; cy += p.y }
+            grabX = cx / threeAt.size - surfaceView.left; grabY = cy / threeAt.size - surfaceView.top
+        } else {
+            val (x, y) = touchpad.position() ?: Pair(w / 2, h / 2)
+            grabX = x; grabY = y
+        }
+        grabX = grabX.coerceIn(0f, w - 1); grabY = grabY.coerceIn(0f, h - 1)
+        grabLastX = Float.NaN
+        NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, true)
+        NativeDesk.nativePointer(grabX, grabY, 0)
+        NativeDesk.nativePointer(grabX, grabY, grabButton)
+        surfaceView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    /** The grabbed window follows the fingers' middle (Touchpad: at the touchpad's speed); lifting them lets go. */
+    private fun grabMove(e: MotionEvent) {
+        val act = e.actionMasked
+        val skip = if (act == MotionEvent.ACTION_POINTER_UP) e.actionIndex else -1
+        var cx = 0f; var cy = 0f; var n = 0
+        for (i in 0 until e.pointerCount) if (i != skip) { cx += e.getX(i); cy += e.getY(i); n++ }
+        if (n > 0) { cx /= n; cy /= n }
+        if (act == MotionEvent.ACTION_MOVE && !grabLastX.isNaN()) {
+            val speed = if (Prefs.touchMode(this) == "direct") 1f else Touchpad.speed
+            val w = surfaceView.width.toFloat(); val h = surfaceView.height.toFloat()
+            grabX = (grabX + (cx - grabLastX) * speed).coerceIn(0f, w - 1)
+            grabY = (grabY + (cy - grabLastY) * speed).coerceIn(0f, h - 1)
+            NativeDesk.nativePointer(grabX, grabY, grabButton)
+            if (Prefs.touchMode(this) != "direct") touchpad.moveTo(grabX, grabY)
+        }
+        // Re-anchored whenever the finger count changes, so the window doesn't jump.
+        grabLastX = cx; grabLastY = cy
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            NativeDesk.nativePointer(grabX, grabY, 0)
+            NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
+            grabButton = 0
+            hold = 0
+        }
+    }
+
+    /**
+     * A second finger just landed together with the first, and the two-finger
+     * tap has an action: the touch is held back from here until it's clearly
+     * a tap or clearly not (releaseHeld after TWO_TAP_MS).
+     */
+    private fun startTwoFingers(e: MotionEvent): Boolean {
+        if (!started || menu.visibility == android.view.View.VISIBLE ||
+                e.eventTime - e.downTime > TWO_DOWN_MS ||
+                Gestures.action(Gestures.TWO_FINGER_TAP) == Gestures.NONE) return false
+        hold = 2
+        held.forEach { it.recycle() }; held.clear()
+        held.add(MotionEvent.obtain(e))
+        threeAt.clear()
+        for (i in 0 until e.pointerCount) threeAt[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
+        main.postDelayed(releaseHeld, TWO_TAP_MS - (e.eventTime - e.downTime))
+        return true
+    }
+
+    /**
+     * The fingers in [at] (all of them still down, and no others) closed in
+     * on their middle to PINCH_RATIO of their first spread, without the
+     * middle wandering off as in a swipe: a pinch.
+     */
+    private fun pinched(e: MotionEvent, at: Map<Int, android.graphics.PointF>): Boolean {
+        if (at.size < 2 || e.pointerCount != at.size) return false
+        var sx = 0f; var sy = 0f; var nx = 0f; var ny = 0f
+        for (i in 0 until e.pointerCount) {
+            val p = at[e.getPointerId(i)] ?: return false
+            sx += p.x; sy += p.y; nx += e.getX(i); ny += e.getY(i)
+        }
+        val n = e.pointerCount
+        sx /= n; sy /= n; nx /= n; ny /= n
+        var was = 0f; var now = 0f
+        for (i in 0 until n) {
+            val p = at.getValue(e.getPointerId(i))
+            was += kotlin.math.hypot(p.x - sx, p.y - sy)
+            now += kotlin.math.hypot(e.getX(i) - nx, e.getY(i) - ny)
+        }
+        was /= n; now /= n
+        return was > dp(PINCH_MIN_DP) && now < was * PINCH_RATIO && kotlin.math.hypot(nx - sx, ny - sy) < was * 0.6f
+    }
+
+    /**
+     * Two fingers on the bare desktop in Direct touch, when the two-finger
+     * pinch has an action: they're the desktop's as usual until they pinch,
+     * then the desktop's touch is cancelled and the action runs. On a window
+     * or a panel (or in Touchpad mode) a pinch stays the app's, to zoom.
+     */
+    private fun twoFingerPinch(e: MotionEvent): Boolean {
+        val act = e.actionMasked
+        if (pinchAt.isEmpty()) return false
+        if (e.pointerCount > 2 || act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) { pinchAt.clear(); return false }
+        if (act != MotionEvent.ACTION_MOVE || NativeDesk.touched != 0 || !pinched(e, pinchAt)) return false
+        pinchAt.clear()
+        val cancel = MotionEvent.obtain(e)
+        cancel.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+        gestureDone()
+        runGesture(Gestures.action(Gestures.TWO_FINGER_PINCH))
+        return true
+    }
+
+    /** A second finger landed (whatever holds the touch): where the two are, if a two-finger pinch could follow. */
+    private fun seedPinch(e: MotionEvent) {
+        pinchAt.clear()
+        if (started && menu.visibility != android.view.View.VISIBLE && !appDrawerOpen &&
+            Gestures.action(Gestures.TWO_FINGER_PINCH) != Gestures.NONE && Prefs.touchMode(this) == "direct" &&
+            NativeDesk.touched != 1) // the bare desktop (or not heard yet: checked again as they pinch)
+            for (i in 0 until 2) pinchAt[e.getPointerId(i)] = android.graphics.PointF(e.getX(i), e.getY(i))
+    }
+
+    /** One of the two or three fingers moved further than a tap does. */
     private fun fingersMoved(e: MotionEvent): Boolean {
         for (i in 0 until e.pointerCount) {
             val p = threeAt[e.getPointerId(i)] ?: return true // a finger that wasn't there
@@ -2724,9 +4022,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (x < dp(SIDE_DP)) Gestures.LEFT else null,
             if (x > v.width - dp(SIDE_DP)) Gestures.RIGHT else null,
             if (y < dp(SIDE_DP)) Gestures.TOP else null,
-            if (y > bottom - dp(SIDE_DP)) Gestures.BOTTOM else null,
+            if (y > bottom - dp(Gestures.number(Gestures.BOTTOM_GRACE).toFloat())) Gestures.BOTTOM else null,
         )
         return zones.firstOrNull { Gestures.action(it) != Gestures.NONE }
+            // The top edge without an action is Android's status bar: a pull
+            // down there is held back from the desktop like a gesture, so the
+            // desktop doesn't scroll or drag under the bar as it comes down.
+            ?: if (y < dp(SIDE_DP) && !keepBars()) STATUS_ZONE else null
     }
 
     /** What a gesture does (Gestures' actions). */
@@ -2735,12 +4037,18 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         when (action) {
             Gestures.APP_DRAWER -> showAppDrawer()
             Gestures.DD_MENU -> showMenu(true)
+            Gestures.MOVE_WINDOW, Gestures.RESIZE_WINDOW -> {
+                val button = if (action == Gestures.MOVE_WINDOW) 1 else 2
+                if (Prefs.touchMode(this) == "direct") windowDrag.arm(button) else touchpad.armWindowDrag(button)
+                windowDragToast(this, button)
+            }
             Gestures.KEYBOARD ->
                 if (Build.VERSION.SDK_INT >= 30 && surfaceView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true) softKeyboard(false)
                 else toggleKeyboard()
             Gestures.TOUCH_MODE -> {
                 val next = if (Prefs.touchMode(this) == "direct") "touchpad" else "direct"
                 Prefs.setTouchMode(this, next)
+                inputModeChanged()
                 android.widget.Toast.makeText(this, Prefs.TOUCH_MODE_LABELS[Prefs.TOUCH_MODES.indexOf(next)],
                     android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -2785,8 +4093,28 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      * Not while the DD menu is open (it shows the bars) or the bars are kept.
      */
     private val hideBars = Runnable {
-        if (Build.VERSION.SDK_INT >= 30 && !keepBars() && menu.visibility != android.view.View.VISIBLE && !appDrawerOpen)
+        if (Build.VERSION.SDK_INT >= 30 && !wantBars())
             window.insetsController?.hide(WindowInsets.Type.systemBars())
+    }
+
+    /**
+     * Android's bars show only when DeskDroid asks for them: the DD menu, the
+     * app drawer, the phone's keyboard, or "Show Android bars". A swipe from
+     * the bottom edge (the app drawer's, from its middle) or the top that
+     * brings them up anyway has them hidden again at once.
+     */
+    private fun wantBars(): Boolean {
+        if (keepBars() || appDrawerOpen) return true
+        if (::menu.isInitialized && menu.visibility == android.view.View.VISIBLE) return true
+        return Build.VERSION.SDK_INT >= 30 && lastInsets?.isVisible(WindowInsets.Type.ime()) == true
+    }
+    private fun unwantedBars(insets: WindowInsets) {
+        if (Build.VERSION.SDK_INT < 30 || external) return
+        val shown = insets.isVisible(WindowInsets.Type.navigationBars()) || insets.isVisible(WindowInsets.Type.statusBars())
+        if (!shown || wantBars()) return
+        main.removeCallbacks(hideBars)
+        main.post(hideBars)
+        main.postDelayed(hideBars, 150)
     }
     private fun hideCornerBars() {
         if (Build.VERSION.SDK_INT < 30 || keepBars()) return
@@ -2802,6 +4130,8 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     override fun onResume() {
         super.onResume()
         inFront = true
+        main.removeCallbacks(refreshBarGlass)
+        main.postDelayed(refreshBarGlass, 700)
         if (monitorHasDesktop()) { backToTouchpad(); return }
         // The monitor went while this window waited behind the touchpad
         // screen with its surface: the desktop comes back here.
@@ -2811,7 +4141,7 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             if (started) { MonitorOverlay.replaced(); tookSurface(); NativeDesk.nativeResized(); main.post(tick) }
         }
     }
-    override fun onPause() { super.onPause(); inFront = false }
+    override fun onPause() { super.onPause(); releaseMods(); inFront = false; main.removeCallbacks(refreshBarGlass); gameOverlay.releaseAll() }
 
     /** The phone's window while the desktop is on a monitor that's still plugged in. */
     private fun monitorHasDesktop() =
@@ -2842,7 +4172,16 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         if (Prefs.keepAwake(this)) window.addFlags(flag) else window.clearFlags(flag)
     }
 
-    private fun scaleLabel() = if (NativeDesk.onMonitor) "Monitor scale ${NativeDesk.scaleText(Prefs.externalScale(this))}" else Prefs.nativeScale(this).let { if (it == 0f) "Scale: auto" else "Scale ${"%.2f".format(it).trimEnd('0').trimEnd('.')}×" }
+    /** "Scale 2.0", "Scale 1.25", "Scale 1.75 (auto)", "Monitor scale 1.0". */
+    private fun scaleLabel(): String {
+        val s = NativeDesk.desktopScale(this)
+        val n = "%.2f".format(java.util.Locale.ROOT, s).trimEnd('0').let { if (it.endsWith('.')) it + "0" else it }
+        return when {
+            NativeDesk.onMonitor -> "Monitor scale $n"
+            Prefs.nativeScale(this) == 0f -> "Scale $n (auto)"
+            else -> "Scale $n"
+        }
+    }
 
     /**
      * While the DD menu is open Android's status and navigation bars show
@@ -2853,7 +4192,13 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
     private fun systemBars(show: Boolean) {
         if (Build.VERSION.SDK_INT < 30) return
         window.insetsController?.apply {
-            if (show || keepBars()) {
+            if (keepBars() && !show && landscape()) {
+                // Kept bars, sideways: the navigation bar stays and the status
+                // bar hides (a swipe down from the top shows it for a while).
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                show(WindowInsets.Type.navigationBars())
+                hide(WindowInsets.Type.statusBars())
+            } else if (show || keepBars()) {
                 systemBarsBehavior = WindowInsetsController.BEHAVIOR_DEFAULT
                 show(WindowInsets.Type.systemBars())
             } else {
@@ -2871,15 +4216,127 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
      */
     private fun keepBars() = !external && Prefs.systemBars(this)
 
+    /**
+     * The desktop fills the whole screen, kept bars or not: the bars sit over
+     * it, see-through with the wallpaper blurred behind them (barGlass), and
+     * KWin keeps panels and windows out from under them (sendSafeArea).
+     */
     private fun fitSurface() {
         if (!::surfaceView.isInitialized) return
-        val i = if (Build.VERSION.SDK_INT >= 30 && keepBars())
-            lastInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else null
+        fitBox()
+        sendSafeArea()
+        layoutBarGlass()
+    }
+
+    /**
+     * Space between the desktop and the window's edges (left, top, right,
+     * bottom), black: all 0 unless the phone's screen has a forced aspect
+     * ratio (Prefs.aspectRatio), whose box sits in the middle.
+     */
+    private val gap = android.graphics.Rect()
+
+    /**
+     * The desktop's box on the phone's screen: the whole window, or the
+     * biggest box of the forced aspect ratio in its middle, the ratio's long
+     * side along the screen's long side. The SurfaceView takes the box's size,
+     * so the compositor and KWin see a screen of that size (surfaceChanged, as
+     * after a rotation), and toSurface takes the box's corner off every touch.
+     * A monitor's window always fills its screen.
+     */
+    private fun fitBox() {
+        val (W, H) = windowSize()
+        if (W <= 0 || H <= 0) return
+        val sides = if (external) null else Prefs.aspectSides(Prefs.aspectRatio(this))
+        var w = W; var h = H
+        if (sides != null) {
+            val (aw, ah) = if (W >= H) sides else sides.second to sides.first
+            h = (W.toLong() * ah / aw).toInt()
+            if (h > H) { h = H; w = (H.toLong() * aw / ah).toInt() }
+            w = w and 1.inv(); h = h and 1.inv() // even, for the GPU's buffers
+            // Within a few pixels of the screen's own shape: the whole screen.
+            if (W - w <= 4 && H - h <= 4) { w = W; h = H }
+        }
+        val full = w == W && h == H
+        gap.set((W - w) / 2, (H - h) / 2, W - w - (W - w) / 2, H - h - (H - h) / 2)
         val lp = surfaceView.layoutParams as? FrameLayout.LayoutParams ?: return
-        val l = i?.left ?: 0; val t = i?.top ?: 0; val r = i?.right ?: 0; val b = i?.bottom ?: 0
-        if (lp.leftMargin == l && lp.topMargin == t && lp.rightMargin == r && lp.bottomMargin == b) return
-        lp.setMargins(l, t, r, b)
+        val want = if (full) Triple(-1, -1, -1) else Triple(w, h, android.view.Gravity.CENTER)
+        if (lp.width == want.first && lp.height == want.second && lp.gravity == want.third) return
+        lp.width = want.first; lp.height = want.second; lp.gravity = want.third
         surfaceView.layoutParams = lp
+        AppLog.i("Native desktop: " + if (full) "the whole screen (${W}x$H)" else "aspect ratio ${Prefs.aspectRatio(this)}, ${w}x$h in ${W}x$H")
+    }
+
+    /** The window's size now, rotation included (the decor view's can lag behind it). */
+    private fun windowSize(): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= 30) windowManager.currentWindowMetrics.bounds.let { return it.width() to it.height() }
+        val v = window.decorView
+        return v.width to v.height
+    }
+
+    /** The forced aspect ratio changed (NativeDesk.setAspectRatio): the box again, and the glass. */
+    fun aspectChanged() {
+        fitSurface()
+        if (::menu.isInitialized && menu.visibility == android.view.View.VISIBLE)
+            main.postDelayed({ if (menu.visibility == android.view.View.VISIBLE) glass.capture() }, 500)
+    }
+
+    /** Whether a touch (in the desktop's pixels, after toSurface) is off the desktop's box. */
+    private fun offBox(e: MotionEvent) =
+        e.x < 0f || e.y < 0f || e.x >= surfaceView.width || e.y >= surfaceView.height
+
+    // ---- Frosted glass behind Android's kept bars: what's under them is the
+    // desktop's wallpaper (panels and windows keep clear), blurred. The
+    // desktop is its own surface, so it's a blurred snapshot (FrostedGlass),
+    // taken again whenever the bars move and every little while they show.
+    private val barGlass = ArrayList<android.view.View>() // top, bottom, left, right
+
+    private fun buildBarGlass(): List<android.view.View> {
+        val gravities = intArrayOf(android.view.Gravity.TOP, android.view.Gravity.BOTTOM,
+            android.view.Gravity.LEFT, android.view.Gravity.RIGHT)
+        for (g in gravities) {
+            val v = android.view.View(this)
+            v.background = io.deskdroid.app.ui.FrostedGlass(v, surfaceView, BAR_TINT, BAR_TINT_SOLID, edge = false)
+            v.visibility = android.view.View.GONE
+            v.layoutParams = FrameLayout.LayoutParams(0, 0, g)
+            barGlass += v
+        }
+        return barGlass
+    }
+
+    private fun layoutBarGlass() {
+        if (barGlass.isEmpty()) return
+        val b = keptBars()
+        val sizes = intArrayOf(b.top, b.bottom, b.left, b.right)
+        var any = false
+        for ((i, v) in barGlass.withIndex()) {
+            val lp = v.layoutParams as FrameLayout.LayoutParams
+            val (w, h) = if (i < 2) -1 to sizes[i] else sizes[i] to -1
+            if (lp.width != w || lp.height != h) { lp.width = w; lp.height = h; v.layoutParams = lp }
+            v.visibility = if (sizes[i] > 0) android.view.View.VISIBLE else android.view.View.GONE
+            any = any || sizes[i] > 0
+        }
+        main.removeCallbacks(refreshBarGlass)
+        // Once the desktop has redrawn for the new layout, then now and then.
+        if (any) main.postDelayed(refreshBarGlass, 700)
+    }
+
+    private val refreshBarGlass: Runnable = object : Runnable {
+        override fun run() {
+            if (!inFront) return // again on onResume
+            if (!started) { main.postDelayed(this, 1000); return } // the desktop isn't drawing yet
+            var any = false
+            for (v in barGlass) if (v.visibility == android.view.View.VISIBLE) {
+                (v.background as? io.deskdroid.app.ui.FrostedGlass)?.capture(); any = true
+            }
+            if (any) main.postDelayed(this, BAR_REFRESH_MS)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Turned: the status bar hides in landscape and comes back upright.
+        systemBars((::menu.isInitialized && menu.visibility == android.view.View.VISIBLE) || appDrawerOpen)
+        fitSurface()
     }
 
     /** Touches and the mouse come in window coordinates; the desktop starts where its view does. */
@@ -2889,24 +4346,27 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
 
     private fun padMenu() {
         if (!::menu.isInitialized) return
-        val i = if (Build.VERSION.SDK_INT >= 30)
-            lastInsets?.getInsets(WindowInsets.Type.systemBars()) else null
-        menu.setPadding(i?.left ?: 0, i?.top ?: 0, i?.right ?: 0, i?.bottom ?: 0)
+        padPanel()
     }
 
     private fun showMenu(open: Boolean) {
-        if (open && appDrawerOpen) appDrawer?.close()
+        // The DD menu is the app drawer's second page.
+        if (appDrawer != null) {
+            if (open) showAppDrawer(page = 1) else if (appDrawerOpen) appDrawer?.close()
+            return
+        }
         systemBars(open || appDrawerOpen)
         if (open) {
             softKeyboard(false) // the sheet takes the keyboard's place
             releaseMouse() // the mouse can reach the sheet
             fillMenu()
+            glass.capture() // the desktop behind the glass, blurred
             menu.visibility = android.view.View.VISIBLE
             panel.translationY = resources.displayMetrics.heightPixels.toFloat()
             panel.animate().translationY(0f).setDuration(200).start()
         } else if (menu.visibility == android.view.View.VISIBLE) {
-            panel.animate().translationY(panel.height.toFloat()).setDuration(150)
-                .withEndAction { menu.visibility = android.view.View.GONE }.start()
+            panel.animate().translationY(menu.height.toFloat()).setDuration(150)
+                .withEndAction { menu.visibility = android.view.View.GONE; glass.clear() }.start()
         }
     }
 
@@ -2991,24 +4451,72 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         var wheel = true
         private var wheelSteps = 0f
 
+        /**
+         * Enhanced Touchpad Mode (Gestures.ENHANCED_TOUCHPAD): a finger that
+         * lands while another already rests (or moves) is a mouse button,
+         * the resting one keeps moving the pointer. That finger's tap clicks
+         * (two taps double-click), and held it holds the left button for a
+         * drag; its third tap right-clicks, and two taps then a hold holds the
+         * right button. Its clicks wait DOUBLE_TAP_MS for a next tap. Two
+         * fingers that land together still scroll and right-click.
+         */
+        var enhanced = false
+        private var buttonMode = false
+        private var anchorId = -1     // the finger that moves the pointer
+        private var anchorX = 0f
+        private var anchorY = 0f
+        private var buttonId = -1     // the finger that's the button, while it's down
+        private var buttonTaps = 0    // its taps so far, this one included while it's down
+        private var buttonUpAt = 0L
+        private var buttonHeld = 0    // the button it holds now (1 left, 2 right)
+        private val buttonHold = Runnable {
+            buttonHeld = if (buttonTaps >= 3) 2 else 1 // tap, tap, hold: the right button
+            buttonTaps = 0
+            point(px, py, hand(buttonHeld))
+        }
+        private val buttonClicks = Runnable {
+            repeat(buttonTaps) { click(1) }
+            buttonTaps = 0
+        }
+
+        // Move/Resize window (a gesture): the next touch drags with Meta and
+        // this button held (1 moves the window, 2 resizes it).
+        private var windowArmed = 0
+        private var windowArmedAt = 0L
+        private var windowHeld = 0
+        fun armWindowDrag(button: Int) { windowArmed = button; windowArmedAt = android.os.SystemClock.uptimeMillis() }
+
         fun moveTo(x: Float, y: Float) { px = x; py = y }
+
+        /**
+         * The touchpad overlay's L and R held now (bit 1 left, 2 right, before
+         * hand()), by fingers of their own: added to every press and move the
+         * touchpad sends, so the pad's fingers drag with them.
+         */
+        private var overlayHeld = 0
+        private fun point(x: Float, y: Float, b: Int) = NativeDesk.nativePointer(x, y, b or hand(overlayHeld))
+        fun overlayButtons(b: Int) { if (b == overlayHeld) return; overlayHeld = b; if (px >= 0) point(px, py, 0) }
 
         /** A captured mouse's relative movement (each sample's distance since the one before), on a w × h desktop. */
         fun captured(e: MotionEvent, w: Float, h: Float) {
             var dx = e.x; var dy = e.y
             for (i in 0 until e.historySize) { dx += e.getHistoricalX(i); dy += e.getHistoricalY(i) }
+            val k = Gestures.number(Gestures.MOUSE_SPEED) / 100f
+            dx *= k; dy *= k
             val (ox, oy) = position() ?: Pair(w / 2, h / 2)
             val x = (ox + dx).coerceIn(0f, w - 1); val y = (oy + dy).coerceIn(0f, h - 1)
             moveTo(x, y)
-            NativeDesk.nativePointer(x, y, e.buttonState)
+            point(x, y, hand(e.buttonState))
         }
         fun position(): Pair<Float, Float>? = if (px < 0) null else Pair(px, py)
 
         /** The buttons held (bit 1 left, 2 right), from on-screen buttons, at the pointer. */
-        fun buttons(b: Int) { if (px >= 0) NativeDesk.nativePointer(px, py, b) }
+        fun buttons(b: Int) = overlayButtons(b)
 
         fun onTouch(e: MotionEvent, w: Float, h: Float) {
             if (px < 0) { px = w / 2; py = h / 2 }
+            if (windowTouch(e, w, h)) return
+            if (enhancedTouch(e, w, h)) return
             val n = e.pointerCount
             val cx = (0 until n).map { e.getX(it) }.average().toFloat()
             val cy = (0 until n).map { e.getY(it) }.average().toFloat()
@@ -3026,10 +4534,10 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     // not a click and then a press (a double click: title bars maximize).
                     dragging = !middle && e.eventTime - lastTapAt < DOUBLE_TAP_MS
                     if (middle) {
-                        NativeDesk.nativePointer(px, py, 4)
+                        point(px, py, 4)
                     } else if (dragging) {
                         handler.removeCallbacks(pendingTap)
-                        NativeDesk.nativePointer(px, py, 1)
+                        point(px, py, hand(1))
                     }
                 }
                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> maxFingers = maxOf(maxFingers, n)
@@ -3040,20 +4548,20 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
                     if (n >= 2 && !middle) {
                         scroll(dx, dy)
                     } else {
-                        px = (px + dx * SPEED).coerceIn(0f, w - 1)
-                        py = (py + dy * SPEED).coerceIn(0f, h - 1)
-                        NativeDesk.nativePointer(px, py, if (middle) 4 else if (dragging) 1 else 0)
+                        px = (px + dx * speed).coerceIn(0f, w - 1)
+                        py = (py + dy * speed).coerceIn(0f, h - 1)
+                        point(px, py, if (middle) 4 else if (dragging) hand(1) else 0)
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     // A cancel (a three-finger tap took the touch) releases, never clicks.
                     val tap = e.actionMasked == MotionEvent.ACTION_UP && travel < TAP_SLOP && e.eventTime - downAt < TAP_MS
                     when {
-                        middle -> NativeDesk.nativePointer(px, py, 0)
+                        middle -> point(px, py, 0)
                         // Tap, tap: the second touch's press, its release, then one more
                         // click, so apps see a double click. Tap, hold (or move): a drag.
-                        dragging && tap -> { NativeDesk.nativePointer(px, py, 0); click(1) }
-                        dragging -> NativeDesk.nativePointer(px, py, 0)
+                        dragging && tap -> { point(px, py, 0); click(1) }
+                        dragging -> point(px, py, 0)
                         tap && maxFingers >= 2 -> click(2)
                         tap -> handler.postDelayed(pendingTap, DOUBLE_TAP_MS)
                     }
@@ -3068,12 +4576,141 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
             lastY = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) avgWithout(e, e.actionIndex) { e.getY(it) } else cy
         }
 
+        /** A Move/Resize window drag: one touch, Meta and a button held, the pointer following the finger(s). */
+        private fun windowTouch(e: MotionEvent, w: Float, h: Float): Boolean {
+            val cx = (0 until e.pointerCount).map { e.getX(it) }.average().toFloat()
+            val cy = (0 until e.pointerCount).map { e.getY(it) }.average().toFloat()
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                if (windowArmed == 0 || e.eventTime - windowArmedAt > WINDOW_DRAG_MS) { windowArmed = 0; return false }
+                windowHeld = windowArmed; windowArmed = 0
+                handler.removeCallbacks(pendingTap)
+                NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, true)
+                point(px, py, windowHeld)
+            } else if (windowHeld == 0) {
+                return false
+            } else when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    px = (px + (cx - lastX) * speed).coerceIn(0f, w - 1)
+                    py = (py + (cy - lastY) * speed).coerceIn(0f, h - 1)
+                    point(px, py, windowHeld)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    point(px, py, 0)
+                    NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
+                    windowHeld = 0
+                }
+            }
+            lastX = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) avgWithout(e, e.actionIndex) { e.getX(it) } else cx
+            lastY = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) avgWithout(e, e.actionIndex) { e.getY(it) } else cy
+            return true
+        }
+
+        /**
+         * Enhanced Touchpad Mode's button finger (see enhanced). True while
+         * this touch is in button mode: the usual touchpad handling skips it.
+         */
+        private fun enhancedTouch(e: MotionEvent, w: Float, h: Float): Boolean {
+            val act = e.actionMasked
+            if (act == MotionEvent.ACTION_DOWN) {
+                buttonMode = false
+                anchorId = e.getPointerId(0)
+                anchorX = e.x; anchorY = e.y
+                buttonId = -1
+                return false
+            }
+            if (!buttonMode) {
+                // A second finger on a finger already resting or moving: button mode.
+                if (enhanced && act == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2 && !middle && !dragging &&
+                        (e.eventTime - downAt > TWO_DOWN_MS || travel >= TAP_SLOP)) {
+                    buttonMode = true
+                    handler.removeCallbacks(pendingTap)
+                    lastTapAt = 0L
+                    val a = e.findPointerIndex(anchorId)
+                    if (a >= 0) { anchorX = e.getX(a); anchorY = e.getY(a) }
+                } else {
+                    // Keep the resting finger's place, for when the second one comes.
+                    val a = e.findPointerIndex(anchorId)
+                    if (a >= 0) { anchorX = e.getX(a); anchorY = e.getY(a) }
+                    return false
+                }
+            }
+            val id = e.getPointerId(e.actionIndex)
+            when (act) {
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (id == anchorId || buttonId >= 0) return true // a third finger: nothing
+                    buttonId = id
+                    handler.removeCallbacks(buttonClicks)
+                    buttonTaps = if (e.eventTime - buttonUpAt < DOUBLE_TAP_MS) buttonTaps + 1 else 1
+                    handler.postDelayed(buttonHold, TAP_MS)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val a = e.findPointerIndex(anchorId)
+                    if (a >= 0) {
+                        px = (px + (e.getX(a) - anchorX) * speed).coerceIn(0f, w - 1)
+                        py = (py + (e.getY(a) - anchorY) * speed).coerceIn(0f, h - 1)
+                        anchorX = e.getX(a); anchorY = e.getY(a)
+                        point(px, py, hand(buttonHeld))
+                    }
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    if (id == buttonId) {
+                        buttonUp(e.eventTime)
+                    } else if (id == anchorId) {
+                        // The pointer finger lifted first: the other one moves the pointer now.
+                        if (buttonId >= 0) { handler.removeCallbacks(buttonHold); releaseButton(); buttonTaps = 0 }
+                        val other = (0 until e.pointerCount).firstOrNull { it != e.actionIndex }
+                        if (other != null) { anchorId = e.getPointerId(other); anchorX = e.getX(other); anchorY = e.getY(other) }
+                        buttonId = -1
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(buttonHold)
+                    if (act == MotionEvent.ACTION_CANCEL) { handler.removeCallbacks(buttonClicks); buttonTaps = 0 }
+                    else if (id == buttonId) buttonUp(e.eventTime)
+                    releaseButton()
+                    buttonId = -1
+                    buttonMode = false
+                    lastTapAt = 0L; lastDoubleTapAt = 0L
+                    dragging = false; middle = false
+                }
+            }
+            lastX = (0 until e.pointerCount).map { e.getX(it) }.average().toFloat()
+            lastY = (0 until e.pointerCount).map { e.getY(it) }.average().toFloat()
+            return true
+        }
+
+        /** The button finger lifted: the end of its hold, or a tap (the third right-clicks, others wait for more). */
+        private fun buttonUp(at: Long) {
+            handler.removeCallbacks(buttonHold)
+            buttonId = -1
+            if (buttonHeld != 0) { releaseButton(); buttonTaps = 0; buttonUpAt = 0L; return }
+            buttonUpAt = at
+            if (buttonTaps >= 3) { click(2); buttonTaps = 0; buttonUpAt = 0L; return }
+            handler.postDelayed(buttonClicks, DOUBLE_TAP_MS)
+        }
+
+        /** The touch mode changed: drop whatever this touchpad holds or waits to click. */
+        fun release() {
+            handler.removeCallbacks(pendingTap)
+            handler.removeCallbacks(buttonClicks)
+            handler.removeCallbacks(buttonHold)
+            if (dragging || middle || buttonHeld != 0) point(px.coerceAtLeast(0f), py.coerceAtLeast(0f), 0)
+            dragging = false; middle = false; buttonHeld = 0
+            buttonId = -1; buttonTaps = 0; buttonMode = false
+        }
+
+        private fun releaseButton() {
+            if (buttonHeld == 0) return
+            point(px, py, 0)
+            buttonHeld = 0
+        }
+
         /** Two-finger scroll, kept to the axis the swipe starts along unless it's clearly diagonal. */
         private fun scroll(dx: Float, dy: Float) {
             if (wheel) {
                 // Up and down only, as whole 120ths of a wheel click (natural:
                 // the content follows the fingers).
-                wheelSteps += -dy * WHEEL_PER_PX
+                wheelSteps += -dy * WHEEL_PER_PX * scrollFactor
                 val steps = wheelSteps.toInt()
                 if (steps != 0) {
                     NativeDesk.nativeScroll(0f, steps.toFloat(), true)
@@ -3098,15 +4735,27 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         private fun dxdy(dx: Float, dy: Float) {
             val sx = if (scrollAxis == 1) 0f else dx
             val sy = if (scrollAxis == 2) 0f else dy
-            NativeDesk.nativeScroll(-sx * SCROLL_SPEED, -sy * SCROLL_SPEED, false) // natural scrolling
+            val k = SCROLL_SPEED * scrollFactor // natural scrolling unless switched off
+            NativeDesk.nativeScroll(-sx * k, -sy * k, false)
         }
+
+        /** The overlay's scroll strip: a finger moved dy up or down, scrolled like two fingers on the pad (up and down only). */
+        fun strip(dy: Float) {
+            scrollAxis = 1
+            if (wheel) {
+                wheelSteps += -dy * WHEEL_PER_PX * scrollFactor
+                val steps = wheelSteps.toInt()
+                if (steps != 0) { NativeDesk.nativeScroll(0f, steps.toFloat(), true); wheelSteps -= steps }
+            } else dxdy(0f, dy)
+        }
+        fun stripStart() { wheelSteps = 0f }
 
         private val handler = Handler(Looper.getMainLooper())
         private val pendingTap = Runnable { click(1) }
 
         private fun click(button: Int) {
-            NativeDesk.nativePointer(px, py, button)
-            NativeDesk.nativePointer(px, py, 0)
+            point(px, py, hand(button))
+            point(px, py, 0)
         }
 
         private inline fun avgWithout(e: MotionEvent, skip: Int, v: (Int) -> Float) =
@@ -3115,8 +4764,14 @@ open class NativeDeskActivity : Activity(), SurfaceHolder.Callback {
         companion object {
             const val SPEED = 1.6f
             const val SCROLL_SPEED = 1.5f
+            /** The pointer's speed, as System Settings › Mouse sets it (pointer_speed, % of SPEED). */
+            val speed get() = SPEED * Gestures.number(Gestures.POINTER_SPEED) / 100f
+            /** Scrolling's factor and direction (scroll_speed, natural_scroll). */
+            val scrollFactor get() = Gestures.number(Gestures.SCROLL_SPEED) / 100f * if (Gestures.switch(Gestures.NATURAL_SCROLL)) 1f else -1f
+            /** The left and right buttons swapped for a left hand (left_handed), the middle as it is. */
+            fun hand(b: Int) = if (!Gestures.switch(Gestures.LEFT_HANDED)) b else (b and 3.inv()) or ((b and 1) shl 1) or ((b and 2) shr 1)
             const val TAP_MS = 220L
-            const val DOUBLE_TAP_MS = 300L
+            val DOUBLE_TAP_MS get() = Gestures.number(Gestures.DOUBLE_CLICK).toLong()
             const val TAP_SLOP = 24f
             const val AXIS_SLOP = 12f
             const val WHEEL_PER_PX = 3f // a wheel click (120) per 40 px of finger travel
@@ -3476,7 +5131,7 @@ class PhoneTouchpadActivity : Activity() {
             if (x < px(SIDE_DP)) Gestures.LEFT else null,
             if (x > w - px(SIDE_DP)) Gestures.RIGHT else null,
             if (y < px(SIDE_DP)) Gestures.TOP else null,
-            if (y > h - px(SIDE_DP)) Gestures.BOTTOM else null,
+            if (y > h - px(Gestures.number(Gestures.BOTTOM_GRACE).toFloat())) Gestures.BOTTOM else null,
         )
         return zones.firstOrNull { Gestures.action(it) != Gestures.NONE }
     }
@@ -3490,13 +5145,19 @@ class PhoneTouchpadActivity : Activity() {
             // Touchpad <-> Direct touch is for the phone's own desktop: this screen is always a touchpad.
             Gestures.TOUCH_MODE -> android.widget.Toast.makeText(this,
                 "The phone is the touchpad while the desktop is on a monitor", android.widget.Toast.LENGTH_SHORT).show()
+            Gestures.MOVE_WINDOW, Gestures.RESIZE_WINDOW -> {
+                val button = if (action == Gestures.MOVE_WINDOW) 1 else 2
+                touchpad.armWindowDrag(button)
+                windowDragToast(this, button)
+            }
             else -> desktopGesture(action)
         }
     }
 
     // ---- The DD menu on the touchpad screen: the parts of the phone's DD menu
     // that matter with the desktop on a monitor (the rest is on the monitor's
-    // own System Settings), and Save log, so the log needn't wait for unplugging.
+    // own System Settings), and in Debug Mode Save log and the log tiles, so
+    // logs needn't wait for unplugging.
 
     private fun buildMenu(): android.view.View {
         menu = FrameLayout(this).apply {
@@ -3557,11 +5218,7 @@ class PhoneTouchpadActivity : Activity() {
         }
         menuPanel.addView(settings, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         val actions = listOf(
-            ui.tile("Save log", P.PINK) { showMenu(false); LogExport.saveAndToast(this) },
-            ui.tile("Agora (Software)", P.GREEN) {
-                showMenu(false)
-                startActivity(android.content.Intent(this, StoreActivity::class.java))
-            },
+            ui.tile("Agora (Software)", P.GREEN) { showMenu(false); NativeDesk.openAgora(this) },
             ui.tile("Restart desktop", P.YELLOW) {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Restart the desktop?")
@@ -3576,6 +5233,12 @@ class PhoneTouchpadActivity : Activity() {
         )
         menuPanel.addView(ui.row(6) { actions.forEach { addView(ui.weight(it)) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        // Debug Mode (DD Home › Settings): Save log and the log collection tiles.
+        if (Prefs.debugMode(this)) {
+            val debug = NativeDesk.debugTiles(this, ui) { showMenu(false) }
+            menuPanel.addView(ui.row(6) { debug.forEach { addView(ui.weight(it)) } },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        }
     }
 
     override fun onResume() {
@@ -3634,6 +5297,7 @@ class PhoneTouchpadActivity : Activity() {
         if (drawerOpen || menuOpen) return false
         if (NativeDesk.surfaceW <= 0f) return false
         touchpad.wheel = Prefs.scrollWheel(this)
+        touchpad.enhanced = Gestures.switch(Gestures.ENHANCED_TOUCHPAD)
         touchpad.onTouch(e, NativeDesk.surfaceW, NativeDesk.surfaceH)
         return true
     }
@@ -3732,6 +5396,15 @@ class NativeTouch(private val view: android.view.View) {
         }
     }
 
+    /** The touch mode changed: fingers lifted, a hold's drag let go. */
+    fun release() {
+        handler.removeCallbacks(longPress)
+        if (state == State.DRAG) NativeDesk.nativePointer(lastX, lastY, 0)
+        if (sent.isNotEmpty()) NativeDesk.nativeTouch(NativeDesk.TOUCH_CANCEL, 0, 0f, 0f)
+        sent.clear()
+        state = State.IDLE
+    }
+
     fun onTouch(e: MotionEvent) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -3816,12 +5489,73 @@ class NativeTouch(private val view: android.view.View) {
 }
 
 /** The gesture actions the desktop itself does, the same on the phone's screen and its touchpad screen. */
+/** Move/Resize window armed: what the next drag does. */
+fun windowDragToast(c: android.content.Context, button: Int) {
+    android.widget.Toast.makeText(c, if (button == 1) "Drag a window to move it"
+        else "Drag near a window's corner or edge to resize it", android.widget.Toast.LENGTH_SHORT).show()
+}
+
+/**
+ * Move/Resize window in Direct touch: the next one-finger drag is a mouse
+ * drag with Meta held, KWin's window actions modifier: the left button
+ * moves the window under the finger, the right one resizes it from the
+ * corner or edge nearest to where the drag starts. Unused for WINDOW_DRAG_MS,
+ * it's let go. (Touchpad mode: Touchpad.armWindowDrag.)
+ */
+class WindowDrag {
+    private var armed = 0
+    private var armedAt = 0L
+    private var held = 0
+
+    fun arm(button: Int) { armed = button; armedAt = android.os.SystemClock.uptimeMillis() }
+
+    /** The touch mode changed mid-drag: the button and Meta let go. */
+    fun release() {
+        armed = 0
+        if (held == 0) return
+        held = 0
+        NativeDesk.nativePointer(NativeDesk.cursorX.coerceAtLeast(0f), NativeDesk.cursorY.coerceAtLeast(0f), 0)
+        NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
+    }
+
+    /** True while this touch is the window drag (the desktop doesn't get it as touches). */
+    fun onTouch(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (armed == 0 || e.eventTime - armedAt > WINDOW_DRAG_MS) { armed = 0; return false }
+            held = armed; armed = 0
+            NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, true)
+            NativeDesk.nativePointer(e.x, e.y, 0)
+            NativeDesk.nativePointer(e.x, e.y, held)
+            return true
+        }
+        if (held == 0) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> NativeDesk.nativePointer(e.x, e.y, held)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                NativeDesk.nativePointer(e.x, e.y, 0)
+                NativeDesk.nativeKey(KeyEvent.KEYCODE_META_LEFT, 0, false)
+                held = 0
+            }
+        }
+        return true
+    }
+}
+
 fun desktopGesture(action: String) {
     when (action) {
         Gestures.START_MENU -> NativeDesk.nativeAction(NativeDesk.ACTION_LAUNCHER)
         Gestures.OVERVIEW -> NativeDesk.nativeAction(NativeDesk.ACTION_OVERVIEW)
         Gestures.SHOW_DESKTOP -> NativeDesk.nativeAction(NativeDesk.ACTION_SHOW_DESKTOP)
+        Gestures.MINIMIZE_ALL -> NativeDesk.nativeAction(NativeDesk.ACTION_MINIMIZE_ALL)
         Gestures.BACK -> NativeDesk.nativeAction(NativeDesk.ACTION_BACK)
+        Gestures.MAXIMIZE -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_MAXIMIZE)
+        Gestures.MINIMIZE -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_MINIMIZE)
+        Gestures.SNAP_LEFT -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_TILE_LEFT)
+        Gestures.SNAP_RIGHT -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_TILE_RIGHT)
+        Gestures.SNAP_TOP -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_TILE_TOP)
+        Gestures.SNAP_BOTTOM -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_TILE_BOTTOM)
+        Gestures.FULLSCREEN -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_FULLSCREEN)
+        Gestures.CLOSE_WINDOW -> NativeDesk.nativeAction(NativeDesk.ACTION_WINDOW_CLOSE)
         Gestures.SWITCH_WINDOW -> {
             // Alt+Tab, let go at once: KWin goes to the window used before.
             NativeDesk.nativeKey(KeyEvent.KEYCODE_ALT_LEFT, 0, true)

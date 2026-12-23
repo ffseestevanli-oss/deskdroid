@@ -11,6 +11,7 @@
 */
 #pragma once
 
+#include "core/backendoutput.h"
 #include "core/inputbackend.h"
 #include "core/inputdevice.h"
 #include "core/output.h"
@@ -18,7 +19,6 @@
 #include "core/outputlayer.h"
 #include "core/renderbackend.h"
 #include "opengl/eglbackend.h"
-#include "qpainter/qpainterbackend.h"
 
 #include <QHash>
 #include <QImage>
@@ -26,6 +26,7 @@
 #include <QPointF>
 #include <QPointer>
 #include <QSize>
+#include <QTimer>
 
 #include <memory>
 
@@ -42,8 +43,10 @@ class NativeDeskMedia;
 class Window;
 class RenderLoop;
 class OutputFrame;
+class RenderDevice;
 
-class NativeDeskOutput : public Output
+// Plasma 6.6: a BackendOutput (KWin's workspace has a LogicalOutput for it).
+class NativeDeskOutput : public BackendOutput
 {
     Q_OBJECT
 
@@ -51,15 +54,17 @@ public:
     NativeDeskOutput(NativeDeskBackend *backend, const QSize &pixelSize, qreal scale);
     ~NativeDeskOutput() override;
 
-    RenderLoop *renderLoop() const override;
-    void present(const std::shared_ptr<OutputFrame> &frame);
+    // Plasma 6.8: the render loop is BackendOutput's own (m_renderLoop).
+    std::expected<void, OutputError> testPresentation(const std::shared_ptr<OutputFrame> &frame) override;
+    std::expected<void, OutputError> present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame) override;
     void framePresented();
+    void bufferCommitted() { m_committed = true; }
     void setPixelSize(const QSize &pixelSize);
     void setUserScale(qreal scale);
 
 private:
-    std::unique_ptr<RenderLoop> m_renderLoop;
     std::shared_ptr<OutputFrame> m_frame;
+    bool m_committed = false; // a buffer went to the compositor since the last present
 };
 
 class NativeDeskInputDevice : public InputDevice
@@ -84,6 +89,8 @@ public:
     bool isLidSwitch() const override;
 
     void pointer(const QPointF &pos, uint32_t buttons);
+    // The game controls' mouse: moved by delta (logical pixels), with these buttons.
+    void relative(const QPointF &delta, uint32_t buttons);
     void scroll(qreal dx, qreal dy, bool wheel);
     // One finger's change (NDESK_TOUCH_*), in logical pixels.
     void touch(uint32_t kind, int32_t id, const QPointF &pos);
@@ -91,6 +98,7 @@ public:
 
 private:
     void evdevKey(uint32_t key, bool down);
+    void pointerButtons(uint32_t buttons, std::chrono::microseconds time);
 
     const bool m_keyboard;
     const bool m_touch;
@@ -119,7 +127,6 @@ private:
     NativeDeskBackend *const m_backend;
 };
 
-class NativeDeskQPainterBackend;
 class NativeDeskEglBackend;
 class GLFramebuffer;
 class GLTexture;
@@ -136,11 +143,10 @@ public:
     NativeDeskEglLayer(NativeDeskOutput *output, NativeDeskEglBackend *backend);
     ~NativeDeskEglLayer() override;
 
-    std::optional<OutputLayerBeginFrameInfo> doBeginFrame() override;
-    bool doEndFrame(const QRegion &renderedRegion, const QRegion &damagedRegion, OutputFrame *frame) override;
-    DrmDevice *scanoutDevice() const override;
-    QHash<uint32_t, QList<uint64_t>> supportedDrmFormats() const override;
-    std::shared_ptr<GLTexture> texture() const;
+    std::optional<OutputLayerBeginFrameInfo> beginFrame(OutputFrame *frame = nullptr) override;
+    bool endFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame) override;
+    FormatModifierMap supportedDrmFormats() const override;
+    void releaseBuffers() override;
 
 private:
     struct Target
@@ -162,13 +168,13 @@ class NativeDeskEglBackend : public EglBackend
 {
     Q_OBJECT
 public:
-    explicit NativeDeskEglBackend(NativeDeskBackend *backend);
+    // Plasma 6.8: the EGL display and contexts belong to the render device
+    // (NativeDeskBackend::initialize makes it from Android's EGL).
+    NativeDeskEglBackend(NativeDeskBackend *backend, RenderDevice *device);
     ~NativeDeskEglBackend() override;
 
-    void init() override;
-    OutputLayer *primaryLayer(Output *output) override;
-    bool present(Output *output, const std::shared_ptr<OutputFrame> &frame) override;
-    std::pair<std::shared_ptr<GLTexture>, ColorDescription> textureForOutput(Output *output) const override;
+    bool init() override;
+    QList<OutputLayer *> compatibleOutputLayers(BackendOutput *output) override;
     NativeDeskBackend *backend() const { return m_backend; }
 
 private:
@@ -177,37 +183,7 @@ private:
 };
 
 
-class NativeDeskQPainterLayer : public OutputLayer
-{
-public:
-    NativeDeskQPainterLayer(NativeDeskOutput *output, NativeDeskBackend *backend);
-
-    std::optional<OutputLayerBeginFrameInfo> doBeginFrame() override;
-    bool doEndFrame(const QRegion &renderedRegion, const QRegion &damagedRegion, OutputFrame *frame) override;
-    DrmDevice *scanoutDevice() const override;
-    QHash<uint32_t, QList<uint64_t>> supportedDrmFormats() const override;
-
-private:
-    NativeDeskBackend *const m_backend;
-    QImage m_image; // KWin paints here; each frame is copied into a free buffer
-    std::unique_ptr<CpuRenderTimeQuery> m_renderTime;
-};
-
-class NativeDeskQPainterBackend : public QPainterBackend
-{
-    Q_OBJECT
-
-public:
-    explicit NativeDeskQPainterBackend(NativeDeskBackend *backend);
-    ~NativeDeskQPainterBackend() override;
-
-    OutputLayer *primaryLayer(Output *output) override;
-    bool present(Output *output, const std::shared_ptr<OutputFrame> &frame) override;
-
-private:
-    NativeDeskBackend *const m_backend;
-    std::unique_ptr<NativeDeskQPainterLayer> m_layer;
-};
+// (Plasma 6.8 has no CPU compositing: the QPainter layer and backend are gone.)
 
 class KWIN_EXPORT NativeDeskBackend : public OutputBackend
 {
@@ -219,19 +195,15 @@ public:
 
     bool initialize() override;
     std::unique_ptr<InputBackend> createInputBackend() override;
-    std::unique_ptr<QPainterBackend> createQPainterBackend() override;
-    std::unique_ptr<EglBackend> createOpenGLBackend() override;
-    EglDisplay *sceneEglDisplayObject() const override;
+    std::unique_ptr<EglBackend> createOpenGLBackend(RenderDevice *device) override;
     QList<CompositingType> supportedCompositors() const override;
-    Outputs outputs() const override;
+    QList<BackendOutput *> outputs() const override;
 
     NativeDeskOutput *output() const;
     NativeDeskInputDevice *pointerDevice() const;
     NativeDeskInputDevice *keyboardDevice() const;
     NativeDeskInputDevice *touchDevice() const;
 
-    // Copies a finished frame into a free buffer and shows it.
-    void submit(const QImage &image);
     // For the GPU: buffers KWin renders into (gpu: GPU framebuffer usage
     // instead of CPU writes), a free one, and showing it once fence signals.
     bool ensureBuffers(const QSize &size, bool gpu);
@@ -239,7 +211,6 @@ public:
     AHardwareBuffer *buffer(int id) const { return m_buffers[id].ahb; }
     quint64 bufferGeneration() const { return m_generation; }
     void commit(int id, int fence);
-    void setEglDisplay(std::unique_ptr<EglDisplay> &&display);
     static constexpr int BufferCount = 3;
     // A text field took (true) or lost the keyboard focus: the phone's keyboard.
     void setTextInputActive(bool active, int purpose, int hints);
@@ -259,7 +230,15 @@ private:
     // The phone's keyboard is up (portrait): the active window fits above it.
     void updateKeyboardDodge();
     void restoreDodged();
+    // A busy app (Etherium on a heavy page) can miss a resize or answer it
+    // with its old size, which KWin then takes as the window's size: these
+    // check the window got where it was sent, and send it again until it does.
+    void watchDodge(Window *w);
+    void checkDodge();
+    void checkRestore();
     void freeBuffers();
+    // KWin 6.8's render device for Android's GPU (render-device-android.py).
+    bool createRenderDevice();
     // The phone's Back: Plasma's edit mode closes if it's on, else Escape.
     void back();
     qreal outputScale() const { return m_output ? m_output->scale() : m_scale; }
@@ -272,7 +251,7 @@ private:
     QSize m_bufferSize;
     bool m_gpuBuffers = false;
     quint64 m_generation = 0;
-    std::unique_ptr<EglDisplay> m_eglDisplay;
+    RenderDevice *m_renderDevice = nullptr; // Android's GPU, owned by GpuManager (render-device-android.py)
     NativeDeskOutput *m_output = nullptr;
     std::unique_ptr<NativeDeskInputDevice> m_pointer;
     std::unique_ptr<NativeDeskInputDevice> m_keyboard;
@@ -284,6 +263,19 @@ private:
     QRectF m_dodgeBefore; // where it was
     QRectF m_dodgeRestore; // its own restore geometry, when it was maximized
     int m_dodgeMaximize = 0; // its MaximizeMode then
+    bool m_dodgeByHand = false; // moved or resized by hand while fitted: left alone
+    int m_dodgeTries = 0; // checks since the last resize was sent
+    int m_dodgeResends = 0; // resizes sent again for this keyboard
+    int m_dodgeGood = 0; // checks in a row that found it in place
+    QTimer *m_dodgeTimer = nullptr;
+    QMetaObject::Connection m_dodgeWatch[3]; // the fitted window's signals
+    QPointer<Window> m_restoring; // the window going back where it was
+    QRectF m_restoreGeometry; // where it goes
+    bool m_restoreMaximized = false; // back to maximized (MaximizeFull)
+    int m_restoreTries = 0;
+    int m_restoreGood = 0;
+    QMetaObject::Connection m_restoreWatch;
+    QTimer *m_restoreTimer = nullptr;
     bool m_textInputActive = false;
     int m_textInputPurpose = 0;
     int m_textInputHints = 0;
@@ -295,6 +287,14 @@ private:
     uint32_t m_pointerButtons = 0;
     std::unique_ptr<NativeDeskClipboard> m_clipboard; // shared with the phone's
     std::unique_ptr<NativeDeskMedia> m_media; // the phone's media keys, for MPRIS players
+    bool m_sleeping = false; // NDESK_ACTION_SLEEP: every window suspended (sleepWindows)
+    void sleepWindows(bool sleeping);
+    // Gestures: the front window minimized, or every window, into the taskbar.
+    QList<QPointer<Window>> m_minimizedAll; // what minimizeAll() minimized, bottom to top
+    QPointer<Window> m_minimizedAllActive; // the window in use then
+    void minimizeFront();
+    void closeFront();
+    void minimizeAll();
 };
 
 } // namespace KWin

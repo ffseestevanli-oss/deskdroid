@@ -16,6 +16,7 @@
         <file>qml/BackHeader.qml</file>
         <file>qml/PartyDialog.qml</file>
         <file>qml/Main.qml</file>
+        <file>qml/Splash.qml</file>
         <file>qml/WelcomePage.qml</file>
         <file>qml/InstallPage.qml</file>
         <file>qml/ToolsPage.qml</file>

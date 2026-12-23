@@ -11,6 +11,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# The app's files folder: DeskDroid Debug's is io.deskdroid.dbg's (app/build.gradle.kts).
+FILES="/data/data/${DESKDROID_APP_ID:-io.deskdroid.app}/files"
 OUT="$(mkdir -p "$1" && cd "$1" && pwd)"
 NDK="$2"
 API="${3:-29}"
@@ -325,9 +327,12 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
           rm -rf "$WORK/ff" && mkdir -p "$WORK/ff" && tar xf "$DESKDROID_FIREFOX" -C "$WORK/ff"
           cp -a "$WORK/ff/$(ls "$WORK/ff" | head -1)/." "$P/"
           rm -rf "$WORK/ff"
+          # H.264, HEVC, AAC and MP3 (Facebook, Reddit...): the FFmpeg Firefox
+          # opens by name (native/plasma: firefox_ffmpeg), next to the browser.
+          install -m 644 "$DESKDROID_QT_ANDROID/ffmpeg-firefox/libavcodec.so.61" "$P/libavcodec.so.61"
           # uBlock Origin's policy names the folder the browser lives in.
           [ -e "$P/distribution/policies.json" ] && sed -i \
-            "s|/data/data/io.deskdroid.app/files/kwin/firefox/|/data/data/io.deskdroid.app/files/store/apps/firefox/program/|g" \
+            "s|/data/data/io.deskdroid.app/files/kwin/firefox/|$FILES/store/apps/firefox/program/|g" \
             "$P/distribution/policies.json"
           # Sound into the desktop's sound server (PipeWire: ViPER FX, EasyEffects
           # hear it): Firefox's audio library (cubeb) tries PulseAudio before
@@ -339,7 +344,7 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
             -Wl,-z,max-page-size=16384 "$WORK/pulse0.c" -o "$P/libpulse.so.0"
           patchelf --add-needed libdd_pulse.so "$P/libpulse.so.0"
           # Etherium's settings as they are now, over the ones it was built with.
-          "$HERE/../firefox/etherium/settings.sh" "$P" /data/data/io.deskdroid.app/files/store/apps/firefox/program
+          "$HERE/../firefox/etherium/settings.sh" "$P" "$FILES/store/apps/firefox/program"
           echo firefox > "$pkg/program.txt"
           # Firefox finds its files next to its program, which it would take
           # from /proc/self/exe (deskdroid.py); Termux's patches put /tmp
@@ -407,8 +412,8 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
         "$app" "${title:-$app}" "$summary" "${version:-}" "$size" "$sha" "$app" "$app")")
       echo "   store: $app ($(du -h "$STORE_OUT/$app.zip" | cut -f1), program, ${#own[@]} programs and libraries)"
     done
-    # Store themes: data only (share/), like the flat DD Party (made by
-    # theme/dd-party/gen/native.sh), with app.json and icon.png ready made.
+    # Store themes: data only (share/), with app.json and icon.png ready made
+    # (none now: the flat DD Party was dropped in DD Party 1.5).
     # open.txt is what Open runs: Global Theme, to pick it.
     for t in "$HERE/../store/themes"/*/; do
       [ -e "$t/app.json" ] || continue
@@ -464,9 +469,18 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
       cp -r "$HERE/../plasma/shell/shells" "$HERE/../plasma/shell/plasmoids" "$HERE/../plasma/shell/wallpapers" "$WORK/shell/share/plasma/"
       # DD Party Glass, DeskDroid's default look: colour scheme, Plasma style, icons,
       # global theme, window borders, editor and terminal colours (made by
-      # theme/dd-party/gen/native.sh). The flat DD Party is in the store (above).
+      # theme/dd-party/gen/native.sh).
       cp -r "$HERE/../plasma/shell/ddparty/." "$WORK/shell/share/"
       test -e "$WORK/shell/share/color-schemes/DDParty.colors"
+      # DeskDroid Sober, the other look the welcome screen offers (Flavor.kt):
+      # the same pieces in Graphite (theme/dd-party/gen/sober.sh).
+      cp -r "$HERE/../plasma/shell/sober/." "$WORK/shell/share/"
+      test -e "$WORK/shell/share/color-schemes/SoberGlass.colors"
+      # Every icon a real SVG: a symlink checked out without symlink support
+      # (core.symlinks=false) is a text file naming its target, which the
+      # desktop draws as a blank icon.
+      bad="$(find "$WORK/shell/share/icons" -name '*.svg' \( -type l -o -size -100c \) | head -5)"
+      [ -z "$bad" ] || { echo "   ! icons that aren't SVGs (symlinks or their stand-ins):"; echo "$bad"; exit 1; }
       # Wallpapers: DeskDroid's own (the Debian desktop's), the default, and a
       # few of Plasma's (breeze's Next, plasma-workspace-wallpapers), shrunk to
       # 4K and phone sizes (native/plasma/shell/images/README.md).
@@ -481,7 +495,7 @@ if [ -n "${DESKDROID_QT_ANDROID:-}" ]; then
       # Etherium's settings (search, privacy: native/firefox/etherium), which
       # the app copies into the installed browser at every start (Etherium.kt).
       "$HERE/../firefox/etherium/settings.sh" "$WORK/shell/share/deskdroid/etherium" \
-        /data/data/io.deskdroid.app/files/store/apps/firefox/program
+        "$FILES/store/apps/firefox/program"
       # GSettings schemas (GTK's file and color choosers, GIMP's...), compiled:
       # GIO aborts the first time a GTK program opens a schema it can't find
       # ("No GSettings schemas are installed"). GIO looks in

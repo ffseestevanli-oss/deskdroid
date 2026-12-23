@@ -89,8 +89,8 @@ edit("""                        list.positionViewAtBeginning()
                         scroller.contentY = 0
                         main.filterAndroid()
 """)
-edit("""            value: list.contentHeight > height
-""", """            value: scroller.contentHeight > height
+edit("""            value: list.contentHeight > scrollView.height
+""", """            value: scroller.contentHeight > scrollView.height
 """)
 
 # Both lists in one scrolling column, each as tall as its rows.

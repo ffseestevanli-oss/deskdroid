@@ -30,7 +30,11 @@ runtime = org.kde.Platform/aarch64/6.11
 
 [Environment]
 QT_PLUGIN_PATH = /app/lib/plugins:/usr/share/runtime/lib/plugins
-KDE_FORK_SLAVES = 1'
+KDE_FORK_SLAVES = 1
+
+[Extension org.freedesktop.Platform.GL]
+versions=25.08;25.08-extra;1.4
+version=1.4'
 pkg runtime-mesa-25.08 ''
 pkg kid3 '[Application]
 name=org.kde.kid3
@@ -100,7 +104,7 @@ X
 chmod +x "$T/cli/usr/bin/Xwayland"
 xrun() { # flatpak-cli folder
   env -i HOME="$T/home" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$T/run" DDAPP_PROGRAM="$S/vlc/program" DESKDROID_FLATPAK_CLI="$1" \
-    DESKDROID_FILES="$F" DESKDROID_LIBS="$L" DESKDROID_GLIBC_RUN="$T/loader" sh "$HERE/../adpk-run.sh" 2>&1 | grep -E '^(DISPLAY=|args:)'
+    DESKDROID_FILES="$F" DESKDROID_LIBS="$L" DESKDROID_GLIBC_RUN="$T/loader" sh "$HERE/../adpk-run.sh" 2>&1 | grep -E '^(DISPLAY=|args:|QT_SCALE_FACTOR=|GDK_SCALE=|GDK_DPI_SCALE=)'
   cat "$S/vlc/run.log"
 }
 xout="$(xrun "$T/cli")"
@@ -123,26 +127,36 @@ printf '%10d\n' "$kpid" > "$T/run/.X0-lock"
 xout="$(xrun "$T/cli")"
 expect "with KWin's X server, X11-only apps use it: desktop windows" "$xout" "^DISPLAY=:0$" "^vlc: X11 only: KWin's X server on :0$"
 expect "...and no X server of their own" "x$(cat "$T/xwayland.txt")" "^x$"
+expect "...at scale 1, no scaling of their own" "x$(grep -E '^(QT_SCALE_FACTOR|GDK_SCALE)=' <<<"$xout")" "^x$"
+mkdir -p "$T/home/.config"; printf '[Xwayland]\nScale=1.5\n\n[Other]\nScale=3\n' > "$T/home/.config/kwinrc"
+xout="$(xrun "$T/cli")"
+expect "...at KWin's scale, the toolkits scale themselves" "$xout" "^QT_SCALE_FACTOR=1.5$" "^GDK_SCALE=1$" "^GDK_DPI_SCALE=1.500$" \
+  "^vlc: X11 scale 1.5 "
 m="$S/vlc/program/metadata"; cp "$m" "$m.x11"
 sed -i 's/^sockets=.*/sockets=x11;wayland;/' "$m"
 xout="$(xrun "$T/cli")"
 expect "apps with both X11 and Wayland get KWin's X server too (Minecraft's GLFW in Prism)" "$xout" "^DISPLAY=:0$" "^vlc: X11 too: KWin's X server on :0$"
+expect "...and scale on Wayland (no QT_SCALE_FACTOR)" "x$(grep -E '^QT_SCALE_FACTOR=' <<<"$xout")" "^x$"
 kill "$kpid"; wait "$kpid" 2>/dev/null || true
 xout="$(xrun "$T/cli")"
 expect "...but never an X server of their own" "x$(grep '^DISPLAY=' <<<"$xout")$(cat "$T/xwayland.txt")" "^x$"
 mv "$m.x11" "$m"
+rm -f "$T/home/.config/kwinrc"
 xout="$(xrun "$T/none")"
 expect "...not once KWin's has gone" "$xout" "^vlc: X11 only, and this DeskDroid build has no X server"
 rm -f "$T/run/.X0-lock"
 # xwayland.sh: flatpak-cli's Xwayland with its paths, as KWin starts it.
 : > "$T/xwayland.txt"
-env -i HOME="$F" PATH=/usr/bin:/bin DESKDROID_LIBS="$L" DESKDROID_FLATPAK_CLI="$T/cli" sh "$HERE/../xwayland.sh" :0 -rootless -displayfd 3 3>/dev/null
-expect "xwayland.sh starts it for KWin, keyboard maps through dash" "$(cat "$T/xwayland.txt")" "^xargs: :0 -rootless -displayfd 3$" \
+env -i HOME="$F" PATH=/usr/bin:/bin DESKDROID_LIBS="$L" DESKDROID_FLATPAK_CLI="$T/cli" DESKDROID_GLIBC_RUN=" " sh "$HERE/../xwayland.sh" :0 -rootless -displayfd 3 3>/dev/null
+expect "xwayland.sh starts it for KWin, keyboard maps through dash" "$(cat "$T/xwayland.txt")" "^xargs: :0 -rootless -displayfd 3 -shm$" \
   "^XWAYLAND_NO_GLAMOR=1$" "^DDFLATPAK_MOUNTS=/bin/sh=$T/cli/usr/bin/sh;/var/lib/xkb=$F/flatpak-tmp/xkb$" "^DDFLATPAK_RUNTIME=$T/cli/usr$"
 expect "apps that draw through Wayland get no X server" "$(run kid3 2>&1 | grep -c '^DISPLAY=' || true)" "^0$"
 expect "...the same each start" "$(grep -c "^gtk-theme=" "$T/desk-config/glib-2.0/settings/keyfile")" "^1$"
 expect "Android's fonts beside the runtime's" "$(cat "$F/flatpak-tmp/fonts.conf")" "<include ignore_missing=\"yes\">/etc/fonts/fonts.conf</include>" "<dir>/system/fonts</dir>"
 expect "full FFmpeg (codecs-extra) ahead of the runtime's" "$out" "^DDMASK_GLIBC_LD_LIBRARY_PATH=$F/glibc/lib:$S/kid3/program/files/lib:$S/runtime-mesa-25.08/program/codecs-extra/lib:"
+pkg runtime-mesa-26.08 ''
+expect "the Mesa the runtime names (25.08 for KDE 6.11), not the newest installed" "$(run kid3 2>&1)" "^DDMASK_GLIBC_LD_LIBRARY_PATH=.*:$S/runtime-mesa-25.08/program/gl/lib$"
+rm -rf "$S/runtime-mesa-26.08"
 if [ -r /proc/version ]; then
   expect "a readable /proc/version and /proc/stat are left alone" "$out" "^DDFLATPAK_MOUNTS=[^ ]*/dev/shm=$F/flatpak-tmp(;/proc/sys[^;]*)?;/etc/passwd=[^;]*;/etc/group=[^;]*;/run/host/font-dirs.xml=[^;]*;/usr/bin/bwrap=[^;]*(;[^;]*/user-dirs.dirs=[^;]*)?$"
 fi
@@ -151,6 +165,8 @@ expect "a user folder the app can't open is DeskDroid's own instead, for that ap
   "^XDG_VIDEOS_DIR=\"$F/Movies\"$" "^XDG_MUSIC_DIR=\"$T/phone/Music\"$" "^XDG_TEMPLATES_DIR=\"\\\$HOME/Templates\"$" \
   "kid3: it can't open /nonexistent/phone/Movies; it gets $F/Movies instead" "^made$"
 expect "...laid over the desktop's file" "$out" "^DDFLATPAK_MOUNTS=.*;$T/desk-config/user-dirs.dirs=$F/flatpak-tmp/user-dirs.kid3.dirs(;|$)"
+expect "started from Android's /, the app starts in the home folder (KDE's file dialog opens there)" "$(cd / && run kid3 2>&1)" "^PWD=$T/home$"
+expect "...from a terminal's folder, it stays there" "$(cd "$T" && run kid3 2>&1)" "^PWD=$T$"
 expect "the menu entry for the taskbar's icon and notifications (BAMF_DESKTOP_FILE_HINT)" "$out" \
   "^BAMF_DESKTOP_FILE_HINT=$T/home/.local/share/applications/kid3.desktop$"
 expect "the Android user in /etc/passwd and /etc/group, after the runtime's" \
@@ -163,6 +179,12 @@ python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' 
 out2="$(run kid3)"
 expect "with the desktop's virgl server, OpenGL goes to Android's GLES" "$out2" "^GALLIUM_DRIVER=virpipe$" "^LIBGL_ALWAYS_SOFTWARE=1$" "^VTEST_SOCKET_NAME=$T/run/virgl.sock$"
 expect "...and says so" "$(cat "$S/kid3/run.log")" "GPU \(virgl on Android's GLES\)\)$"
+printf 'DESKDROID_GPU_BACKEND=zink\nGALLIUM_HUD=simple,fps\n' > "$T/run/gpu.env"
+out2="$(run kid3)"
+expect "with DeskDroid HD and the FPS overlay on (gpu.env), still virpipe, plus Mesa's HUD" "$out2" \
+  "^GALLIUM_DRIVER=virpipe$" "^GALLIUM_HUD=simple,fps$"
+expect "...and says which backend" "$(cat "$S/kid3/run.log")" "GPU \(DeskDroid HD \(dd-hd\): Zink on the phone's Vulkan driver\)\)$"
+rm -f "$T/run/gpu.env"
 rm -f "$T/run/virgl.sock"
 python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$T/run/venus.sock"
 out2="$(run kid3)"
@@ -171,6 +193,12 @@ expect "with a Venus server, apps draw on the GPU" "$out2" "^VN_DEBUG=vtest$" "^
 expect "...through the APK's Venus driver" "$(cat "$F/flatpak-tmp/venus_icd.json")" "\"library_path\": \"$L/libdd_vulkan_virtio.so\""
 expect "...and say so" "$(cat "$S/kid3/run.log")" "GPU \(Venus\)\)$"
 expect "a Venus server instead: Vulkan to Android's Vulkan driver" "$out2" "^VN_DEBUG=vtest$"
+printf 'DESKDROID_GPU_BACKEND=venus\nGALLIUM_HUD=simple,fps\nVN_DEBUG=vtest,init,result\nLIBGL_DEBUG=verbose\n' > "$T/run/gpu.env"
+out2="$(run kid3)"
+expect "with DeskDroid HD's Venus picked in Display Settings, still Venus, plus Mesa's HUD and Venus's diagnostics" "$out2" \
+  "^VN_DEBUG=vtest,init,result$" "^LIBGL_DEBUG=verbose$" "^GALLIUM_HUD=simple,fps$"
+expect "...and says which backend" "$(cat "$S/kid3/run.log")" "GPU \(DeskDroid HD Venus, experimental: Vulkan on the phone's Vulkan driver\)\)$"
+rm -f "$T/run/gpu.env"
 expect "DESKDROID_GPU=software keeps one app on llvmpipe" "$(env -i HOME="$T/home" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$T/run" DESKDROID_GPU=software DDAPP_PROGRAM="$S/kid3/program" DESKDROID_FILES="$F" DESKDROID_LIBS="$L" DESKDROID_GLIBC_RUN="$T/loader" sh "$HERE/../adpk-run.sh"; cat "$S/kid3/run.log")" "software \(llvmpipe\)\)$"
 
 # A failed app: crash.log and Software's crash dialog (a stand-in that notes its arguments).

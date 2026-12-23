@@ -5,6 +5,7 @@ import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import "."
+import "Versions.js" as Versions
 
 Item {
     id: row
@@ -16,7 +17,8 @@ Item {
     readonly property var neededBy: app.neededBy || []
     readonly property var neededByInstalled: app.neededByInstalled || []
     readonly property bool installed: app.installed !== null && app.installed !== undefined
-    readonly property bool current: installed && (app.local || app.installed === app.version)
+    readonly property bool current: installed && (app.local || !Versions.isUpdate(app.installed, app.version))
+    readonly property bool newer: installed && !app.local && Versions.isNewer(app.installed, app.version)
     readonly property bool working: progress !== undefined
     readonly property color accent: !installed ? Party.cyan : current ? Party.green : Party.yellow
     implicitHeight: layout.implicitHeight + 28
@@ -87,6 +89,7 @@ Item {
                     if (row.app.version) bits.push(row.app.version)
                     if (row.app.size) bits.push(row.size(row.app.size))
                     if (row.installed && !row.current) bits.push("installed: " + (row.app.installed || "older"))
+                    else if (row.newer) bits.push("installed: " + row.app.installed + " (newer)")
                     else if (row.installed) bits.push("installed")
                     return bits.join("  ·  ")
                 }

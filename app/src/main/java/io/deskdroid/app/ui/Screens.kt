@@ -21,6 +21,7 @@ import io.deskdroid.app.AppLog
 import io.deskdroid.app.BuildConfig
 import io.deskdroid.app.Checks
 import io.deskdroid.app.DesktopDefaults
+import io.deskdroid.app.Edition
 import io.deskdroid.app.GpuProfile
 import io.deskdroid.app.InstallService
 import io.deskdroid.app.InstallState
@@ -370,6 +371,16 @@ class KeepRunningScreen(a: Activity, n: Navigator) : Screen(a, n) {
         }
         addView(summaryCard, LinearLayout.LayoutParams(-1, -2))
 
+        // Android's prompts for these (All files access, Accessibility above all) read as alarming.
+        addView(ui.accentRow(Party.CYAN, Party.CARD) {
+            addView(ui.weight(ui.column(2) {
+                addView(ui.text("About Android's warnings", 15f, Party.TEXT, 700))
+                addView(ui.text("Android will make some of these permissions look scary. DeskDroid doesn't collect " +
+                    "any data: the permissions are only used to make its features work, and nothing more.",
+                    13f, Party.MUTED))
+            }))
+        }, LinearLayout.LayoutParams(-1, -2))
+
         var n = 0
         addItem(Item(Checks.Item.CHILD_PROCESSES, "Child process limit", ++n) { if (Checks.phantomFixIsToggle()) openDevOptions() else copyAdbCommand() }) {
             if (Checks.phantomFixIsToggle()) {
@@ -387,15 +398,18 @@ class KeepRunningScreen(a: Activity, n: Navigator) : Screen(a, n) {
         })
         addItem(Item(Checks.Item.BACKGROUND, "Background usage", ++n) { Checks.openAppInfo(c) })
         addItem(Item(Checks.Item.NOTIFICATIONS, "Status notification", ++n) { fixNotifications() })
-        addItem(Item(Checks.Item.DESKTOP_HELPER, "DeskDroid desktop helper", ++n) {
+        addItem(Item(Checks.Item.DESKTOP_HELPER, Edition.helperName, ++n) {
             if (!Checks.desktopHelperOn(c)) io.deskdroid.app.PowerMenuService.turnOn(c,
-                "Tap \"DeskDroid desktop helper\" (it may be under Installed apps) and turn it on")
+                "Tap \"${Edition.helperName}\" (it may be under Installed apps) and turn it on")
         })
         addItem(Item(Checks.Item.FILES, "Share files with the desktop", ++n) { if (!Storage.granted(c)) Storage.request(activity) })
 
-        addView(ui.text("RECOMMENDED", 12f, Party.MUTED, 700).apply { letterSpacing = 0.14f })
-        launcherItem = Item(Checks.Item.HOME_APP, "Make DeskDroid your home screen", ++n) { setHomeApp() }
-        addItem(launcherItem)
+        // DeskDroid Debug isn't offered as the home app until it's stable (Edition.kt).
+        if (!Edition.debug) {
+            addView(ui.text("RECOMMENDED", 12f, Party.MUTED, 700).apply { letterSpacing = 0.14f })
+            launcherItem = Item(Checks.Item.HOME_APP, "Make DeskDroid your home screen", ++n) { setHomeApp() }
+            addItem(launcherItem)
+        }
 
         addView(ui.switchRow("OPTIONAL", "Start on phone boot",
             "Desktop warms up in the background so it opens instantly. Uses some battery and about 1 GB of memory.",
@@ -490,7 +504,7 @@ class KeepRunningScreen(a: Activity, n: Navigator) : Screen(a, n) {
         Checks.Item.NOTIFICATIONS -> if (ok) "Allowed. The desktop keeps a notification while it runs, so Android keeps it alive."
             else "Tap to allow it. Without it Android may stop the desktop sooner."
         Checks.Item.DESKTOP_HELPER -> if (ok) "On. Restart and power off from the desktop, Meta and Alt+Tab reach it, and it keeps the monitor."
-            else "An accessibility service for the desktop's power menu, keyboard shortcuts and monitor. Tap, then turn on DeskDroid desktop helper."
+            else "An accessibility service for the desktop's power menu, keyboard shortcuts and monitor. Tap, then turn on ${Edition.helperName}."
         Checks.Item.FILES -> if (ok) "All set. Your phone's storage shows up on the desktop as a drive called Phone."
             else "Tap to allow All files access, so the desktop can open and save files on your phone."
         Checks.Item.HOME_APP -> if (ok) "DeskDroid is your home screen. Home takes you to the desktop, and Android keeps its home app running."
@@ -564,13 +578,13 @@ class HomeScreen(a: Activity, n: Navigator) : Screen(a, n) {
             background = ChamferDrawable(c.dp(18f), fill = Party.CARD, stroke = Party.BORDER_SOFT, strokeWidth = c.dp(1f), cutTopLeft = false)
             addView(FrameLayout(c).apply {
                 addView(ImageView(c).apply {
-                    setImageResource(R.drawable.desktop_preview)
+                    setImageResource(if (Party.SOBER) R.drawable.desktop_preview_sober else R.drawable.desktop_preview)
                     scaleType = ImageView.ScaleType.CENTER_CROP
                 }, FrameLayout.LayoutParams(-1, -1))
                 status = ui.text("READY", 12f, Party.GREEN, 700).apply {
                     letterSpacing = 0.14f
                     setPadding(c.dp(8), c.dp(3), c.dp(8), c.dp(3))
-                    setBackgroundColor(0xCC07070D.toInt())
+                    setBackgroundColor((Party.BG and 0x00FFFFFF) or (0xCC shl 24))
                 }
                 addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
                     setMargins(c.dp(8), c.dp(8), c.dp(8), c.dp(8))
@@ -631,10 +645,10 @@ class HomeScreen(a: Activity, n: Navigator) : Screen(a, n) {
         })
         if (guard) monitorInfo.addView(ui.text(
             if (helper) "The desktop helper draws the desktop above Android's taskbar, brings DeskDroid back if Android's desktop mode or DeX takes the monitor, and sends Meta and Alt+Tab to the desktop."
-            else "Turn on the DeskDroid desktop helper so Android's taskbar stays off the desktop, DeskDroid takes the monitor back by itself, and Meta and Alt+Tab reach the desktop.",
+            else "Turn on the ${Edition.helperName} so Android's taskbar stays off the desktop, DeskDroid takes the monitor back by itself, and Meta and Alt+Tab reach the desktop.",
             12f, if (helper) Party.MUTED else Party.ORANGE))
         if (guard && !helper) monitorInfo.addView(ui.outlineButton("TURN ON DESKTOP HELPER", Party.ORANGE, Party.ORANGE) {
-            io.deskdroid.app.PowerMenuService.turnOn(c, "Turn on \"DeskDroid desktop helper\"")
+            io.deskdroid.app.PowerMenuService.turnOn(c, "Turn on \"${Edition.helperName}\"")
         }, LinearLayout.LayoutParams(-1, c.dp(44)))
         monitorInfo.addView(ui.outlineButton(if (dex) "EXIT DEX AND TAKE THE MONITOR" else "TAKE BACK THE MONITOR", Party.CYAN, Party.CYAN) {
             if (dex) io.deskdroid.app.PowerMenuService.exitDex(c)
@@ -642,14 +656,17 @@ class HomeScreen(a: Activity, n: Navigator) : Screen(a, n) {
         }, LinearLayout.LayoutParams(-1, c.dp(44)))
     }
 
-    private fun isHomeApp(): Boolean {
-        val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
-        return c.packageManager.resolveActivity(home, 0)?.activityInfo?.packageName == c.packageName
-    }
+    /**
+     * DeskDroid is Android's default home app. Checks.isHomeApp asks Android's
+     * home role; the old resolveActivity(HOME, 0) check only saw DeskDroid's own
+     * home activity (package visibility hides the other launchers), so it said
+     * yes on devices where DeskDroid wasn't the launcher at all.
+     */
+    private fun isHomeApp(): Boolean = Checks.isHomeApp(c)
 
+    /** Starts the desktop, or goes back into it. Works the same whether or not DeskDroid is the launcher. */
     private fun startOrOpen() {
         if (io.deskdroid.app.NativeDesk.running) return backToDesktop()
-        if (isHomeApp()) return
         val display = if (onMonitor) externalDisplay()?.displayId ?: Display.DEFAULT_DISPLAY else Display.DEFAULT_DISPLAY
         io.deskdroid.app.NativeSession.start(c, display)
     }
@@ -686,17 +703,16 @@ class HomeScreen(a: Activity, n: Navigator) : Screen(a, n) {
         status.setOnClickListener(if (running) android.view.View.OnClickListener { backToDesktop() } else null)
         status.isClickable = running
         // Running already: the button takes the user back into the desktop.
-        // DeskDroid is the home app (Home opens the desktop): greyed out.
-        val home = isHomeApp()
+        // DeskDroid is the launcher: the button opens the desktop (Home does too).
+        // Not the launcher: the button starts the desktop from here.
         startButton.text = when {
             running -> "DESKTOP IS RUNNING · TAP TO RETURN"
-            home -> "PRESS HOME FOR THE DESKTOP"
+            isHomeApp() -> "GO TO DESKTOP"
             else -> "START DESKTOP"
         }
-        val tappable = running || !home
-        startButton.isEnabled = tappable
-        startButton.isClickable = tappable
-        startButton.alpha = if (tappable) 1f else 0.4f
+        startButton.isEnabled = true
+        startButton.isClickable = true
+        startButton.alpha = 1f
     }
 }
 
@@ -720,6 +736,11 @@ class SettingsScreen(a: Activity, n: Navigator) : Screen(a, n) {
         addView(ui.text("While the desktop is on a monitor, the phone's touchpad turns pure black (pixels off on " +
             "OLED) after this long untouched. A tap wakes it and doesn't click.", 13f, Party.MUTED))
 
+        addView(ui.text("STYLE", 12f, Party.MUTED, 700).apply { letterSpacing = 0.14f })
+        addView(ui.outlineButton(if (io.deskdroid.app.Flavor.get(c) == io.deskdroid.app.Flavor.SOBER) "DeskDroid Sober ›" else "DeskDroid Party ›",
+            Party.ACCENT, Party.ACCENT) { nav.go(FlavorScreen(activity, nav, again = true)) }, LinearLayout.LayoutParams(-1, -2))
+        addView(ui.text("Party or Sober, for this app and the desktop.", 13f, Party.MUTED))
+
         addView(ui.outlineButton("Setup checklist", Party.ORANGE, Party.ORANGE) { nav.go(KeepRunningScreen(activity, nav)) },
             LinearLayout.LayoutParams(-1, -2))
         addView(ui.outlineButton("GPU report", Party.CYAN, Party.CYAN) { nav.go(GpuReportScreen(activity, nav)) },
@@ -733,6 +754,11 @@ class SettingsScreen(a: Activity, n: Navigator) : Screen(a, n) {
             "home folder (settings and app data) stays private to DeskDroid. Applies the next time the " +
             "desktop starts.", 13f, Party.MUTED))
 
+
+        addView(ui.switchRow(null, "Debug Mode",
+            "Shows Save log, Steam logs and More logs in the DD menu. Steam logs zips every Steam log into " +
+                "Desktop/steam_logs.zip; More logs zips dd-hd's logs and any paths you paste into Desktop/logs.zip.",
+            Prefs.debugMode(c)) { Prefs.setDebugMode(c, it) }, LinearLayout.LayoutParams(-1, -2))
 
         addView(ui.text("LOG", 12f, Party.MUTED, 700).apply { letterSpacing = 0.14f })
         addView(ui.outlineButton("Save log to Downloads", Party.CYAN, Party.CYAN) { saveLog() },

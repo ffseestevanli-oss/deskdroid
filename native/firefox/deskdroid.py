@@ -55,11 +55,38 @@ edit(R + "nsRemoteService.cpp",
      '#  else\n#    include "nsGTKRemoteServer.h"',
      '#  elif !defined(MOZ_X11)  // DeskDroid\n#    include "nsSocketRemote.h"\n#  else\n#    include "nsGTKRemoteServer.h"')
 edit(R + "nsRemoteService.cpp",
-     '#  else\n  client = MakeUnique<nsXRemoteClient>(mStartupToken);',
-     '#  elif !defined(MOZ_X11)  // DeskDroid\n  client = MakeUnique<nsSocketRemoteClient>(mStartupToken);\n#  else\n  client = MakeUnique<nsXRemoteClient>(mStartupToken);')
+     '#  else\n  client = std::make_unique<nsXRemoteClient>(mStartupToken);',
+     '#  elif !defined(MOZ_X11)  // DeskDroid\n  client = std::make_unique<nsSocketRemoteClient>(mStartupToken);\n#  else\n  client = std::make_unique<nsXRemoteClient>(mStartupToken);')
 edit(R + "nsRemoteService.cpp",
-     '#  else\n  mRemoteServer = MakeUnique<nsGTKRemoteServer>();',
-     '#  elif !defined(MOZ_X11)  // DeskDroid\n  mRemoteServer = MakeUnique<nsSocketRemoteServer>();\n#  else\n  mRemoteServer = MakeUnique<nsGTKRemoteServer>();')
+     '#  else\n  mRemoteServer = std::make_unique<nsGTKRemoteServer>();',
+     '#  elif !defined(MOZ_X11)  // DeskDroid\n  mRemoteServer = std::make_unique<nsSocketRemoteServer>();\n#  else\n  mRemoteServer = std::make_unique<nsGTKRemoteServer>();')
+
+# D-Bus is on (MPRIS: the desktop's media controls and Android's media
+# notification show what Etherium plays). Gecko's remote would then go over
+# D-Bus; it keeps DeskDroid's socket remote above, which works with or
+# without a session bus.
+edit(R + "moz.build",
+     '        CXXFLAGS += CONFIG["MOZ_DBUS_CFLAGS"]\n    elif not CONFIG["MOZ_X11"]:  # DeskDroid\n',
+     '        CXXFLAGS += CONFIG["MOZ_DBUS_CFLAGS"]\n'
+     '        if not CONFIG["MOZ_X11"]:  # DeskDroid: the socket remote, D-Bus or not\n'
+     '            SOURCES += ["nsSocketRemote.cpp"]\n'
+     '    elif not CONFIG["MOZ_X11"]:  # DeskDroid\n')
+edit(R + "nsRemoteService.cpp",
+     '#  ifdef MOZ_ENABLE_DBUS\n#    include "nsDBusRemoteServer.h"',
+     '#  if defined(MOZ_ENABLE_DBUS) && defined(MOZ_X11)  // DeskDroid\n#    include "nsDBusRemoteServer.h"')
+edit(R + "nsRemoteService.cpp",
+     '#  if defined(MOZ_ENABLE_DBUS)\n  client = std::make_unique<nsDBusRemoteClient>',
+     '#  if defined(MOZ_ENABLE_DBUS) && defined(MOZ_X11)  // DeskDroid\n  client = std::make_unique<nsDBusRemoteClient>')
+edit(R + "nsRemoteService.cpp",
+     '#  if defined(MOZ_ENABLE_DBUS)\n  mRemoteServer = std::make_unique<nsDBusRemoteServer>();',
+     '#  if defined(MOZ_ENABLE_DBUS) && defined(MOZ_X11)  // DeskDroid\n  mRemoteServer = std::make_unique<nsDBusRemoteServer>();')
+# A download's "Show in Folder": with D-Bus, Firefox asks a file manager
+# service (org.freedesktop.FileManager1) to show the file, which nothing on
+# the desktop provides. It opens the file's folder through GIO instead, as
+# without D-Bus (Dolphin, gio-launch-desktop.sh).
+edit("toolkit/system/gnome/nsGIOService.cpp",
+     "  } else if (NS_SUCCEEDED(RevealDirectory(aFile, /* aForce = */ false))) {",
+     "  } else if (NS_SUCCEEDED(RevealDirectory(aFile, /* aForce = */ true))) {  // DeskDroid")
 
 # Android runs programs only from the APK's library folder, so Firefox's
 # program is a link in its own folder to a file there, and /proc/self/exe
@@ -108,5 +135,37 @@ edit("widget/gtk/nsWindow.cpp",
      "void nsWindow::RefreshWindowClass(void) {\n",
      'extern "C" void gdk_wayland_window_set_application_id(GdkWindow*, const char*);  // DeskDroid\n'
      "void nsWindow::RefreshWindowClass(void) {\n")
+
+# WebGPU's DMABuf shared textures (Firefox 161): the C++ side is built for
+# any Linux target, but the Rust functions it calls are only built for
+# target_os = "linux", and DeskDroid's Rust target is Android, so libxul
+# wouldn't link. They need GBM/DMABuf, which DeskDroid has none of: leave
+# them out (DeskDroid builds without X11) and present without a shared
+# texture, the same as when Linux has no DMABuf device.
+G = "defined(XP_LINUX) && !defined(MOZ_WIDGET_ANDROID)"
+edit("dom/webgpu/moz.build",
+     'if CONFIG["OS_TARGET"] == "Linux":\n    EXPORTS.mozilla.webgpu += [\n        "SharedTextureDMABuf.h",',
+     'if CONFIG["OS_TARGET"] == "Linux" and CONFIG["MOZ_X11"]:  # DeskDroid\n    EXPORTS.mozilla.webgpu += [\n        "SharedTextureDMABuf.h",')
+edit("dom/webgpu/SharedTexture.cpp", G, G + " && defined(MOZ_X11)", count=2)
+edit("dom/webgpu/ipc/WebGPUParent.cpp", G, G + " && defined(MOZ_X11)", count=3)
+edit("dom/webgpu/CanvasContext.cpp",
+     "#elif " + G + "\n  // When DMABufDevice is not enabled",
+     "#elif " + G + " && !defined(MOZ_X11)  // DeskDroid: no DMABuf\n"
+     "  mUseSharedTextureInSwapChain = false;\n"
+     "#elif " + G + "\n  // When DMABufDevice is not enabled")
+
+# Touch gestures in Etherium (etherium/touch): swipe sideways for Back and
+# Forward, pull down at the top of a page to refresh. A window actor: its
+# two modules among the browser's actors (moz.build keeps them in order),
+# registered with the others.
+sys.path.insert(0, str(here / "etherium" / "touch"))
+import actor as etherium_touch
+for f in etherium_touch.FILES:
+    shutil.copy(etherium_touch.HERE / f, src / "browser/actors" / f)
+edit("browser/actors/moz.build",
+     '    "EncryptedMediaParent.sys.mjs",\n',
+     '    "EncryptedMediaParent.sys.mjs",\n' + "".join(f'    "{f}",\n' for f in etherium_touch.FILES))
+reg = src / "browser/components/DesktopActorRegistry.sys.mjs"
+reg.write_text(etherium_touch.patch_registry(reg.read_text()))
 
 print("deskdroid changes: applied")

@@ -90,6 +90,9 @@ private:
     // Processed sound between the two sides (their block sizes can differ).
     // Both run on PipeWire's data thread; the atomics keep it safe anyway.
     static constexpr uint32_t kRingFrames = 16384;
+    // Silence in a row before the effects are skipped (onProcess): 2 s at 48 kHz.
+    static constexpr uint32_t kSkipAfterFrames = 96000;
+    uint64_t silentFrames = 0; // the processing thread's only
     std::vector<float> ring;
     std::atomic<uint64_t> ringWrite{0}, ringRead{0};
 };

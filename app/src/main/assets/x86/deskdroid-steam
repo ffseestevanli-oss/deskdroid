@@ -199,6 +199,8 @@ steam_tool() {
       say "Steam removed (FEX-Emu and the x86 system stay)" ;;
     purge)
       fex_stop
+      # Read-only folders (var/lib/xkb, set below) would keep their files.
+      chmod -R u+rwX "$X86/rootfs" "$X86/rootfs.new" 2>/dev/null
       rm -rf "$STEAMDIR" "$HOME/.steam" "$X86/fex" "$X86/rootfs" "$RUN" "$X86/fex.new" "$X86/rootfs.new" \
         "$X86/ready" "$X86/install.state" "$X86/install.log" "$HOME/.local/share/deskdroid-wine" \
         "$HOME/.config/deskdroid-steam-assistant.conf"
@@ -278,14 +280,77 @@ if ! ready || ! steam_ready; then
     exec konsole --hide-menubar -p tabtitle="Setting up Steam" -e "$0" --setup "$@"
   fi
 fi
+# A splash while Steam starts: Steam's icon and what is happening, from the
+# moment its menu entry is tapped until Steam's first window shows (its
+# update dialog or the Steam window). Under FEX, Steam takes a minute or more
+# before it draws anything. steam-assistant --splash reads the last line of
+# $SPLASH (this script and steam-x86.sh write it) and closes at "done", at
+# "failed ...", when the file goes, or after 5 minutes.
+# ~/.config/deskdroid-steam-no-splash turns it off.
+# Where the time goes, for Save log: steam-x86.sh notes the seconds since
+# this point at each step ("+12s").
+export DESKDROID_STEAM_T0=$(date +%s)
+SPLASH="$RUN/steam-splash"
+export DESKDROID_STEAM_SPLASH=""
+if [ ! -t 1 ] && [ ! -e "$HOME/.config/deskdroid-steam-no-splash" ] && command -v steam-assistant >/dev/null; then
+  mkdir -p "$RUN"
+  echo "Starting FEX-Emu" >"$SPLASH"
+  DESKDROID_STEAM_SPLASH="$SPLASH"
+  steam-assistant --splash "$SPLASH" </dev/null >/dev/null 2>&1 &
+  trap 'echo done >>"$SPLASH"' EXIT
+fi
 echo "=== $(date) deskdroid-steam: $(uname -srm), FEX $(cat "$X86/fex/share/deskdroid-fex/version" 2>/dev/null)" >>"$LOG"
 # Xwayland compiles the keyboard layout into /var/lib/xkb when it can write
 # there, else into $XDG_RUNTIME_DIR. In the x86 system that folder would be
 # half FEX's and half Android's: read-only sends it to the runtime folder.
 [ -d "$X86/rootfs/var/lib/xkb" ] && chmod 555 "$X86/rootfs/var/lib/xkb" 2>/dev/null
+# DeskDroid's /tmp library (fex/xtmp.c) in every x86 program, also those
+# started with an emptied environment, where LD_PRELOAD (steam-x86.sh) is gone:
+# Steam's web helper can then make its shared memory where Steam's client can't
+# see it ("Created mapping SteamChrome_MasterStream... when set to fail if
+# created", "steamwebhelper is not responding"). glibc reads this file from
+# the x86 system; $LIB picks the 32- or 64-bit build.
+if [ -d "$X86/rootfs/etc" ] && [ -d "$X86/bin/lib" ]; then
+  pre="$X86/bin/\$LIB/deskdroid-tmp.so"
+  [ "$(cat "$X86/rootfs/etc/ld.so.preload" 2>/dev/null)" = "$pre" ] || echo "$pre" >"$X86/rootfs/etc/ld.so.preload"
+  # Steam's programs' notes (fex/xtmp.c): the last ones stay, for Save log.
+  tl="$HOME/.cache/deskdroid-x86-tmp/deskdroid-tmp-steam.log"
+  if [ -f "$tl" ] && [ "$(wc -l <"$tl")" -gt 600 ]; then tail -n 300 "$tl" >"$tl.new" && mv "$tl.new" "$tl"; fi
+fi
+# lsof in the x86 system is DeskDroid's stand-in (bin/lsof: Steam's client asks
+# it whose a connection is, and the real one can't know on Android); the
+# system's own, if it has one, stays beside it as lsof.real.
+if [ -d "$X86/rootfs/usr/bin" ] && [ -f "$X86/bin/lsof" ]; then
+  l="$X86/rootfs/usr/bin/lsof"
+  if ! cmp -s "$X86/bin/lsof" "$l" 2>/dev/null; then
+    if [ -e "$l" ] && ! grep -q deskdroid-lsof "$l" 2>/dev/null; then mv -f "$l" "$l.real"; fi
+    rm -f "$l"
+    cp "$X86/bin/lsof" "$l" && chmod 755 "$l"
+  fi
+fi
 start=$(wc -l <"$LOG")
+# FEX's code cache (FEX_DISKCACHE, FEX 2609 on) keeps the x86 code FEX
+# translates for the next start. Off: in build 1160 (on for everything Steam
+# started) Steam's web helper ended a few seconds in ("GPU process launch
+# failed: error_code=1002", "GPU process isn't usable. Goodbye.", its
+# zygote's children ending with SIGTRAP), so Steam never showed a window.
+# ~/.config/deskdroid-steam-diskcache turns it on to try again; the cache
+# starts over whenever Steam's client changes.
+if [ -e "$HOME/.config/deskdroid-steam-diskcache" ]; then
+  export FEX_DISKCACHE=1
+  sig=$(stat -c '%s %Y' "$STEAMDIR/ubuntu12_32/steamclient.so" "$STEAMDIR/ubuntu12_32/steam" \
+    "$STEAMDIR/steamrt64/steamwebhelper" 2>/dev/null | tr '\n' ' ')
+  if [ "$sig" != "$(cat "$RUN/fex-diskcache.steam" 2>/dev/null)" ]; then
+    rm -rf "$HOME/.cache/fex-emu"
+    echo "$sig" >"$RUN/fex-diskcache.steam"
+  fi
+else
+  unset FEX_DISKCACHE
+  rm -rf "$HOME/.cache/fex-emu"
+fi
 x86 run "$@" >>"$LOG" 2>&1
 status=$?
+[ -n "$DESKDROID_STEAM_SPLASH" ] && echo done >>"$SPLASH"
 [ $status -eq 0 ] && exit 0
 # Steam didn't start or stopped with an error: show why, instead of nothing.
 if [ -t 1 ]; then

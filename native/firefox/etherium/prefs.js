@@ -214,6 +214,14 @@ pref("browser.promo.pin.enabled", false);
 // stalls when they pause. Its own timer instead.
 pref("widget.wayland.vsync.enabled", false);
 
+// ---- WebGPU ------------------------------------------------------------------
+// Firefox ships WebGPU on Linux only in beta and nightly; Etherium has it on,
+// on the phone's own Vulkan driver (wgpu's Vulkan backend, in the browser's
+// process). Firefox's GPU blocklist doesn't know Android's drivers, so it is
+// skipped. Turn dom.webgpu.enabled off in about:config if a page misbehaves.
+pref("dom.webgpu.enabled", true);
+pref("gfx.webgpu.ignore-blocklist", true);
+
 // ---- DD Party: dark like the rest of DeskDroid -----------------------------
 // The browser's own pages and toolbars dark, and sites that offer a dark
 // version show it (Settings › General › Website appearance changes it).

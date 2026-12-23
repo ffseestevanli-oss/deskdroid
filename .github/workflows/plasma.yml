@@ -26,7 +26,7 @@ jobs:
           # GIMP's build: Python with GObject (its build scripts), xsltproc, g-ir-compiler,
           # and GLib, librsvg and GTK's icon tool for its build-machine tools.
           sudo apt-get install -y -q python3-gi python3-gi-cairo gir1.2-gexiv2-0.10 xsltproc gobject-introspection libglib2.0-dev librsvg2-dev libgtk-3-bin itstool
-          pipx install meson==1.12.1 && pipx install ninja
+          pipx install meson==1.12.1 && pipx install ninja && pipx install cmake==3.31.10
       - name: Install the pinned NDK
         run: >
           yes | "$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | sort -V | tail -1)/sdkmanager" --install
@@ -36,15 +36,15 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/Qt
-          key: qt-6.8.3-host-tools-2
+          key: qt-6.12.1-host-tools-2
       - name: Install desktop Qt
         run: |
-          if [ ! -d ~/Qt/6.8.3/gcc_64 ]; then
+          if [ ! -d ~/Qt/6.12.1/gcc_64 ]; then
             pipx install aqtinstall
-            aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O ~/Qt -m qtshadertools
+            aqt install-qt linux desktop 6.12.1 linux_gcc_64 -O ~/Qt -m qtshadertools
           fi
-          echo "QT_HOST_PATH=$HOME/Qt/6.8.3/gcc_64" >> "$GITHUB_ENV"
-          ls ~/Qt/6.8.3/gcc_64/libexec | head -50
+          echo "QT_HOST_PATH=$HOME/Qt/6.12.1/gcc_64" >> "$GITHUB_ENV"
+          ls ~/Qt/6.12.1/gcc_64/libexec | head -50
       - uses: actions/cache/restore@v4
         with:
           path: |

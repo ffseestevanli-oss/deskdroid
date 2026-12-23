@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Category": "Windows and Tasks",
+        "Description": "A stack of widgets you swipe through, one per page: Plasma and Android widgets, and blank pages that show just the wallpaper",
+        "Icon": "view-pages-overview",
+        "Id": "org.deskdroid.widgetpager",
+        "License": "GPL-2.0+",
+        "Name": "Widget Pager"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-ContainmentType": "CustomEmbedded"
+}

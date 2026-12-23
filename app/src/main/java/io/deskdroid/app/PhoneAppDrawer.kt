@@ -51,6 +51,12 @@ import kotlin.math.abs
  *   (PhoneTouchpadActivity's APPS button): there it stays open behind the app,
  *   and TOUCHPAD goes back.
  *
+ * Desktop Programs (the Edge Swipes page's desktop_programs switch): after the
+ * phone's own apps, the desktop's programs as Plasma's menu lists them, each
+ * under a small header for its category (Development, Games...), from
+ * DesktopPrograms. Tapping one starts it on the desktop. Listed only while the
+ * desktop is running, and then "Android Apps" heads the phone's apps.
+ *
  * Private Space (Android 15+, listed only while DeskDroid is the home app):
  * locked, it's one header with an Unlock button, which asks Android for the
  * phone's lock screen; unlocked, its apps follow the header, which has Lock
@@ -63,9 +69,13 @@ class PhoneAppDrawer(
     private val activity: Activity,
     /** On the phone's own desktop (true) or the touchpad screen (false). */
     private val onDesktop: Boolean = false,
+    /** The desktop's surface behind the drawer, blurred under it as it comes up (onDesktop). */
+    private val desktop: android.view.SurfaceView? = null,
     private val onClose: () -> Unit,
 ) {
-    private class Entry(val label: String, val icon: Drawable?, val info: LauncherActivityInfo, val user: UserHandle)
+    /** An app of the phone ([info] and [user]), or a desktop program ([program]). */
+    private class Entry(val label: String, val icon: Drawable?, val info: LauncherActivityInfo?, val user: UserHandle?,
+                        val program: DesktopPrograms.Program? = null)
 
     /** A profile other than the phone's own: Work, or the Private Space. */
     private class Profile(val user: UserHandle, val private: Boolean, val locked: Boolean, val apps: List<Entry>)
@@ -75,6 +85,8 @@ class PhoneAppDrawer(
         class Apps(val entries: List<Entry>) : Line()
         class Header(val profile: Profile) : Line()
         class Note(val text: String) : Line()
+        /** A heading: a section's ("ANDROID APPS", [big]) or a desktop category's (small). */
+        class Title(val text: String, val big: Boolean) : Line()
     }
 
     private val ui = Ui(activity)
@@ -83,6 +95,7 @@ class PhoneAppDrawer(
     private val main = Handler(Looper.getMainLooper())
     private var personal = listOf<Entry>()
     private var profiles = listOf<Profile>()
+    private var programs = listOf<Entry>()
     private var lines = listOf<Line>()
     private var columns = 4
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
@@ -93,8 +106,8 @@ class PhoneAppDrawer(
         override fun getCount() = lines.size
         override fun getItem(i: Int) = lines[i]
         override fun getItemId(i: Int) = i.toLong()
-        override fun getViewTypeCount() = 3
-        override fun getItemViewType(i: Int) = when (lines[i]) { is Line.Apps -> 0; is Line.Header -> 1; is Line.Note -> 2 }
+        override fun getViewTypeCount() = 4
+        override fun getItemViewType(i: Int) = when (lines[i]) { is Line.Apps -> 0; is Line.Header -> 1; is Line.Note -> 2; is Line.Title -> 3 }
         override fun isEnabled(i: Int) = false // the cells and buttons take their own taps
         override fun getView(i: Int, convert: View?, parent: ViewGroup?): View = when (val l = lines[i]) {
             is Line.Apps -> appRow(convert as? LinearLayout, l.entries)
@@ -103,8 +116,23 @@ class PhoneAppDrawer(
                 gravity = Gravity.CENTER
                 setPadding(dp(16), dp(24), dp(16), dp(24))
             }).apply { text = l.text }
+            is Line.Title -> title(convert as? TextView, l)
         }
     }
+
+    /** A heading in the pager's style, "—  ANDROID APPS  —"; a category's is smaller and dimmer. */
+    private fun title(convert: TextView?, t: Line.Title): View =
+        (convert ?: ui.text("", 11f, Party.MUTED).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+        }).apply {
+            text = "—  ${t.text}  —"
+            textSize = if (t.big) 12f else 10f
+            letterSpacing = if (t.big) 0.14f else 0.1f
+            typeface = Party.chakra(activity, if (t.big) 700 else 400)
+            setTextColor(if (t.big) Party.TEXT_SOFT else Party.DIM)
+            setPadding(dp(16), if (t.big) dp(20) else dp(12), dp(16), if (t.big) dp(6) else dp(2))
+        }
 
     /** A row of up to [columns] app cells. */
     private fun appRow(convert: LinearLayout?, entries: List<Entry>): View {
@@ -120,7 +148,7 @@ class PhoneAppDrawer(
             (cell.getChildAt(0) as ImageView).setImageDrawable(e.icon)
             (cell.getChildAt(1) as TextView).text = e.label
             cell.setOnClickListener { open(e) }
-            cell.setOnLongClickListener { appInfo(e); true }
+            if (e.program == null) cell.setOnLongClickListener { appInfo(e); true } else cell.setOnLongClickListener(null)
         }
         return row
     }
@@ -217,8 +245,9 @@ class PhoneAppDrawer(
         divider = null
         dividerHeight = 0
         selector = android.graphics.drawable.ColorDrawable(0)
-        isVerticalScrollBarEnabled = true
-        isFastScrollEnabled = true
+        // No scroll bar, nor the fast-scroll thumb: the list scrolls under the finger alone.
+        isVerticalScrollBarEnabled = false
+        isFastScrollEnabled = false
         clipToPadding = false
         adapter = this@PhoneAppDrawer.adapter
         // The keyboard goes when the list scrolls, like Launcher3's.
@@ -228,6 +257,40 @@ class PhoneAppDrawer(
             }
             override fun onScroll(v: android.widget.AbsListView?, first: Int, visible: Int, total: Int) {}
         })
+    }
+
+    /**
+     * The dock: the DD menu's row of up to 10 favourite phone apps, pinned
+     * under the list (it doesn't scroll with it), above the pager. The
+     * desktop makes the row (setDock) and makes it again when it changes.
+     */
+    private val dockSlot = FrameLayout(activity).apply {
+        visibility = View.GONE
+        setPadding(0, dp(6), 0, dp(4))
+        // A hairline between the list and the dock.
+        foreground = object : android.graphics.drawable.Drawable() {
+            private val paint = android.graphics.Paint().apply { color = Party.BORDER_SOFT }
+            override fun draw(c: android.graphics.Canvas) { c.drawRect(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.top + dp(1).toFloat(), paint) }
+            override fun setAlpha(a: Int) = Unit
+            override fun setColorFilter(f: android.graphics.ColorFilter?) = Unit
+            @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        }
+    }
+
+    /** The dock's row (null: no dock, as with the app drawer switched off, where the dock stays in the DD menu). */
+    fun setDock(row: View?) {
+        dockSlot.removeAllViews()
+        if (row != null) dockSlot.addView(row, FrameLayout.LayoutParams(-1, -2))
+        dockSlot.visibility = if (row != null) View.VISIBLE else View.GONE
+    }
+
+    /** A sideways move that started on the dock scrolls the dock (when it's longer than the screen), not the pages. */
+    private fun onScrollingDock(x: Float, y: Float): Boolean {
+        if (dockSlot.visibility != View.VISIBLE || page != 0) return false
+        val row = dockSlot.getChildAt(0) ?: return false
+        if (!row.canScrollHorizontally(1) && !row.canScrollHorizontally(-1)) return false
+        val at = IntArray(2).also { dockSlot.getLocationOnScreen(it) }
+        return x >= at[0] && x < at[0] + dockSlot.width && y >= at[1] && y < at[1] + dockSlot.height
     }
 
     private val panel = ui.column(10) {
@@ -247,11 +310,119 @@ class PhoneAppDrawer(
         }, LinearLayout.LayoutParams(-1, -2))
         if (!onDesktop) addView(search, LinearLayout.LayoutParams(-1, -2))
         addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (onDesktop) addView(dockSlot, LinearLayout.LayoutParams(-1, -2))
         // A grab handle: the drawer slides down to close.
         if (onDesktop) addView(View(context).apply {
             background = ChamferDrawable(0f, fill = Party.BORDER, cutTopLeft = false, cutBottomRight = false)
         }, 0, LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL })
     }
+
+    // Behind the sheet: the desktop blurred and darkened, fading in as the drawer comes up.
+    private val veil = View(activity).apply {
+        alpha = 0f
+        if (desktop != null) background = io.deskdroid.app.ui.FrostedGlass(this, desktop, (P_BG and 0x00FFFFFF) or (0x80 shl 24), (P_BG and 0x00FFFFFF) or (0xCC shl 24), edge = false)
+        else setBackgroundColor((P_BG and 0x00FFFFFF) or (0xCC shl 24))
+    }
+
+    // ---- Pages: the apps (0) and, on the desktop, the DD menu (1, set by the
+    // desktop with [setMenuPage]). A swipe sideways turns to the other page,
+    // either way round: two pages that loop. The sheet follows the finger.
+
+    private val pages = FrameLayout(activity)
+
+    /**
+     * The pager at the bottom, in the DD menu's heading style:
+     * "— APP DRAWER — DESKDROID MENU —", the page in view bold and bright.
+     * It moves with the sheet, and shows only while there are two pages.
+     */
+    private val indicator = ui.text("", 11f, Party.MUTED).apply {
+        gravity = Gravity.CENTER
+        letterSpacing = 0.12f
+        maxLines = 1
+        visibility = View.GONE
+    }
+
+    private fun updateIndicator() {
+        val two = turnable()
+        indicator.visibility = if (two) View.VISIBLE else View.GONE
+        panel.setPadding(panel.paddingLeft, panel.paddingTop, panel.paddingRight, insetBottom + if (two) dp(INDICATOR_DP) else 0)
+        if (!two) return
+        val sb = android.text.SpannableStringBuilder()
+        fun dash() = sb.append("  —  ")
+        fun name(label: String, on: Boolean) {
+            val start = sb.length
+            sb.append(label)
+            sb.setSpan(android.text.style.TypefaceSpan(Party.chakra(activity, if (on) 700 else 400)), start, sb.length, 0)
+            sb.setSpan(android.text.style.ForegroundColorSpan(if (on) Party.TEXT else Party.DIM), start, sb.length, 0)
+        }
+        sb.append("—  ")
+        name("APP DRAWER", page == 0); dash(); name("DESKDROID MENU", page == 1)
+        sb.append("  —")
+        indicator.text = sb
+    }
+    private var menuPage: io.deskdroid.app.ui.SwipeSheet? = null
+    /** The page showing: 0 the apps, 1 the DD menu. */
+    var page = 0
+        private set
+    /** Called when a page comes into view (the desktop fills the DD menu then). */
+    var onPage: ((Int) -> Unit)? = null
+    /** Only one page (the app drawer switched off): the DD menu alone, no turning. */
+    private var single = false
+
+    fun setMenuPage(sheet: io.deskdroid.app.ui.SwipeSheet) {
+        menuPage = sheet
+        (sheet.parent as? ViewGroup)?.removeView(sheet)
+        sheet.visibility = View.INVISIBLE
+        pages.addView(sheet, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun pageView(i: Int): View? = if (i == 0) panel else menuPage
+    private fun turnable() = onDesktop && menuPage != null && !single
+
+    /** Puts page [i] in view at once. */
+    fun showPage(i: Int) {
+        val target = if (menuPage == null) 0 else i
+        page = target
+        panel.translationX = 0f; menuPage?.translationX = 0f
+        panel.visibility = if (target == 0) View.VISIBLE else View.INVISIBLE
+        menuPage?.visibility = if (target == 1) View.VISIBLE else View.INVISIBLE
+        if (target == 1) hideKeyboard()
+        updateIndicator()
+        onPage?.invoke(target)
+    }
+
+    /** The sideways drag: the page in view moves by [dx], the other comes in from the side it's moving away from. */
+    private fun turnTo(dx: Float) {
+        val w = view.width.toFloat().coerceAtLeast(1f)
+        val cur = pageView(page) ?: return
+        val other = pageView(1 - page) ?: return
+        cur.translationX = dx
+        other.visibility = if (dx == 0f) View.INVISIBLE else View.VISIBLE
+        other.translationX = if (dx > 0) dx - w else dx + w
+    }
+
+    /** The finger lifted after a sideways drag of [dx] at [velocity] px/s: turn the page, or spring back. */
+    private fun releaseTurn(dx: Float, velocity: Float) {
+        val w = view.width.toFloat().coerceAtLeast(1f)
+        val cur = pageView(page) ?: return
+        val other = pageView(1 - page) ?: return
+        val flung = abs(velocity) > dp(700) && Math.signum(velocity) == Math.signum(dx)
+        if (abs(dx) > w * 0.25f || (flung && abs(dx) > dp(16))) {
+            val dir = if (dx > 0) 1f else -1f
+            cur.animate().translationX(dir * w).setDuration(200).withEndAction { cur.visibility = View.INVISIBLE; cur.translationX = 0f }.start()
+            other.animate().translationX(0f).setDuration(200).start()
+            page = 1 - page
+            updateIndicator()
+            if (page == 1) hideKeyboard()
+            onPage?.invoke(page)
+        } else {
+            cur.animate().translationX(0f).setDuration(150).start()
+            other.animate().translationX(if (dx > 0) -w else w).setDuration(150).withEndAction { other.visibility = View.INVISIBLE }.start()
+        }
+    }
+
+    /** The scrolling list of the page in view: a pull down closes the drawer only when it's at the top. */
+    private fun scroller(): View? = if (page == 0) list else menuPage?.scroller
 
     /** The drawer: it takes every touch (none reach the desktop behind it), and a pull down from the top of the list closes it. */
     val view: View = object : FrameLayout(activity) {
@@ -259,40 +430,89 @@ class PhoneAppDrawer(
         private var startX = 0f
         private var startY = 0f
         private var pulling = false
+        private var turning = false
+        private var onDock = false
 
-        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
-            if (!onDesktop) return false
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean = onDesktop && watch(e)
+
+        /**
+         * Starts a pull down (closing) or a sideways turn once the finger has
+         * clearly gone that way, from anywhere on the drawer: over the list
+         * (only while it's scrolled to the top), its buttons, or the empty
+         * space around them. At the touch slop, so the list doesn't take the
+         * touch first (it claims it there, and parents can't step in after).
+         */
+        private fun watch(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; pulling = false }
-                MotionEvent.ACTION_MOVE -> {
+                MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; pulling = false; turning = false; onDock = onScrollingDock(e.rawX, e.rawY) }
+                MotionEvent.ACTION_MOVE -> if (!pulling && !turning) {
                     val dy = e.rawY - startY
-                    if (dy > slop * 2 && dy > abs(e.rawX - startX) * 1.5f && !list.canScrollVertically(-1)) {
+                    val dx = e.rawX - startX
+                    if (dy > slop && dy > abs(dx) * 1.2f && scroller()?.canScrollVertically(-1) != true) {
                         pulling = true
                         hideKeyboard()
+                    } else if (turnable() && !onDock && abs(dx) > slop && abs(dx) > abs(dy) * 1.5f) {
+                        turning = true
+                        pageView(0)?.animate()?.cancel(); pageView(1)?.animate()?.cancel()
                     }
                 }
             }
-            return pulling
+            return pulling || turning
         }
+
+        private var velocity: android.view.VelocityTracker? = null
+        private var fromY = 0f
+
+        private var fromX = 0f
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            if (!pulling) return true
-            val dy = (e.rawY - startY).coerceAtLeast(0f)
+            if (turning) {
+                if (velocity == null) { velocity = android.view.VelocityTracker.obtain(); fromX = e.rawX }
+                velocity?.addMovement(e)
+                val dx = e.rawX - fromX
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> turnTo(dx)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        turning = false
+                        velocity?.computeCurrentVelocity(1000)
+                        val v = if (e.actionMasked == MotionEvent.ACTION_CANCEL) 0f else velocity?.xVelocity ?: 0f
+                        velocity?.recycle(); velocity = null
+                        releaseTurn(if (e.actionMasked == MotionEvent.ACTION_CANCEL) 0f else dx, v)
+                    }
+                }
+                return true
+            }
+            // A touch that began on the drawer itself (not a list or button) comes straight here.
+            if (!pulling) { if (onDesktop && watch(e) && turning) return onTouchEvent(e); return true }
+            // The drawer follows the finger down, the same way it came up (follow, release).
+            if (velocity == null) { velocity = android.view.VelocityTracker.obtain(); fromY = e.rawY; anim?.cancel() }
+            velocity?.addMovement(e)
+            val dy = (e.rawY - fromY).coerceAtLeast(0f)
             when (e.actionMasked) {
-                MotionEvent.ACTION_MOVE -> { panel.translationY = dy; alpha = 1f - (dy / height).coerceIn(0f, 0.6f) }
+                MotionEvent.ACTION_MOVE -> setProgress(1f - dy / travel())
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     pulling = false
-                    if (dy > height * 0.2f) close()
-                    else { panel.animate().translationY(0f).setDuration(150).start(); animate().alpha(1f).setDuration(150).start() }
+                    velocity?.computeCurrentVelocity(1000)
+                    val v = if (e.actionMasked == MotionEvent.ACTION_CANCEL) 0f else velocity?.yVelocity ?: 0f
+                    velocity?.recycle(); velocity = null
+                    release(v)
                 }
             }
             return true
         }
     }.apply {
-        setBackgroundColor(Party.BG)
+        // On the desktop the drawer is a sheet over a dimmed scrim, and the
+        // desktop behind shrinks back as it comes up (onProgress).
+        if (onDesktop) {
+            addView(veil, FrameLayout.LayoutParams(-1, -1))
+            // See-through over the veil (the desktop, blurred): frosted glass, like the DD menu.
+            panel.setBackgroundColor(PAGE_TINT)
+        } else setBackgroundColor(Party.BG)
         isClickable = true // touches stay in the drawer, off the desktop or touchpad behind it
-        addView(panel, FrameLayout.LayoutParams(-1, -1))
+        pages.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        addView(pages, FrameLayout.LayoutParams(-1, -1))
+        if (onDesktop) addView(indicator, FrameLayout.LayoutParams(-1, dp(INDICATOR_DP), Gravity.BOTTOM))
         addOnLayoutChangeListener { v, l, _, r, _, oldL, _, oldR, _ ->
             if (r - l != oldR - oldL) { fitColumns(v.width); build() }
         }
@@ -321,7 +541,14 @@ class PhoneAppDrawer(
     private var watching = false
     val isOpen get() = view.visibility == View.VISIBLE
 
-    fun show() {
+    /**
+     * Opens the drawer. With [follow], it starts out of sight below the screen
+     * and comes up under the finger (follow, then release), as a launcher's
+     * does for a swipe up; otherwise it slides up on its own.
+     */
+    fun show(follow: Boolean = false, startPage: Int = 0, onlyMenu: Boolean = false) {
+        single = onlyMenu
+        showPage(if (onlyMenu) 1 else startPage)
         if (!watching) {
             launcher.registerCallback(callback, main)
             val filter = IntentFilter().apply {
@@ -340,15 +567,75 @@ class PhoneAppDrawer(
         }
         search.setText("")
         list.setSelection(0)
-        view.alpha = 1f
+        anim?.cancel()
         if (onDesktop) {
-            panel.translationY = activity.resources.displayMetrics.heightPixels * 0.35f
-            view.alpha = 0f
-            panel.animate().translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-            view.animate().alpha(1f).setDuration(180).start()
-        } else panel.translationY = 0f
+            (veil.background as? io.deskdroid.app.ui.FrostedGlass)?.capture() // the desktop as it is now, blurred
+            setProgress(0f)
+            if (!follow) animateTo(1f, 260)
+        } else pages.translationY = 0f
         if (view.width > 0) fitColumns(view.width)
         load()
+    }
+
+    private fun travel() = (if (view.height > 0) view.height else activity.resources.displayMetrics.heightPixels).toFloat()
+
+    /**
+     * How far up the drawer is, 0 (out of sight) to 1 (open), on the desktop.
+     * The sheet moves with it, the scrim behind darkens, and [onProgress]
+     * tells the desktop (which shrinks and dims under it, as a launcher's home
+     * screen does under its app drawer).
+     */
+    var onProgress: ((Float) -> Unit)? = null
+    private var progress = 0f
+    private var anim: android.animation.ValueAnimator? = null
+
+    private fun setProgress(p: Float) {
+        progress = p.coerceIn(0f, 1f)
+        pages.translationY = travel() * (1f - progress)
+        indicator.translationY = pages.translationY
+        veil.alpha = progress
+        onProgress?.invoke(progress)
+    }
+
+    private fun animateTo(target: Float, ms: Long, end: (() -> Unit)? = null) {
+        anim?.cancel()
+        anim = android.animation.ValueAnimator.ofFloat(progress, target).apply {
+            duration = (ms * abs(target - progress)).toLong().coerceAtLeast(80)
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { setProgress(it.animatedValue as Float) }
+            if (end != null) addListener(object : android.animation.AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(a: android.animation.Animator) { if (!cancelled) end() }
+            })
+            start()
+        }
+    }
+
+    /** Android's bars and the cutout: the sheet's contents stay clear of them, its background runs under them. */
+    fun setInsets(left: Int, top: Int, right: Int, bottom: Int) {
+        insetBottom = bottom
+        panel.setPadding(dp(16) + left, dp(16) + top, dp(16) + right, bottom)
+        (indicator.layoutParams as? FrameLayout.LayoutParams)?.let { it.bottomMargin = bottom; indicator.layoutParams = it }
+        updateIndicator()
+    }
+    private var insetBottom = 0
+
+    /** The finger that opened the drawer ([show] with follow) is [pulled] pixels above where the swipe began. */
+    fun follow(pulled: Float) {
+        anim?.cancel()
+        setProgress(pulled / travel())
+    }
+
+    /**
+     * The finger lifted: the drawer opens the rest of the way if it came up far
+     * enough or was flung up ([velocity] in pixels a second, negative is up),
+     * and goes away again otherwise.
+     */
+    fun release(velocity: Float) {
+        val flungUp = velocity < -dp(600)
+        val flungDown = velocity > dp(600)
+        if (!flungDown && (flungUp || progress > 0.3f)) animateTo(1f, 260) else close()
     }
 
     fun close() {
@@ -359,15 +646,12 @@ class PhoneAppDrawer(
         }
         main.removeCallbacks(reload)
         hideKeyboard()
-        if (onDesktop && isOpen) {
-            panel.animate().translationY(view.height * 0.35f).setDuration(160).start()
-            view.animate().alpha(0f).setDuration(160).withEndAction { onClose() }.start()
-        } else onClose()
+        if (onDesktop && isOpen) animateTo(0f, 240) { onClose() } else onClose()
     }
 
     /** A key typed on a real keyboard while the list has the focus: it goes to the search box. */
     fun typed(keyCode: Int, e: KeyEvent): Boolean {
-        if (search.hasFocus() || e.unicodeChar == 0 || e.isCtrlPressed || e.isAltPressed || e.isMetaPressed) return false
+        if (page != 0 || search.hasFocus() || e.unicodeChar == 0 || e.isCtrlPressed || e.isAltPressed || e.isMetaPressed) return false
         search.requestFocus()
         return search.dispatchKeyEvent(e)
     }
@@ -391,6 +675,8 @@ class PhoneAppDrawer(
 
     private fun load() {
         val withPrivate = Gestures.switch(Gestures.PRIVATE_SPACE)
+        val withDesktop = Gestures.switch(Gestures.DESKTOP_PROGRAMS)
+        val iconPx = dp(52)
         Thread {
             val me = android.os.Process.myUserHandle()
             var mine = listOf<Entry>()
@@ -409,6 +695,12 @@ class PhoneAppDrawer(
             // Work before the Private Space, which is last, as in Launcher3.
             others.sortBy { it.private }
             main.post { personal = mine; profiles = others; build() }
+            // The desktop's programs after: reading their icons takes longer.
+            val desk = if (!withDesktop) emptyList() else
+                runCatching { DesktopPrograms.load(activity.resources, iconPx) }
+                    .onFailure { AppLog.i("Desktop programs: couldn't list them: $it") }.getOrDefault(emptyList())
+                    .map { Entry(it.name, it.icon ?: activity.getDrawable(android.R.drawable.sym_def_app_icon), null, null, it) }
+            main.post { programs = desk; build() }
         }.start()
     }
 
@@ -418,15 +710,26 @@ class PhoneAppDrawer(
         fun rows(entries: List<Entry>) = entries.chunked(columns).forEach { out += Line.Apps(it) }
         if (q.isNotEmpty()) {
             // Search: every app that's open to see (a locked profile's are hidden), A to Z.
-            val found = (personal + profiles.filter { !it.locked }.flatMap { it.apps })
-                .filter { q in it.label.lowercase() }.sortedBy { it.label.lowercase() }
+            val found = (personal + profiles.filter { !it.locked }.flatMap { it.apps } + programs)
+                .filter { q in it.label.lowercase() || (it.program?.words?.lowercase()?.contains(q) ?: false) }
+                .sortedBy { it.label.lowercase() }
             rows(found)
             if (found.isEmpty()) out += Line.Note("No apps match \"${search.text.trim()}\"")
         } else {
+            if (programs.isNotEmpty()) out += Line.Title("ANDROID APPS", true)
             rows(personal)
             for (p in profiles) {
                 out += Line.Header(p)
                 rows(p.apps)
+            }
+            if (programs.isNotEmpty()) {
+                out += Line.Title("DESKTOP PROGRAMS", true)
+                // Categories A to Z, Other last.
+                for ((cat, apps) in programs.groupBy { it.program!!.category }.toSortedMap(
+                        compareBy<String>({ it == DesktopPrograms.OTHER }, { it }))) {
+                    out += Line.Title(cat.uppercase(), false)
+                    rows(apps)
+                }
             }
         }
         lines = out
@@ -458,20 +761,43 @@ class PhoneAppDrawer(
     }
 
     private fun appInfo(e: Entry) {
-        runCatching { launcher.startAppDetailsActivity(e.info.componentName, e.user, null, launchOptions()) }
-            .onFailure { AppLog.i("Phone apps: couldn't show ${e.info.componentName.packageName}'s info: $it") }
+        val info = e.info ?: return
+        val user = e.user ?: return
+        runCatching { launcher.startAppDetailsActivity(info.componentName, user, null, launchOptions()) }
+            .onFailure { AppLog.i("Phone apps: couldn't show ${info.componentName.packageName}'s info: $it") }
     }
 
     private fun open(e: Entry) {
+        e.program?.let { p ->
+            // A desktop program starts on the desktop: off the main thread, as it's a new process.
+            Thread { if (!DesktopPrograms.launch(p)) main.post {
+                android.widget.Toast.makeText(activity, "${p.name} couldn't start", android.widget.Toast.LENGTH_SHORT).show()
+            } }.start()
+            // On the phone's desktop the drawer goes, so its window shows.
+            if (onDesktop) main.postDelayed({ if (isOpen) close() }, 300)
+            return
+        }
+        val info = e.info ?: return
+        val user = e.user ?: return
         // On the screen the drawer is on: the phone's, never the monitor.
         try {
-            launcher.startMainActivity(e.info.componentName, e.user, null, launchOptions())
-            AppLog.i("Phone apps: opened ${e.info.componentName.packageName}")
+            launcher.startMainActivity(info.componentName, user, null, launchOptions())
+            AppLog.i("Phone apps: opened ${info.componentName.packageName}")
         } catch (ex: Exception) {
-            AppLog.i("Phone apps: couldn't open ${e.info.componentName.packageName}: $ex")
+            AppLog.i("Phone apps: couldn't open ${info.componentName.packageName}: $ex")
             return
         }
         // On the desktop, coming back from the app lands on Plasma, not here.
         if (onDesktop) main.postDelayed({ if (isOpen) close() }, 300)
     }
+
+    companion object {
+        /** Both pages' see-through tint over the drawer's veil (the blurred desktop): the DD menu's glass. */
+        val PAGE_TINT get() = (P_BG and 0x00FFFFFF) or (0x80 shl 24)
+        /** The pager's height at the bottom; each page keeps that much room. */
+        const val INDICATOR_DP = 26
+    }
 }
+
+/** The flavour's background (Party's near-black or Sober's graphite), for tints. */
+private val P_BG get() = io.deskdroid.app.ui.Party.BG

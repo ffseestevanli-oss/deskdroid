@@ -941,6 +941,47 @@ EXPORT ssize_t readlinkat(int dirfd, const char *path, char *buf, size_t size) {
     return syscall(SYS_readlinkat, dirfd, path, buf, size);
 }
 
+/* What _FORTIFY_SOURCE builds call for readlink. */
+EXPORT ssize_t __readlink_chk(const char *path, char *buf, size_t size, size_t buflen) {
+    (void)buflen;
+    return readlink(path, buf, size);
+}
+EXPORT ssize_t __readlinkat_chk(int dirfd, const char *path, char *buf, size_t size, size_t buflen) {
+    (void)buflen;
+    return readlinkat(dirfd, path, buf, size);
+}
+
+/* The path to hand the C library for `path`: the program's own for
+ * /proc/self/exe. The C library's realpath and fopen follow the link in the
+ * kernel, past the readlink above, and reach the loader: a program that
+ * reads itself (PyInstaller's one-file programs such as yt-dlp unpack an
+ * archive appended to their own file; self-extractors do the same) would
+ * read the loader instead. */
+static const char *own(const char *path) { return is_own_exe(path) ? exe_path : path; }
+
+EXPORT char *realpath(const char *path, char *out) {
+    static char *(*real)(const char *, char *);
+    if (!real) real = (char *(*)(const char *, char *))dlsym(RTLD_NEXT, "realpath");
+    return real(own(path), out);
+}
+EXPORT char *__realpath_chk(const char *path, char *out, size_t outlen) {
+    (void)outlen;
+    return realpath(path, out);
+}
+EXPORT char *canonicalize_file_name(const char *path) { return realpath(path, NULL); }
+EXPORT FILE *fopen(const char *path, const char *mode) {
+    static FILE *(*real)(const char *, const char *);
+    if (!real) real = (FILE *(*)(const char *, const char *))dlsym(RTLD_NEXT, "fopen");
+    return real(own(path), mode);
+}
+#ifdef __GLIBC__
+EXPORT FILE *fopen64(const char *path, const char *mode) {
+    static FILE *(*real)(const char *, const char *);
+    if (!real) real = (FILE *(*)(const char *, const char *))dlsym(RTLD_NEXT, "fopen64");
+    return real(own(path), mode);
+}
+#endif
+
 /* ---- execute bits ---- */
 
 /*
@@ -1062,22 +1103,26 @@ static int memfd_reopen(int dirfd, const char *path, int flags) {
 
 EXPORT int open(const char *path, int flags, ...) {
     OPEN_MODE(flags); REAL_OPEN(real_open_, "open");
+    path = own(path);
     int r = real_open_ ? real_open_(path, flags, mode) : (int)syscall(SYS_openat, AT_FDCWD, path, flags, mode);
     return r >= 0 ? r : memfd_reopen(AT_FDCWD, path, flags);
 }
 EXPORT int openat(int dirfd, const char *path, int flags, ...) {
     OPEN_MODE(flags); REAL_OPEN(real_openat_, "openat");
+    if (dirfd == AT_FDCWD || path[0] == '/') path = own(path);
     int r = real_openat_ ? real_openat_(dirfd, path, flags, mode) : (int)syscall(SYS_openat, dirfd, path, flags, mode);
     return r >= 0 ? r : memfd_reopen(dirfd, path, flags);
 }
 #ifdef __GLIBC__
 EXPORT int open64(const char *path, int flags, ...) {
     OPEN_MODE(flags); REAL_OPEN(real_open64_, "open64");
+    path = own(path);
     int r = real_open64_ ? real_open64_(path, flags, mode) : (int)syscall(SYS_openat, AT_FDCWD, path, flags | O_LARGEFILE, mode);
     return r >= 0 ? r : memfd_reopen(AT_FDCWD, path, flags);
 }
 EXPORT int openat64(int dirfd, const char *path, int flags, ...) {
     OPEN_MODE(flags); REAL_OPEN(real_openat64_, "openat64");
+    if (dirfd == AT_FDCWD || path[0] == '/') path = own(path);
     int r = real_openat64_ ? real_openat64_(dirfd, path, flags, mode) : (int)syscall(SYS_openat, dirfd, path, flags | O_LARGEFILE, mode);
     return r >= 0 ? r : memfd_reopen(dirfd, path, flags);
 }

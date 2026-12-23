@@ -51,6 +51,10 @@
  *                finger is gone) and FRAME after each set of changes, like
  *                wl_touch. The desktop hands them on as real touch events, so
  *                its apps scroll, flick and pinch with the fingers themselves
+ *     RELATIVE   desktops: the mouse moved by dx, dy screen pixels, with these
+ *                buttons held (the game controls' look area). Unlike POINTER
+ *                it reaches apps as relative motion too, so a game that locks
+ *                the pointer (first-person mouse look) turns its camera
  *     SCROLL     scroll by dx, dy pixels (two-finger drag), at the last POINTER
  *                position; with wheel set, dx, dy are mouse-wheel steps in
  *                120ths of a click instead (a wheel: apps scroll by lines)
@@ -84,8 +88,21 @@
 #define NDESK_PROTOCOL_H
 
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
-#define NDESK_SOCKET "deskdroid-nativedesk" /* abstract: leading NUL */
+/*
+ * The socket's name, in the abstract namespace (leading NUL), which every app
+ * shares: DESKDROID_NDESK_SOCKET when set, so DeskDroid Debug's compositor and
+ * KWin (io.deskdroid.dbg) don't meet mainline's while both run.
+ */
+#define NDESK_SOCKET_DEFAULT "deskdroid-nativedesk"
+static inline const char *ndesk_socket_name(void)
+{
+    const char *s = getenv("DESKDROID_NDESK_SOCKET");
+    return s && *s && strlen(s) < 64 ? s : NDESK_SOCKET_DEFAULT;
+}
+#define NDESK_SOCKET ndesk_socket_name()
 #define NDESK_VERSION 1
 #define NDESK_MAX_BUFFERS 4
 #define NDESK_TITLE_MAX 64
@@ -97,6 +114,7 @@ enum ndesk_op {
     NDESK_IME,
     NDESK_CLIP,
     NDESK_PLAYING,
+    NDESK_TOUCHED, /* what a finger landed on: a window or panel (1) or the bare desktop (0), for the app drawer's swipe */
     NDESK_CONFIGURE = 100,
     NDESK_RELEASE,
     NDESK_FRAME,
@@ -109,6 +127,7 @@ enum ndesk_op {
     NDESK_TEXT,
     NDESK_CLIPBOARD,
     NDESK_TOUCH,
+    NDESK_RELATIVE,
 };
 
 enum ndesk_touch {
@@ -139,6 +158,24 @@ enum ndesk_action {
     NDESK_ACTION_BACK = 4, /* the phone's Back: leave Plasma's edit mode, else Escape */
     NDESK_ACTION_LAUNCHER = 5, /* a gesture: Plasma's start menu */
     NDESK_ACTION_OVERVIEW = 6, /* a gesture: KWin's Overview */
+    NDESK_ACTION_LEAVE_EDIT = 7, /* the app drawer opened: leave Plasma's edit mode, if it's on (nothing else) */
+    /* Gestures on the focused window, through KWin's shortcuts: */
+    NDESK_ACTION_WINDOW_MAXIMIZE = 8,    /* maximize, or restore */
+    NDESK_ACTION_WINDOW_MINIMIZE = 9,    /* the front window (the active one, else the topmost), into its taskbar entry */
+    NDESK_ACTION_WINDOW_TILE_LEFT = 10,  /* Quick Tile to a half */
+    NDESK_ACTION_WINDOW_TILE_RIGHT = 11,
+    NDESK_ACTION_WINDOW_TILE_TOP = 12,
+    NDESK_ACTION_WINDOW_TILE_BOTTOM = 13,
+    NDESK_ACTION_WINDOW_FULLSCREEN = 14,
+    NDESK_ACTION_WINDOW_CLOSE = 15,      /* the front window, as minimize picks it */
+    /* The phone asleep (SleepMode) and awake again: KWin tells every window it
+     * is suspended, as it does for a minimized one, without moving it. */
+    NDESK_ACTION_SLEEP = 16,
+    NDESK_ACTION_WAKE = 17,
+    /* A gesture: every window on the screen minimized into its taskbar entry
+     * (KWin's Squash effect, unlike Show Desktop's slide off screen); with
+     * none left to minimize, the ones it minimized come back. */
+    NDESK_ACTION_MINIMIZE_ALL = 18,
 };
 
 enum ndesk_text {
@@ -172,6 +209,7 @@ struct ndesk_msg {
         struct { uint32_t show, purpose, hints; } ime;
         struct { uint32_t kind; } clip;
         struct { uint32_t state; } playing;
+        struct { uint32_t on_window; } touched;
         struct { uint32_t window, width, height; } configure;
         struct { uint32_t id; } release;
         struct { uint64_t time_ns; } frame;
@@ -179,8 +217,12 @@ struct ndesk_msg {
         struct { int32_t keycode, unicode; uint32_t down; } key;
         struct { float dx, dy; uint32_t wheel; } scroll;
         struct { uint32_t kind; int32_t id; float x, y; } touch;
+        struct { float dx, dy; uint32_t buttons; } relative;
         struct { float scale; } scale;
-        struct { float left, top, right, bottom, keyboard; } safe;
+        /* left, right: the cutout and rounded corners (panels dodge them sideways);
+         * top, bottom, bar_left, bar_right: Android's bars, kept on screen over the
+         * desktop ("Show Android bars"), which panels and windows keep out from under. */
+        struct { float left, top, right, bottom, keyboard, bar_left, bar_right; } safe;
         struct { uint32_t action; } action;
         struct { uint8_t kind, more; uint16_t len; int32_t a, b; char text[NDESK_TEXT_CHUNK]; } text;
     };

@@ -47,8 +47,8 @@ Ubuntu). `release` in `apps.json` names the current one, and each app's
 into `~/.local/share`), `app.json` (id, name, summary, version) and
 `icon.png`. `native/nativedesk/build.sh` zips each one with an `open.txt`, so
 Software's Open button opens Global Theme instead of running a program.
-`themes/dd-party/` is the flat DD Party, made by `theme/dd-party/gen/native.sh`
-(DeskDroid's default is DD Party Glass, in the APK).
+None ship now: `themes/dd-party/`, the flat DD Party, was dropped in DD Party
+1.5 (DeskDroid's look is DD Party Glass, in the APK).
 
 ## Ready-made packages
 

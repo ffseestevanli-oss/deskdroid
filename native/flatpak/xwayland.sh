@@ -29,7 +29,18 @@ export DDFLATPAK_RUNTIME="$CLI/usr" DDFLATPAK_APP="$CLI/nothing" DDFLATPAK_TMP="
   DDFLATPAK_LIBPATH="$F/glibc/lib:$CLI/usr/lib/$TRIPLE:$CLI/usr/lib" \
   DDMASK_SHM="$XT/ddmask-shm" PATH="/system/bin:$PATH"
 # Drawing on the CPU: no GL for its glamor here (no libEGL in flatpak-cli).
+# -shm: Debian's Xwayland ignores XWAYLAND_NO_GLAMOR and aborts in libepoxy
+# looking for libEGL.so.1 (KWin's "Xwayland process crashed").
 export XWAYLAND_NO_GLAMOR=1
+# GLX still: Mesa's software driver (mesa-swrast/, no LLVM) describes the
+# GL visuals; clients draw with their own Mesa and send the pixels. Steam
+# stops without it ("glXChooseVisual failed").
+export LIBGL_DRIVERS_PATH="$CLI/usr/lib/$TRIPLE/dri"
 unset DDFLATPAK_LOADER DDMASK_GLIBC_LD_AUDIT
+# Started without ddmask, through glibc's loader ourselves (as adpk-run.sh).
+G="${DESKDROID_GLIBC_RUN:-}"
+if [ -z "$G" ]; then
+  case ":${LD_PRELOAD:-}:" in *libddmask.so*) ;; *) G="$L/libdd_ld-glibc.so" ;; esac
+fi
 # shellcheck disable=SC2086
-exec ${DESKDROID_GLIBC_RUN:-} "$XW" "$@"
+exec $G "$XW" "$@" -shm

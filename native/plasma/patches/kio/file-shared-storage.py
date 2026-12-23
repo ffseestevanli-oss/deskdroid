@@ -19,12 +19,7 @@ on its own (see the second part, at the end).
 """
 import sys
 
-p = sys.argv[1] + "/src/kioworkers/file/file_unix.cpp"
-t = open(p).read()
-
-anchor = "WorkerResult FileProtocol::copy(const QUrl &srcUrl, const QUrl &destUrl, int _mode, JobFlags _flags)\n"
-assert t.count(anchor) == 1, "copy()"
-t = t.replace(anchor, r'''// DeskDroid: see native/plasma/patches/kio/file-shared-storage.py.
+HELPERS = r"""// DeskDroid: see native/plasma/patches/kio/file-shared-storage.py.
 static bool deskdroidOnSharedStorage(const QByteArray &path)
 {
     return path.startsWith("/storage/") || path.startsWith("/sdcard/");
@@ -34,10 +29,10 @@ static bool deskdroidOnSharedStorage(const QByteArray &path)
 // EPERM, for about 1.5 s on shared storage (once elsewhere). Returns op()'s
 // last result, with errno as op() left it.
 template<typename Op>
-static int deskdroidRetryRefused(const char *what, const QByteArray &path, Op op)
+static int deskdroidRetryRefused(const char *what, const QByteArray &path, bool shared, Op op)
 {
     int r = op();
-    if (r != -1 || !deskdroidOnSharedStorage(path)) {
+    if (r != -1 || !shared) {
         return r;
     }
     int err = errno;
@@ -57,34 +52,66 @@ static int deskdroidRetryRefused(const char *what, const QByteArray &path, Op op
     return r;
 }
 
-''' + anchor, 1)
+"""
 
-# New file in copy(): retry a refused open before giving up.
-old = "    QFile destFile(dest);\n    if (!destFile.open(QIODevice::Truncate | QIODevice::WriteOnly)) {\n"
+def add_helpers(t, anchor):
+    assert t.count(anchor) >= 1, anchor
+    i = t.index(anchor)
+    t = t[:i] + HELPERS + t[i:]
+    for inc in ("#include <QThread>\n", "#include <cstring>\n"):
+        if inc not in t:
+            first = t.index("#include ")
+            t = t[:first] + inc + t[first:]
+    return t
+
+# KF 6.32: copy() is in file_unix_copy.cpp and opens the new file with openat()
+# relative to a folder; a folder on Android's FUSE shared storage counts.
+p = sys.argv[1] + "/src/kioworkers/file/file_unix_copy.cpp"
+t = open(p).read()
+t = add_helpers(t, "PreserveFn makePreserveFn(")
+old = "    int destFd = ::openat(destDirFd, outName.constData(), oflags, createMode);\n"
 assert t.count(old) == 1, "copy dest open"
-t = t.replace(old, """    QFile destFile(dest);
-    if (deskdroidRetryRefused("making", _dest, [&] {
-            return destFile.open(QIODevice::Truncate | QIODevice::WriteOnly) ? 0 : -1;
-        }) == -1) {
+t = t.replace(old, """    bool deskdroidShared = destDirFd == AT_FDCWD ? deskdroidOnSharedStorage(outName) : false;
+    if (destDirFd != AT_FDCWD) {
+        struct statfs deskdroidFs;
+        deskdroidShared = fstatfs(destDirFd, &deskdroidFs) == 0 && deskdroidFs.f_type == 0x65735546; // FUSE
+    }
+    int destFd = deskdroidRetryRefused("making", outName, deskdroidShared, [&] {
+        return ::openat(destDirFd, outName.constData(), oflags, createMode);
+    });
 """)
+if "#include <sys/vfs.h>\n" not in t:
+    t = t.replace("#include <sys/stat.h>\n", "#include <sys/stat.h>\n#include <sys/vfs.h>\n", 1)
+assert "#include <sys/vfs.h>" in t
+open(p, "w").write(t)
 
 # rename(): retry, then let the copy job copy and delete instead.
-old = """    if (::rename(_src.data(), _dest.data()) == -1) {
-        auto result = execWithElevatedPrivilege(RENAME, {_src, _dest}, errno);"""
-assert t.count(old) == 1, "rename"
-t = t.replace(old, """    if (deskdroidRetryRefused("moving to", _dest, [&] {
-            return ::rename(_src.data(), _dest.data());
-        }) == -1) {
-        if ((errno == EACCES || errno == EPERM) && (deskdroidOnSharedStorage(_src) || deskdroidOnSharedStorage(_dest))) {
-            qCWarning(KIO_FILE) << "deskdroid: moving" << _src << "by copying it and deleting the original";
-            return WorkerResult::fail(KIO::ERR_UNSUPPORTED_ACTION, QStringLiteral("rename"));
+p = sys.argv[1] + "/src/kioworkers/file/file_unix.cpp"
+t = open(p).read()
+t = add_helpers(t, "WorkerResult FileProtocol::rename(")
+old = """    if (rename_errno == 0 || rename_errno == EINVAL || rename_errno == ENOSYS) {
+        if (::rename(_src.data(), _dest.data()) == 0) {
+            return WorkerResult::pass();
         }
-        auto result = execWithElevatedPrivilege(RENAME, {_src, _dest}, errno);""")
-
-for inc in ("#include <QThread>\n", "#include <cstring>\n"):
-    if inc not in t:
-        first = t.index("#include ")
-        t = t[:first] + inc + t[first:]
+        rename_errno = errno;
+    }
+"""
+assert t.count(old) == 1, "rename"
+t = t.replace(old, """    const bool deskdroidShared = deskdroidOnSharedStorage(_src) || deskdroidOnSharedStorage(_dest);
+    if (rename_errno == 0 || rename_errno == EINVAL || rename_errno == ENOSYS
+        || (deskdroidShared && (rename_errno == EACCES || rename_errno == EPERM))) {
+        if (deskdroidRetryRefused("moving to", _dest, deskdroidShared, [&] {
+                return ::rename(_src.data(), _dest.data());
+            }) == 0) {
+            return WorkerResult::pass();
+        }
+        rename_errno = errno;
+    }
+    if (deskdroidShared && (rename_errno == EACCES || rename_errno == EPERM)) {
+        qCWarning(KIO_FILE) << "deskdroid: moving" << _src << "by copying it and deleting the original";
+        return WorkerResult::fail(KIO::ERR_UNSUPPORTED_ACTION, QStringLiteral("rename"));
+    }
+""")
 open(p, "w").write(t)
 
 # Dolphin checks writability itself before it asks the worker: the drop
@@ -113,10 +140,10 @@ open(src, "w").write(t)
 
 src = sys.argv[1] + "/src/core/copyjob.cpp"
 t = open(src).read()
-old = "            const bool isWritable = (permissions != -1) && (permissions & S_IWUSR);\n"
+old = "                const bool isWritable = (permissions & S_IWUSR);\n"
 assert t.count(old) == 1, "copyjob writable"
-t = t.replace(old, """            const bool isWritable = ((permissions != -1) && (permissions & S_IWUSR))
-                || (m_dest.isLocalFile() && m_dest.toLocalFile().startsWith(QLatin1String("/storage/emulated/"))); // DeskDroid
+t = t.replace(old, """                const bool isWritable = (permissions & S_IWUSR)
+                    || (m_dest.isLocalFile() && m_dest.toLocalFile().startsWith(QLatin1String("/storage/emulated/"))); // DeskDroid
 """)
 open(src, "w").write(t)
 
@@ -131,6 +158,11 @@ src = sys.argv[1] + "/src/kioworkers/file/file_unix.cpp"
 t = open(src).read()
 old = """    QT_DIRENT *ep;
     while ((ep = QT_READDIR(dp)) != nullptr) {
+        if (wasKilled()) {
+            closedir(dp);
+            return WorkerResult::pass();
+        }
+
         entry.clear();
 
         const QString filename = QFile::decodeName(ep->d_name);
@@ -139,6 +171,11 @@ assert t.count(old) == 1, "listDir loop"
 t = t.replace(old, """    QT_DIRENT *ep;
     bool deskdroidSawDot = false;
     while ((ep = QT_READDIR(dp)) != nullptr) {
+        if (wasKilled()) {
+            closedir(dp);
+            return WorkerResult::pass();
+        }
+
         entry.clear();
 
         const QString filename = QFile::decodeName(ep->d_name);
@@ -159,7 +196,7 @@ t = t[:j] + """    closedir(dp);
     // DeskDroid: see native/plasma/patches/kio/file-shared-storage.py.
     if (!deskdroidSawDot) {
         entry.clear();
-        if (createUDSEntry(QStringLiteral("."), _path, entry, details | KIO::StatBasic | KIO::StatUser | KIO::StatTime, path)) {
+        if (createUDSEntry(QStringLiteral("."), AT_FDCWD, _path, _path, entry, details | KIO::StatBasic | KIO::StatUser | KIO::StatTime, path)) {
             listEntry(entry);
         }
     }

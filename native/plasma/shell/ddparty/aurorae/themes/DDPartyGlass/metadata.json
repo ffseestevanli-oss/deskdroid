@@ -9,7 +9,7 @@
     "Id": "DDPartyGlass",
     "License": "GPL-2.0-or-later",
     "Name": "DD Party Glass",
-    "Version": "1.0"
+    "Version": "1.5.9"
   },
   "X-Plasma-API": "declarativeappletscript"
 }

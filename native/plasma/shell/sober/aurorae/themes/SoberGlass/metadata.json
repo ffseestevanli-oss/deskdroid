@@ -1,0 +1,15 @@
+{
+  "KPlugin": {
+    "Authors": [
+      {
+        "Name": "DeskDroid"
+      }
+    ],
+    "Description": "Chamfered, rainbow-lit title bars from DeskDroid",
+    "Id": "SoberGlass",
+    "License": "GPL-2.0-or-later",
+    "Name": "DeskDroid Sober",
+    "Version": "1.5.9"
+  },
+  "X-Plasma-API": "declarativeappletscript"
+}

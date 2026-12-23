@@ -1,0 +1,125 @@
+--- a/src/vrend/vrend_decode.c	2026-11-18 04:23:01.366358320 +0000
++++ b/src/vrend/vrend_decode.c	2026-11-18 04:23:01.837395568 +0000
+@@ -1693,6 +1693,7 @@
+ {
+    TRACE_FUNC();
+    struct vrend_decode_ctx *dctx = (struct vrend_decode_ctx *)ctx;
++   vrend_current_cmd = transfer_mode == VIRGL_TRANSFER_TO_HOST ? "a transfer to the host" : "a transfer from the host";
+    int ret = vrend_renderer_transfer_iov(dctx->grctx, res->res_id, info,
+                                          transfer_mode);
+    return vrend_check_no_error(dctx->grctx) || ret ? ret : EINVAL;
+@@ -2095,6 +2096,7 @@
+ 
+       TRACE_SCOPE_SLOW(vrend_get_comand_name(cmd));
+ 
++      vrend_current_cmd = vrend_get_comand_name(cmd);
+       ret = decode_table[cmd](gdctx->grctx, buf, len);
+       if (!vrend_check_no_error(gdctx->grctx) && !ret)
+          ret = EINVAL;
+--- a/src/vrend/vrend_renderer.c	2026-11-18 04:23:01.367945502 +0000
++++ b/src/vrend/vrend_renderer.c	2026-11-18 04:23:01.836640595 +0000
+@@ -7479,7 +7479,7 @@
+       return;
+    }
+ 
+-   virgl_error("ERROR: %s\n", message);
++   virgl_warn("host GL says: %s\n", message);
+ }
+ 
+ static void vrend_pipe_resource_unref(struct pipe_resource *pres,
+@@ -7539,6 +7539,9 @@
+    return VIRGL_RESOURCE_FD_INVALID;
+ }
+ 
++/* The command being decoded, for the warning below (vrend_decode.c sets it). */
++const char *vrend_current_cmd = "";
++
+ bool vrend_check_no_error(struct vrend_context *ctx)
+ {
+    GLenum err;
+@@ -7551,7 +7554,8 @@
+ #ifdef CHECK_GL_ERRORS
+       vrend_report_context_error(ctx, VIRGL_ERROR_CTX_UNKNOWN, err);
+ #else
+-      virgl_warn("GL error reported (%d) for context %d\n", err, ctx->ctx_id);
++      virgl_warn("GL error 0x%x after %s, context %d \"%s\"\n", err,
++                 vrend_current_cmd, ctx->ctx_id, ctx->debug_name);
+ #endif
+       err = glGetError();
+    }
+@@ -7656,7 +7660,9 @@
+    gl_ver = epoxy_gl_version();
+ 
+    /* enable error output as early as possible */
+-   if (vrend_debug(NULL, dbg_khr) && epoxy_has_gl_extension("GL_KHR_debug")) {
++   /* Always: on a phone the driver's message is the only description of
++    * why it refused a call (the callback only passes errors on). */
++   if (epoxy_has_gl_extension("GL_KHR_debug")) {
+       glDebugMessageCallback(vrend_debug_cb, NULL);
+       glEnable(GL_DEBUG_OUTPUT);
+       glDisable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+@@ -7669,6 +7675,37 @@
+    vrend_state.gl_major_ver = gl_ver / 10;
+    vrend_state.gl_minor_ver = gl_ver % 10;
+ 
++   {
++      /* What the host driver offers, once per server: with it a refused call
++       * or a low guest GL version can be reproduced off the phone. */
++      static bool listed;
++      GLint n_ext = 0;
++      if (!listed) {
++         char line[900];
++         size_t used = 0;
++         listed = true;
++         glGetIntegerv(GL_NUM_EXTENSIONS, &n_ext);
++         virgl_info("host GL: %s | %s | %d extensions\n", (const char *)glGetString(GL_RENDERER),
++                    (const char *)glGetString(GL_VERSION), n_ext);
++         for (GLint e = 0; e < n_ext; e++) {
++            const char *name = (const char *)glGetStringi(GL_EXTENSIONS, e);
++            size_t len = name ? strlen(name) : 0;
++            if (!len || len > 200)
++               continue;
++            if (used + len + 2 > sizeof(line)) {
++               virgl_info("host GL extensions: %s\n", line);
++               used = 0;
++            }
++            memcpy(line + used, name, len);
++            line[used + len] = ' ';
++            line[used + len + 1] = 0;
++            used += len + 1;
++         }
++         if (used)
++            virgl_info("host GL extensions: %s\n", line);
++      }
++   }
++
+    if (gles) {
+       virgl_info("gl_version %d - es profile enabled\n", gl_ver);
+       vrend_state.use_gles = true;
+@@ -8914,6 +8951,16 @@
+    } else {
+       const enum virgl_formats format = gr->base.format;
+       ret = vrend_resource_alloc_texture(gr, format, image_oes);
++      {
++         GLenum alloc_err = glGetError();
++         if (alloc_err != GL_NO_ERROR)
++            virgl_warn("texture allocation failed (GL 0x%x): %s, target 0x%x, internal 0x%x, "
++                       "%ux%ux%u, array %u, levels %u, samples %u, bind 0x%x\n",
++                       alloc_err, util_format_name(format), gr->target,
++                       tex_conv_table[format].internalformat, gr->base.width0, gr->base.height0,
++                       gr->base.depth0, gr->base.array_size, gr->base.last_level + 1,
++                       gr->base.nr_samples, gr->base.bind);
++      }
+    }
+ 
+    if (ret) {
+--- a/src/vrend/vrend_renderer.h	2026-11-18 04:23:01.366427825 +0000
++++ b/src/vrend/vrend_renderer.h	2026-11-18 04:23:01.837723432 +0000
+@@ -200,6 +200,7 @@
+ #define VREND_USE_GBM_LAYOUT (1 << 7)
+ 
+ bool vrend_check_no_error(struct vrend_context *ctx);
++extern const char *vrend_current_cmd;
+ 
+ const struct virgl_resource_pipe_callbacks *
+ vrend_renderer_get_pipe_callbacks(void);

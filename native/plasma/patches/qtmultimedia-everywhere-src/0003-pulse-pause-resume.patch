@@ -1,28 +1,11 @@
-diff --git a/src/multimedia/pulseaudio/qpulseaudiosink.cpp b/src/multimedia/pulseaudio/qpulseaudiosink.cpp
-index f8790cf..19f5917 100644
---- a/src/multimedia/pulseaudio/qpulseaudiosink.cpp
-+++ b/src/multimedia/pulseaudio/qpulseaudiosink.cpp
-@@ -144,7 +144,14 @@ QAudio::State QPulseAudioSink::state() const
- 
- void QPulseAudioSink::streamUnderflowCallback()
- {
--    bool atEnd = m_audioSource && m_audioSource->atEnd();
-+    // DeskDroid: only a pulled source can be at its end. In push mode
-+    // m_audioSource is our own write-only device, whose atEnd() is always
-+    // true, so every underrun (a paused player writes nothing) drained the
-+    // stream, and each drain lets the server's read index run past what was
-+    // written. After a long pause the player's new sound landed behind it and
-+    // was dropped until writing caught up: Sasha played silence after a pause
-+    // until a seek or the next song made a new stream.
-+    bool atEnd = m_pullMode && m_audioSource && m_audioSource->atEnd();
-     if (atEnd && m_stateMachine.state() != QAudio::StoppedState) {
-         qCDebug(qLcPulseAudioOut) << "Draining stream at end of buffer";
-         exchangeDrainOperation(pa_stream_drain(m_stream.get(), outputStreamDrainComplete, this));
+DeskDroid: a paused player's audio sink is suspended (its PulseAudio stream
+corked), so the sound server can go idle.
+
 diff --git a/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegaudiorenderer.cpp b/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegaudiorenderer.cpp
-index 1140b9f..bc650b9 100644
+index f97974e..967f78d 100644
 --- a/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegaudiorenderer.cpp
 +++ b/src/plugins/multimedia/ffmpeg/playbackengine/qffmpegaudiorenderer.cpp
-@@ -217,6 +217,17 @@ std::chrono::milliseconds AudioRenderer::timerInterval() const
+@@ -240,6 +240,17 @@ AudioRenderer::TimePoint AudioRenderer::nextTimePoint() const
  void AudioRenderer::onPauseChanged()
  {
      m_firstFrameToSink = true;

@@ -7,7 +7,7 @@
   home app) and Lock Private Profile.
 - Apps sorted alphabetically (Android Apps too) by default.
 
-menus.py <share/plasma/plasmoids>"""
+menus.py <plasma-desktop source> (Plasma 6.6: the applets are compiled, so their source is patched)"""
 import pathlib
 import sys
 
@@ -33,19 +33,19 @@ def default(rel, entry, value):
     p.write_text(t[:b] + value + t[c:])
 
 
-ko = "org.kde.plasma.kickoff/contents/"
-default(ko + "config/main.xml", "alphaSort", "true")
-default(ko + "config/main.xml", "systemFavorites", "logout")
-default(ko + "config/main.xml", "primaryActions", "1")
+ko = "applets/kickoff/"
+default(ko + "main.xml", "alphaSort", "true")
+default(ko + "main.xml", "systemFavorites", "logout")
+default(ko + "main.xml", "primaryActions", "1")
 # The footer: the Session button alone, whatever the settings say, and no
 # overflow menu of other actions (Sleep, Restart, Shut Down...).
-edit(ko + "ui/LeaveButtons.qml",
+edit(ko + "LeaveButtons.qml",
      "const allActionsArePrimary = Plasmoid.configuration.primaryActions === 3;",
      "const allActionsArePrimary = true; // DeskDroid: Session only")
-edit(ko + "ui/LeaveButtons.qml",
+edit(ko + "LeaveButtons.qml",
      "return String(Plasmoid.configuration.systemFavorites).includes(favoriteId);",
      'return favoriteId === "logout"; // DeskDroid: Session only')
-edit(ko + "ui/LeaveButtons.qml",
+edit(ko + "LeaveButtons.qml",
      "        filterRowCallback: root.__layout.collapseActionButtons\n"
      "            ? null /*i.e. keep all rows*/\n"
      "            : (sourceRow, sourceParent) => !systemFavoritesContainsRow(sourceRow, sourceParent)\n",
@@ -53,14 +53,14 @@ edit(ko + "ui/LeaveButtons.qml",
      "            ? (sourceRow, sourceParent) => systemFavoritesContainsRow(sourceRow, sourceParent)\n"
      "            : (sourceRow, sourceParent) => false\n")
 
-ki = "org.kde.plasma.kicker/contents/"
-default(ki + "config/main.xml", "alphaSort", "true")
-default(ki + "config/main.xml", "favoriteSystemActions", "logout")
+ki = "applets/kicker/"
+default(ki + "main.xml", "alphaSort", "true")
+default(ki + "main.xml", "favoriteSystemActions", "logout")
 # No Power / Session folder; the Session entry stays in the sidebar.
-edit(ki + "ui/main.qml", "        showSeparators: !kicker.isDash\n",
-     "        showSeparators: !kicker.isDash\n        showPowerSession: false // DeskDroid\n")
+edit(ki + "main.qml", "        showRootSeparator: !kicker.isDash\n",
+     "        showRootSeparator: !kicker.isDash\n        showPowerSession: false // DeskDroid\n")
 # The sidebar's system actions: Session only, whatever the settings say.
-p = root / ki / "ui/main.qml"
+p = root / ki / "main.qml"
 s = p.read_text()
 old = "systemFavorites.favorites = Plasmoid.configuration.favoriteSystemActions;"
 if s.count(old) != 2:

@@ -19,11 +19,12 @@ OUT="$(mkdir -p "$1" && cd "$1" && pwd)"
 VERSION=1.2.5
 COMMIT=0784374d561435f7c787a555aeab8ede699ed298 # tag v1.2.5
 REPO=https://github.com/kraj/musl # mirror of git.musl-libc.org/git/musl
-PREFIX=/data/data/io.deskdroid.app/files/musl
+# DESKDROID_APP_ID: io.deskdroid.dbg for DeskDroid Debug (app/build.gradle.kts).
+PREFIX=/data/data/${DESKDROID_APP_ID:-io.deskdroid.app}/files/musl
 CROSS="${CROSS:-aarch64-linux-gnu-}"
 command -v "${CROSS}gcc" >/dev/null || { echo "musl: no ${CROSS}gcc, skipped" >&2; exit 0; }
 
-key="$(cat "$HERE/build.sh" "$HERE/patch.py" | sha256sum | cut -c1-16)"
+key="$( { cat "$HERE/build.sh" "$HERE/patch.py"; echo "$PREFIX"; } | sha256sum | cut -c1-16)"
 CACHE="${DESKDROID_MUSL_CACHE:-$HOME/.cache/deskdroid/musl}/$key"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -55,7 +56,7 @@ install -m 755 "$CACHE/lib/libc.so" "$OUT/libdd_ld-musl.so"
 "${CROSS}strip" --strip-unneeded "$OUT/libdd_ld-musl.so"
 
 # ddmask for musl programs (DDMASK_MUSL: Android's folders, musl's variables).
-"${MUSLCC[@]}" -O2 -Wall -Wextra -shared -fPIC -DDDMASK_MUSL -ffile-prefix-map="$HERE/..=." \
+"${MUSLCC[@]}" -O2 -Wall -Wextra -shared -fPIC -DDDMASK_MUSL -DDDMASK_GLIBC_PREFIX="\"${PREFIX%/musl}/glibc\"" -ffile-prefix-map="$HERE/..=." \
   "$HERE/../ddmask/ddmask.c" -Wl,-soname,libddmask_musl.so -Wl,--build-id=none -Wl,-z,noexecstack \
   -o "$OUT/libddmask_musl.so"
 "${CROSS}strip" --strip-unneeded "$OUT/libddmask_musl.so"

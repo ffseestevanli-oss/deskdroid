@@ -24,6 +24,9 @@
 #
 # Tests on a desktop machine set DESKDROID_FILES, DESKDROID_LIBS and
 # DESKDROID_GLIBC_RUN as for flatpak.sh.
+# Launch boost (PowerProfile.LaunchBoost): every core while the app starts.
+read -r cores 2>/dev/null < "${XDG_RUNTIME_DIR:-/nonexistent}/launch-cores" &&
+  [ -n "$cores" ] && /system/bin/taskset -p "$cores" $$ >/dev/null 2>&1
 # The ddmask module (native/ddmask/module.sh), when it's installed: its copy
 # of this script runs instead, and its builds of ddmask's libraries are used
 # (ddlib). DDMASK_MODULE is where it would be (NativeDesk.kt); api-1 says it
@@ -72,6 +75,12 @@ elif [ "$ARCH" = x86_64 ]; then
   for d in "$S"/runtime-mesa-*x86_64*; do [ -e "$d/app.txt" ] && MESAPKG="${d##*/}"; done
 else
   for d in "$S"/runtime-mesa-*; do case "$d" in *x86_64*) continue ;; esac; [ -e "$d/app.txt" ] && MESAPKG="${d##*/}"; done
+  # The Mesa the runtime is built for, when it's installed ([Extension
+  # org.freedesktop.Platform.GL] versions: KDE 6.10 and Freedesktop 25.08
+  # both take 25.08): a newer one needs newer libraries than the runtime has.
+  for v in $(sed -n '/^\[Extension org.freedesktop.Platform.GL\]/,/^\[/{s/^versions* *= *//p}' "$S/$RTPKG/program/metadata" 2>/dev/null | tr ';' ' '); do
+    [ -e "$S/runtime-mesa-$v/app.txt" ] && { MESAPKG="runtime-mesa-$v"; break; }
+  done
   [ -n "$MESAPKG" ] || MESAPKG=runtime-mesa-25.08
 fi
 D="${DDAPP_STATE:-$S/$SID}"
@@ -292,10 +301,19 @@ fi
 ud="${XDG_CONFIG_HOME:-${HOME:-$F}/.config}/user-dirs.dirs"
 if [ -f "$ud" ]; then
   dirs="$(sed -n 's/^XDG_[A-Z]*_DIR="\(\/[^"]*\)"$/\1/p' "$ud" 2>/dev/null)"
-  bad="$(printf '%s\n' "$dirs" | DDFLATPAK_MOUNTS="$mounts" $G "$RT/bin/sh" -c \
+  # Asked here first, with Android's shell (no program to start): only the
+  # folders it can't open are asked again as the app sees them, through the
+  # runtime's shell, which costs a whole Linux program start at each launch.
+  # DESKDROID_USER_DIRS_CHECK=full asks about every folder that way, as before.
+  if [ "${DESKDROID_USER_DIRS_CHECK:-}" != full ]; then
+    dirs="$(printf '%s\n' "$dirs" | while IFS= read -r d; do
+      [ -n "$d" ] || continue; (cd "$d" && [ -r . ]) >/dev/null 2>&1 || printf '%s\n' "$d"; done)"
+  fi
+  bad=""
+  [ -n "$dirs" ] && bad="$(printf '%s\n' "$dirs" | DDFLATPAK_MOUNTS="$mounts" $G "$RT/bin/sh" -c \
     'while IFS= read -r d; do [ -n "$d" ] || continue; (cd "$d" && [ -r . ]) >/dev/null 2>&1 || echo "$d"; done' 2>/dev/null)"
   # (Only the folders asked about: nothing else the loader might print.)
-  bad="$(printf '%s\n' "$bad" | grep -Fx -- "$dirs" 2>/dev/null)"
+  [ -n "$bad" ] && bad="$(printf '%s\n' "$bad" | grep -Fx -- "$dirs" 2>/dev/null)"
   if [ -n "$bad" ]; then
     mine="$F/flatpak-tmp/user-dirs.$SID.dirs"
     cp "$ud" "$mine.$$"
@@ -443,6 +461,19 @@ elif [ -S "$R/venus.sock" ] && [ -e "$L/libdd_vulkan_virtio.so" ]; then
 else
   gpu="software (llvmpipe)"
 fi
+# What the server draws with and the FPS overlay, from Display Settings
+# (the app's GpuBackend.kt writes gpu.env each time the server starts).
+if [ "$gpu" != "software (llvmpipe)" ] && [ -f "$R/gpu.env" ]; then
+  while IFS= read -r kv; do
+    case "$kv" in
+      GALLIUM_HUD=*) [ -n "${GALLIUM_HUD:-}" ] || export "$kv" ;;
+      DESKDROID_GPU_BACKEND=zink) gpu="GPU (DeskDroid HD (dd-hd): Zink on the phone's Vulkan driver)" ;;
+      # Venus's diagnostics (GpuBackend.writeClientEnv), only with its server.
+      VN_DEBUG=*|LIBGL_DEBUG=*|EGL_LOG_LEVEL=*|MESA_LOG_LEVEL=*) [ "${VTEST_SOCKET_NAME:-}" != "$R/venus.sock" ] || export "$kv" ;;
+      DESKDROID_GPU_BACKEND=venus) gpu="GPU (DeskDroid HD Venus, experimental: Vulkan on the phone's Vulkan driver)" ;;
+    esac
+  done < "$R/gpu.env"
+fi
 # Apps that only speak PipeWire (EasyEffects: xdg-run/pipewire-0 in their
 # permissions) abort without its socket; say why instead of vanishing.
 if grep -q 'xdg-run/pipewire-0' "$meta" 2>/dev/null && [ ! -S "${PIPEWIRE_RUNTIME_DIR:-$R}/pipewire-0" ]; then
@@ -513,6 +544,21 @@ kwin_x() {
     return 0
   done
   return 1
+}
+# KWin draws X11 windows at the size they ask for, in pixels, and tells
+# toolkits to scale themselves (Plasma's "Apply scaling themselves", KWin's
+# default): the scale it settles on is [Xwayland] Scale in kwinrc. A Plasma
+# session hands it to X11 apps through Xft.dpi (xrdb); here the toolkits get
+# it directly. Only X11-only apps: one that draws on Wayland would scale twice.
+x11_scale() {
+  xs="$(sed -n '/^\[Xwayland\]/,/^\[/{s/^Scale *= *//p}' "$XDG_CONFIG_HOME/kwinrc" 2>/dev/null | tail -n 1)"
+  case "$xs" in ''|1|1.0|*[!0-9.]*) return 0 ;; esac
+  # Qt (5 and 6) takes fractions; GTK only whole numbers, and the rest as text size.
+  export QT_SCALE_FACTOR="${QT_SCALE_FACTOR:-$xs}" QT_AUTO_SCREEN_SCALE_FACTOR=0
+  whole="${xs%%.*}"; [ "${whole:-0}" -ge 1 ] || whole=1
+  export GDK_SCALE="${GDK_SCALE:-$whole}"
+  export GDK_DPI_SCALE="${GDK_DPI_SCALE:-$(awk -v s="$xs" -v w="$whole" 'BEGIN { printf "%.3f", s / w }')}"
+  echo "$SID: X11 scale $xs (QT_SCALE_FACTOR $QT_SCALE_FACTOR, GDK_SCALE $GDK_SCALE)" >&2
 }
 start_x() {
   CLI="${DESKDROID_FLATPAK_CLI:-$F/flatpak-cli}"
@@ -591,8 +637,16 @@ case ";$xsockets;" in
     # Wine) has KWin's X server. Never the X server in a window of its own.
     *";wayland;"*) kwin_x "X11 too" || true ;;
     *";fallback-x11;"*) ;;
-    *) kwin_x || start_x ;;
+    *) if kwin_x; then x11_scale; else start_x; fi ;;
   esac ;;
+esac
+# Started from the desktop's menu, the app's folder is Android's / (which
+# apps can't read): Linux desktops start apps in the home folder, and KDE's
+# file dialog opens in the current folder ("The specified folder does not
+# exist or was not readable", VLC's File > Open). From a terminal, its folder.
+case "$(pwd 2>/dev/null)" in
+  ''|/) cd "${HOME:-$F}" 2>/dev/null || true ;;
+  *) [ -r . ] || cd "${HOME:-$F}" 2>/dev/null || true ;;
 esac
 export PATH=/app/bin:/usr/bin
 echo "$SID: starting $prog $* (${FPID:-?}, ${RTPKG:-${RT:-no runtime}}, $gpu)" >&2

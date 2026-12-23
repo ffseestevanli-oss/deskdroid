@@ -1,0 +1,12 @@
+{
+  "KPlugin": {
+    "Authors": [
+      {
+        "Name": "DeskDroid"
+      }
+    ],
+    "Id": "SoberGlass",
+    "License": "CC-BY-SA-4.0",
+    "Name": "DeskDroid Sober"
+  }
+}

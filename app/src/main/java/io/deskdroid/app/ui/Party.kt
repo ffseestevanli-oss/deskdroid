@@ -27,28 +27,52 @@ import android.widget.TextView
  * Chakra Petch body text. Plain views, no AndroidX.
  */
 object Party {
-    const val BG = 0xFF07070D.toInt()
-    const val SURFACE = 0xFF12121E.toInt()
-    const val SURFACE_DIM = 0xFF0D0D16.toInt()
-    const val CARD = 0xFF10101B.toInt()
-    const val CARD_ON = 0xFF1A0F22.toInt()
-    const val PANEL = 0xFF0C0C16.toInt()
-    const val BORDER = 0xFF2A2A3D.toInt()
-    const val BORDER_SOFT = 0xFF262638.toInt()
-    const val TEXT = 0xFFF2F2F7.toInt()
-    const val TEXT_SOFT = 0xFFC9C9DC.toInt()
-    const val MUTED = 0xFFA6A6C0.toInt()
-    const val DIM = 0xFF8A8AA6.toInt()
-    const val EMPTY = 0xFF1E1E2E.toInt()
+    /**
+     * DeskDroid Sober (Flavor.kt, picked on the welcome screen): the same
+     * shapes and fonts in Graphite's greys with one steel-blue accent, and a
+     * light-steel-to-accent gradient wherever Party draws the rainbow.
+     * Read at every use, so a screen built after a switch is in the new look.
+     */
+    val SOBER: Boolean get() = io.deskdroid.app.Flavor.sober
 
-    const val RED = 0xFFFF3B5C.toInt()
-    const val ORANGE = 0xFFFF9F1C.toInt()
-    const val YELLOW = 0xFFFFE14D.toInt()
-    const val GREEN = 0xFF3DFF8B.toInt()
-    const val CYAN = 0xFF2EC5FF.toInt()
-    const val PURPLE = 0xFF8B5CFF.toInt()
-    const val PINK = 0xFFFF4FD8.toInt()
-    val RAINBOW = intArrayOf(RED, ORANGE, YELLOW, GREEN, CYAN, PURPLE, PINK)
+    private fun pick(party: Long, sober: Long) = (if (SOBER) sober else party).toInt()
+
+    val BG: Int get() = pick(0xFF07070D, 0xFF141416)
+    val SURFACE: Int get() = pick(0xFF12121E, 0xFF232326)
+    val SURFACE_DIM: Int get() = pick(0xFF0D0D16, 0xFF1C1C1F)
+    val CARD: Int get() = pick(0xFF10101B, 0xFF1F1F22)
+    val CARD_ON: Int get() = pick(0xFF1A0F22, 0xFF2A3340)
+    val PANEL: Int get() = pick(0xFF0C0C16, 0xFF1A1A1D)
+    val BORDER: Int get() = pick(0xFF2A2A3D, 0xFF36363C)
+    val BORDER_SOFT: Int get() = pick(0xFF262638, 0xFF2E2E33)
+    val TEXT: Int get() = pick(0xFFF2F2F7, 0xFFE8E8EA)
+    val TEXT_SOFT: Int get() = pick(0xFFC9C9DC, 0xFFC8C8CD)
+    val MUTED: Int get() = pick(0xFFA6A6C0, 0xFF9A9AA2)
+    val DIM: Int get() = pick(0xFF8A8AA6, 0xFF8A8A92)
+    val EMPTY: Int get() = pick(0xFF1E1E2E, 0xFF2E2E33)
+
+    /** Sober's accent (Graphite's steel blue), its selection fill, and Party's magenta. */
+    const val STEEL = 0xFF8FA9C9.toInt()
+    const val STEEL_FILL = 0xFF3E5675.toInt()
+    const val MAGENTA = 0xFF990045.toInt()
+    /** The flavour's own accent: magenta-pink in Party, steel in Sober. */
+    val ACCENT: Int get() = pick(0xFFFF4D94, 0xFF8FA9C9)
+
+    // Party's colours. In Sober the status ones keep their meaning (Graphite's
+    // muted red, amber and green) and the others are the accent.
+    val RED: Int get() = pick(0xFFFF3B5C, 0xFFC76B6B)
+    val ORANGE: Int get() = pick(0xFFFF9F1C, 0xFFC2A46A)
+    val YELLOW: Int get() = pick(0xFFFFE14D, 0xFFC2A46A)
+    val GREEN: Int get() = pick(0xFF3DFF8B, 0xFF7FA77F)
+    val CYAN: Int get() = pick(0xFF2EC5FF, 0xFF8FA9C9)
+    val PURPLE: Int get() = pick(0xFF8B5CFF, 0xFF8FA9C9)
+    val PINK: Int get() = pick(0xFFFF4FD8, 0xFF8FA9C9)
+    private val PARTY_RAINBOW = intArrayOf(0xFFFF3B5C.toInt(), 0xFFFF9F1C.toInt(), 0xFFFFE14D.toInt(), 0xFF3DFF8B.toInt(),
+        0xFF2EC5FF.toInt(), 0xFF8B5CFF.toInt(), 0xFFFF4FD8.toInt())
+    private val STEEL_LINE = intArrayOf(0xFFB7C8DC.toInt(), 0xFFA6BBD3.toInt(), 0xFF97AFCB.toInt(), 0xFF8FA9C9.toInt(),
+        0xFF7F9BBE.toInt(), 0xFF6F8DB2.toInt(), 0xFF5F7EA3.toInt())
+    /** The rainbow in Party; in Sober the same seven stops from light steel to the accent. */
+    val RAINBOW: IntArray get() = if (SOBER) STEEL_LINE else PARTY_RAINBOW
 
     private var orbitron: Typeface? = null
     private val orbitronWeights = HashMap<Int, Typeface>()
@@ -273,9 +297,11 @@ class Ui(val c: Context) {
         textSize = 16f
         letterSpacing = 0.1f
         gravity = Gravity.CENTER
-        setTextColor(Party.BG)
+        // Sober: a solid steel button with white text, as Aero's default button.
+        setTextColor(if (Party.SOBER) 0xFFFFFFFF.toInt() else Party.BG)
         typeface = Party.orbitron(c)
-        background = ChamferDrawable(c.dp(16f), rainbowFill = true)
+        background = if (Party.SOBER) ChamferDrawable(c.dp(16f), fill = 0xFF4A6588.toInt(), stroke = Party.STEEL, strokeWidth = c.dp(1f))
+            else ChamferDrawable(c.dp(16f), rainbowFill = true)
         minimumHeight = c.dp(58)
         isClickable = true
         isFocusable = true

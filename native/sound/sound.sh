@@ -66,8 +66,12 @@ context.properties = {
     default.clock.rate = 48000
     default.clock.allowed-rates = [ 48000 ]
     default.clock.quantum = 1024
-    default.clock.min-quantum = 256
-    # Asleep the app forces 8192 (SleepMode: clock.force-quantum), ~6 cycles a second.
+    # Never under ~10 ms (PulseAudio players: ~21 ms, pulse.min.quantum): players
+    # asking for 5 ms (Qt Multimedia) woke the server, the player, effects and
+    # the bridge to Android ~190 times a second; at 21 ms it's ~47.
+    default.clock.min-quantum = 512
+    # Asleep or off screen the app forces 2048 (SleepMode: clock.force-quantum), ~23 cycles a
+    # second; no more, or players (Qt keeps 22-64 ms queued) run dry each cycle and skip.
     default.clock.max-quantum = 8192
     module.x11.bell = false
 }
@@ -92,7 +96,7 @@ context.modules = [
                audio.format = S16LE audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ]
                node.name = phone node.description = "Phone" } }
     { name = libpipewire-module-protocol-pulse
-      args = { server.address = [ "unix:$P/native" ] pulse.min.quantum = 256/48000 } }
+      args = { server.address = [ "unix:$P/native" ] pulse.min.quantum = 1024/48000 } }
 ]
 context.objects = [
     { factory = spa-node-factory args = { factory.name = support.node.driver node.name = Dummy-Driver

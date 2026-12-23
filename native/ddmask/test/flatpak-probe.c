@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 int main(int argc, char **argv) {
@@ -44,6 +45,15 @@ int main(int argc, char **argv) {
             int named = fd >= 0 && stat(t, &st) == 0 && strcmp(t, a + 5) && !strncmp(t, a + 5, strlen(a + 5) - 6);
             int gone = fd >= 0 && unlink(t) == 0 && stat(t, &st) != 0;
             printf("temp fd=%s named=%s removed=%s\n", fd >= 0 ? "yes" : "no", named ? "yes" : "no", gone ? "yes" : "no");
+            continue;
+        }
+        if (!strncmp(a, "copystat:", 9)) { /* copystat:<path>: what Python's shutil.copystat does to a file */
+            const char *q = a + 9;
+            char names[1024];
+            int lx = listxattr(q, names, sizeof names) >= 0, cm = chmod(q, 0644) == 0;
+            int ut = utimensat(AT_FDCWD, q, NULL, 0) == 0, tr = truncate(q, 4) == 0;
+            printf("copystat listxattr=%s chmod=%s utimensat=%s truncate=%s\n",
+                   lx ? "yes" : "no", cm ? "yes" : "no", ut ? "yes" : "no", tr ? "yes" : "no");
             continue;
         }
         if (a[0] != '/') { printf("%s fopen=no\n", a); continue; } /* a word, not a path */

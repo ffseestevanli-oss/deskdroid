@@ -6,6 +6,16 @@ import android.content.Context
 object Prefs {
     private fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    /**
+     * Debug Mode (DD Home › Settings): the DD menu shows Save log and the log
+     * collection tiles (DebugLogs). On by default while Steam and dd-hd are being debugged.
+     */
+    fun debugMode(c: Context) = prefs(c).getBoolean("debug_mode", true)
+    fun setDebugMode(c: Context, on: Boolean) = prefs(c).edit().putBoolean("debug_mode", on).apply()
+    /** The paths last pasted into More logs' dialog, one per line. */
+    fun debugPaths(c: Context) = prefs(c).getString("debug_paths", "")!!
+    fun setDebugPaths(c: Context, text: String) = prefs(c).edit().putString("debug_paths", text).apply()
+
     fun autoStart(c: Context) = prefs(c).getBoolean("auto_start", false)
     fun setAutoStart(c: Context, on: Boolean) = prefs(c).edit().putBoolean("auto_start", on).apply()
 
@@ -53,6 +63,24 @@ object Prefs {
     fun nativeScale(c: Context) = prefs(c).getFloat("native_scale", 0f)
     fun setNativeScale(c: Context, s: Float) = prefs(c).edit().putFloat("native_scale", s).apply()
 
+    /**
+     * The phone screen's forced aspect ratio (DD menu › Aspect ratio, System
+     * Settings › Display Settings): "native" fills the screen; "16:9" and the
+     * rest are the long side to the short, and the desktop is the biggest box
+     * of that shape in the middle of the screen, black around it. It follows
+     * the phone: 16:9 is 16 wide sideways and 9 wide upright. Not on a monitor.
+     */
+    fun aspectRatio(c: Context) = prefs(c).getString("aspect_ratio", "native")!!.takeIf { it in ASPECT_RATIOS } ?: "native"
+    fun setAspectRatio(c: Context, r: String) = prefs(c).edit().putString("aspect_ratio", r).apply()
+    val ASPECT_RATIOS = listOf("native", "1:1", "5:4", "4:3", "3:2", "16:10", "16:9", "18:9", "20:9", "21:9", "32:9")
+    /** An aspect ratio's long and short sides, or null for native (or one not in the list). */
+    fun aspectSides(r: String): Pair<Int, Int>? {
+        if (r == "native") return null
+        val (a, b) = r.split(':').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 && it[0] > 0 && it[1] > 0 } ?: return null
+        return maxOf(a, b) to minOf(a, b)
+    }
+    fun aspectLabel(r: String) = if (r == "native") "Native" else r
+
     /** The native desktop's scale on a monitor, apart from the phone's; back to 1 (100%) each time a monitor connects. */
     fun externalScale(c: Context) = prefs(c).getFloat("external_scale", 1f)
     fun setExternalScale(c: Context, s: Float) = prefs(c).edit().putFloat("external_scale", s).apply()
@@ -99,6 +127,16 @@ object Prefs {
     /** Two-finger scrolling as a mouse wheel (vertical, by lines; default) or a touchpad's (any direction, smooth). */
     /** A real mouse is captured: the desktop gets its movement, Android's cursor hides. */
     fun mouseCapture(c: Context) = prefs(c).getBoolean("mouse_capture", true)
+    /** The touchpad overlay in Touchpad mode (DD menu › Touchpad overlay, TouchpadOverlay.kt). */
+    fun touchpadOverlay(c: Context) = prefs(c).getBoolean("touchpad_overlay", true)
+    fun setTouchpadOverlay(c: Context, on: Boolean) = prefs(c).edit().putBoolean("touchpad_overlay", on).apply()
+    /** Ctrl, Alt and Super toggles above the touchpad overlay (DD menu › Touchpad modifier keys). */
+    fun touchpadMods(c: Context) = prefs(c).getBoolean("touchpad_mods", true)
+    fun setTouchpadMods(c: Context, on: Boolean) = prefs(c).edit().putBoolean("touchpad_mods", on).apply()
+    /** The touchpad overlay's opacity in percent (DD menu › Touchpad overlay › Opacity). */
+    fun touchpadOpacity(c: Context) = prefs(c).getInt("touchpad_opacity", 100)
+    fun setTouchpadOpacity(c: Context, p: Int) = prefs(c).edit().putInt("touchpad_opacity", p).apply()
+    val TOUCHPAD_OPACITIES = listOf(100, 75, 50, 25)
     fun setMouseCapture(c: Context, on: Boolean) = prefs(c).edit().putBoolean("mouse_capture", on).apply()
 
     /** While the desktop is on a monitor, Android's desktop mode and DeX are kept off it (MonitorGuard, the desktop helper). */

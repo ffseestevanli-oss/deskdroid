@@ -75,7 +75,7 @@ struct client {
 };
 
 struct input {
-    enum { IN_POINTER, IN_KEY, IN_SCROLL, IN_TEXT, IN_TOUCH } type;
+    enum { IN_POINTER, IN_KEY, IN_SCROLL, IN_TEXT, IN_TOUCH, IN_RELATIVE } type;
     float x, y;     /* pointer position, or scroll amount */
     int buttons;    /* or, scrolling: 1 for wheel steps */
     int keycode, unicode, down; /* IN_TOUCH: keycode the NDESK_TOUCH_* kind, unicode the finger */
@@ -104,7 +104,7 @@ static struct {
     uint32_t screen_w, screen_h; /* the surface size the last frame was drawn at */
     bool resized;                /* set by nativeResized: draw a frame to pick up the new size */
     float new_scale;             /* set by nativeSetScale: for the desktops, then 0 */
-    float safe[5];               /* nativeSetSafeArea: left, top, right, bottom, screen pixels; nativeSetKeyboard: the keyboard's height */
+    float safe[7];               /* nativeSetSafeArea: left, top, right, bottom, screen pixels; nativeSetKeyboard: the keyboard's height; then bar_left, bar_right */
     bool safe_changed;           /* send safe to the desktops */
     uint32_t action;             /* nativeAction: for the desktops, then 0 */
     bool sleeping;               /* nativeSetSleeping: the phone's screen is off, frames at 1 a second */
@@ -396,6 +396,15 @@ static void playing(uint32_t state)
     if (env && (*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 }
 
+/* What a finger landed on (TOUCHED), for NativeDesk.onTouched. */
+static void touched(uint32_t on_window)
+{
+    JNIEnv *env = java_env();
+    jmethodID id = env ? (*env)->GetStaticMethodID(env, C.cls, "onTouched", "(I)V") : NULL;
+    if (id) (*env)->CallStaticVoidMethod(env, C.cls, id, (jint)on_window);
+    if (env && (*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+}
+
 /* Reads one packet; returns false when the client is gone. */
 static bool read_client(int i)
 {
@@ -434,7 +443,7 @@ static bool read_client(int i)
         send_msg(cl, &r);
         if (cl->desktop) {
             pthread_mutex_lock(&C.lock);
-            struct ndesk_msg s = { .op = NDESK_SAFE, .safe = { C.safe[0], C.safe[1], C.safe[2], C.safe[3], C.safe[4] } };
+            struct ndesk_msg s = { .op = NDESK_SAFE, .safe = { C.safe[0], C.safe[1], C.safe[2], C.safe[3], C.safe[4], C.safe[5], C.safe[6] } };
             pthread_mutex_unlock(&C.lock);
             send_msg(cl, &s);
         }
@@ -519,6 +528,9 @@ static bool read_client(int i)
     case NDESK_PLAYING:
         if (cl->desktop) playing(m.playing.state);
         break;
+    case NDESK_TOUCHED:
+        if (cl->desktop) touched(m.touched.on_window);
+        break;
     default:
         if (fence >= 0) close(fence);
         return false;
@@ -596,6 +608,23 @@ static void handle_touch(const struct input *in)
 
 static void handle_input(const struct input *in)
 {
+    if (in->type == IN_RELATIVE) {
+        /* The game controls' mouse: a desktop takes it as relative motion. The
+         * position follows, so a SCROLL afterwards happens where the cursor is. */
+        if (C.screen_w) {
+            const float x = C.px + in->x, y = C.py + in->y, w = (float)C.screen_w - 1, h = (float)C.screen_h - 1;
+            C.px = x < 0 ? 0 : x > w ? w : x;
+            C.py = y < 0 ? 0 : y > h ? h : y;
+        }
+        C.buttons = in->buttons;
+        for (int i = 0; i < MAX_CLIENTS; i++) {
+            struct client *cl = C.clients[i];
+            if (!cl || !cl->desktop) continue;
+            struct ndesk_msg m = { .op = NDESK_RELATIVE, .relative = { in->x, in->y, (uint32_t)in->buttons } };
+            send_msg(cl, &m);
+        }
+        return;
+    }
     if (in->type == IN_TOUCH) {
         handle_touch(in);
         return;
@@ -934,7 +963,7 @@ static void *loop(void *unused)
         C.safe_changed = false;
         uint32_t action = C.action;
         C.action = 0;
-        struct ndesk_msg safe = { .op = NDESK_SAFE, .safe = { C.safe[0], C.safe[1], C.safe[2], C.safe[3], C.safe[4] } };
+        struct ndesk_msg safe = { .op = NDESK_SAFE, .safe = { C.safe[0], C.safe[1], C.safe[2], C.safe[3], C.safe[4], C.safe[5], C.safe[6] } };
         pthread_mutex_unlock(&C.lock);
         for (int i = 0; action && i < MAX_CLIENTS; i++) {
             struct client *cl = C.clients[i];
@@ -1104,7 +1133,12 @@ static void queue(struct input in)
         usleep(2000);
         pthread_mutex_lock(&C.lock);
     }
-    if (C.n_input < INPUT_QUEUE) C.input[C.n_input++] = in;
+    /* Mouse look: moves with the same buttons add up while the loop is busy. */
+    if (in.type == IN_RELATIVE && C.n_input > 0 && C.input[C.n_input - 1].type == IN_RELATIVE &&
+            C.input[C.n_input - 1].buttons == in.buttons) {
+        C.input[C.n_input - 1].x += in.x;
+        C.input[C.n_input - 1].y += in.y;
+    } else if (C.n_input < INPUT_QUEUE) C.input[C.n_input++] = in;
     else if (in.type == IN_POINTER) C.input[INPUT_QUEUE - 1] = in; /* keep the latest position */
     pthread_mutex_unlock(&C.lock);
     wake();
@@ -1115,6 +1149,14 @@ Java_io_deskdroid_app_NativeDesk_nativePointerRaw(JNIEnv *env, jclass cls, jfloa
 {
     (void)env; (void)cls;
     queue((struct input){ .type = IN_POINTER, .x = x, .y = y, .buttons = buttons });
+}
+
+/* The game controls' look area: the mouse moved by dx, dy screen pixels, with these buttons held. */
+JNIEXPORT void JNICALL
+Java_io_deskdroid_app_NativeDesk_nativeRelative(JNIEnv *env, jclass cls, jfloat dx, jfloat dy, jint buttons)
+{
+    (void)env; (void)cls;
+    queue((struct input){ .type = IN_RELATIVE, .x = dx, .y = dy, .buttons = buttons });
 }
 
 JNIEXPORT void JNICALL
@@ -1228,12 +1270,12 @@ Java_io_deskdroid_app_NativeDesk_nativeSetScale(JNIEnv *env, jclass cls, jfloat 
 }
 
 JNIEXPORT void JNICALL
-Java_io_deskdroid_app_NativeDesk_nativeSetSafeArea(JNIEnv *env, jclass cls, jfloat l, jfloat t, jfloat r, jfloat b)
+Java_io_deskdroid_app_NativeDesk_nativeSetSafeArea(JNIEnv *env, jclass cls, jfloat l, jfloat t, jfloat r, jfloat b, jfloat bl, jfloat br)
 {
     (void)env; (void)cls;
     pthread_mutex_lock(&C.lock);
-    if (C.safe[0] != l || C.safe[1] != t || C.safe[2] != r || C.safe[3] != b) {
-        C.safe[0] = l; C.safe[1] = t; C.safe[2] = r; C.safe[3] = b;
+    if (C.safe[0] != l || C.safe[1] != t || C.safe[2] != r || C.safe[3] != b || C.safe[5] != bl || C.safe[6] != br) {
+        C.safe[0] = l; C.safe[1] = t; C.safe[2] = r; C.safe[3] = b; C.safe[5] = bl; C.safe[6] = br;
         C.safe_changed = true;
     }
     pthread_mutex_unlock(&C.lock);

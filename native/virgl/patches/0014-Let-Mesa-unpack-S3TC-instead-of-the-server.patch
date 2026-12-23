@@ -1,0 +1,17 @@
+--- a/src/vrend/vrend_renderer.c	2026-11-18 01:51:57.381020069 +0000
++++ b/src/vrend/vrend_renderer.c	2026-11-18 01:51:57.531791838 +0000
+@@ -74,7 +74,13 @@
+ #endif
+ 
+ #include "gl4es-decompress.h"
+-const int dxtn_decompress = 1;
++/* Off: Mesa (26.x) unpacks S3TC itself when the host lacks it
++ * (allow_compressed_fallback), into textures the host can hold. Decoding
++ * here re-specified the texture level at the upload's size with
++ * glTexImage2D, which fails on immutable textures and on allocations made
++ * in a DXT format: GL_INVALID_ENUM in TRANSFER3D and the app's context
++ * killed (SuperTuxKart once it got GLES 3). */
++const int dxtn_decompress = 0;
+ static void CheckGlError( const char* pFunctionName )
+ {
+    GLint error = glGetError();

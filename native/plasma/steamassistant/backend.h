@@ -2,6 +2,7 @@
 // deskdroid-steam (app/src/main/assets/x86), which does the work.
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QProcess>
 #include <QString>
@@ -53,7 +54,8 @@ public:
     Q_INVOKABLE void keepWaiting();
     bool stalled() const { return m_stalled; }
 
-    Q_INVOKABLE void launchSteam(const QString &url = QString());
+    // false: started moments ago, so this click was ignored.
+    Q_INVOKABLE bool launchSteam(const QString &url = QString());
     Q_INVOKABLE void runX86(const QString &file);
     Q_INVOKABLE void runWindows(const QString &file);
     Q_INVOKABLE void wineTool(const QString &tool, const QString &prefix = QString());
@@ -86,6 +88,7 @@ private:
     void onLine(const QString &text);
     void detached(const QStringList &args);
     void setStalled(bool on);
+    void syncMenuEntry();
 
     QProcess *m_proc = nullptr;
     QByteArray m_pending;
@@ -97,4 +100,5 @@ private:
     QString m_lastLine;
     QTimer m_watchdog;
     bool m_stalled = false;
+    QElapsedTimer m_sinceLaunch;
 };

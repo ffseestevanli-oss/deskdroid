@@ -25,6 +25,7 @@
 
 class ViPER {
 public:
+    bool softwareLimiterEnabled = true;  // ViperDsp runs its own limiter instead
     ViPER();
 
     void process(float *buffer, uint32_t size);

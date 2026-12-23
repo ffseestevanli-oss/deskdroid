@@ -26,7 +26,7 @@ jobs:
       # glibc for ddmask (native/glibc): built with the cross compiler, kept in a
       # cache keyed on its sources, tested under qemu.
       - name: Install the glibc cross compiler
-        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-aarch64-linux-gnu g++-aarch64-linux-gnu bison gawk qemu-user
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-aarch64-linux-gnu g++-aarch64-linux-gnu bison flex gawk qemu-user python3-mako python3-yaml
       - uses: actions/cache@v4
         with:
           path: ~/.cache/deskdroid/glibc
@@ -45,6 +45,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Messages' service (messages/ddmsgd), packed as libddmsgd.so by app/build.gradle.kts.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: messages/ddmsgd/go.mod
+          cache-dependency-path: messages/ddmsgd/go.sum
       # The runner image ships the Android SDK; add the pinned NDK and platform.
       - name: Install the pinned NDK
         run: >
@@ -53,22 +58,22 @@ jobs:
           "platforms;android-36"
       # The Venus server (native/virgl) builds with meson.
       - name: Install meson and ninja
-        run: pipx install meson==1.12.1 && pipx install ninja
+        run: pipx install meson==1.12.1 && pipx install ninja && pipx install cmake==3.31.10
       # Native desktop test, stage 2 (docs/native-plasma.md): Qt's prebuilt
       # Android libraries for the Qt demo. Test-only; nothing else uses Qt.
       - uses: actions/cache@v4
         with:
           path: ~/Qt
-          key: qt-6.8.3-android-arm64
+          key: qt-6.12.1-android-arm64
       - name: Install Qt for Android
         run: |
-          if [ ! -d ~/Qt/6.8.3/android_arm64_v8a ]; then
+          if [ ! -d ~/Qt/6.12.1/android_arm64_v8a ]; then
             pipx install aqtinstall
-            aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O ~/Qt
-            aqt install-qt linux android 6.8.3 android_arm64_v8a -O ~/Qt
+            aqt install-qt linux desktop 6.12.1 linux_gcc_64 -O ~/Qt
+            aqt install-qt linux android 6.12.1 android_arm64_v8a -O ~/Qt
           fi
-          echo "DESKDROID_QT_ANDROID=$HOME/Qt/6.8.3/android_arm64_v8a" >> "$GITHUB_ENV"
-          echo "DESKDROID_QT_HOST=$HOME/Qt/6.8.3/gcc_64" >> "$GITHUB_ENV"
+          echo "DESKDROID_QT_ANDROID=$HOME/Qt/6.12.1/android_arm64_v8a" >> "$GITHUB_ENV"
+          echo "DESKDROID_QT_HOST=$HOME/Qt/6.12.1/gcc_64" >> "$GITHUB_ENV"
       # Stage 3: DeskDroid's own Qt with KWin, from the Native Plasma deps
       # workflow's cache (plasma.yml; same paths, or the cache doesn't match).
       # When it has KWin, the APK uses that Qt and bundles KWin.

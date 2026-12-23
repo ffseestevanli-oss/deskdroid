@@ -4,7 +4,8 @@
 cmake_minimum_required(VERSION 3.22)
 project(deskdroid-ahb LANGUAGES CXX)
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 REQUIRED COMPONENTS Core Gui OpenGL WaylandClient)
+# Qt 6.10+ wants the private modules asked for by name.
+find_package(Qt6 REQUIRED COMPONENTS Core Gui GuiPrivate OpenGL WaylandClient WaylandClientPrivate)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WaylandClient REQUIRED IMPORTED_TARGET wayland-client)
 

@@ -1,0 +1,16 @@
+{
+  "KPlugin": {
+    "Authors": [
+      {
+        "Name": "DeskDroid"
+      }
+    ],
+    "Category": "",
+    "Description": "Near-black, #3E5675 magenta and rainbow accents, chamfered corners",
+    "Id": "sober-glass",
+    "License": "GPL-2.0-or-later",
+    "Name": "DeskDroid Sober",
+    "Version": "1.5.9"
+  },
+  "X-Plasma-API": "5.0"
+}

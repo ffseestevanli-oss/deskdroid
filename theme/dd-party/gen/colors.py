@@ -11,12 +11,12 @@ def colorset(bg, alt, fg=TEXT, inactive=MUTED, active=MAGENTA_TEXT, focus=MAGENT
         "DecorationHover": hover,
         "ForegroundActive": active,
         "ForegroundInactive": inactive,
-        "ForegroundLink": CYAN,
-        "ForegroundNegative": RED,
-        "ForegroundNeutral": ORANGE,
+        "ForegroundLink": LINK,
+        "ForegroundNegative": NEGATIVE,
+        "ForegroundNeutral": NEUTRAL,
         "ForegroundNormal": fg,
-        "ForegroundPositive": GREEN,
-        "ForegroundVisited": PURPLE,
+        "ForegroundPositive": POSITIVE,
+        "ForegroundVisited": VISITED,
     }
 
 
@@ -48,6 +48,9 @@ def scheme():
 def konsole():
     normal = ["#12121E", RED, GREEN, YELLOW, CYAN, MAGENTA_TEXT, "#5EE7E0", SOFT]
     intense = ["#4A4A66", "#FF6B82", "#7DFFB0", "#FFEB85", "#7AD8FF", PINK, "#9CF5EF", TEXT]
+    if SOBER:  # Graphite's terminal colours: muted, one of each
+        normal = ["#2A2A2E", NEGATIVE, POSITIVE, NEUTRAL, MAGENTA_TEXT, VISITED, "#7FA7A7", SOFT]
+        intense = ["#5A5A62", "#D98585", "#9FC29F", "#D6BD88", "#A9BFD9", "#B7A6CC", "#A3C7C7", TEXT]
     faint = [mix(c, BG, 0.4) for c in normal]
     s = [f"[General]\nBlur=true\nColorRandomization=false\nDescription={NAME}\nOpacity={glass(0.95, 0.60)}\nWallpaper=\n"]
     s.append(f"[Background]\nColor={kde(BG)}\n")
@@ -67,7 +70,10 @@ if __name__ == "__main__":
     out = sys.argv[1]
     os.makedirs(f"{out}/color-schemes", exist_ok=True)
     os.makedirs(f"{out}/konsole", exist_ok=True)
-    if not GLASS:  # the glass variant shares the colour scheme
+    if SOBER:
+        open(f"{out}/color-schemes/SoberGlass.colors", "w").write(
+            scheme().replace("ColorScheme=DDParty\nName=DD Party", "ColorScheme=SoberGlass\nName=DeskDroid Sober"))
+    elif not GLASS:  # the glass variant shares the colour scheme
         open(f"{out}/color-schemes/DDParty.colors", "w").write(scheme())
     open(f"{out}/konsole/{CAMEL}.colorscheme", "w").write(konsole())
     open(f"{out}/konsole/{CAMEL}.profile", "w").write(

@@ -30,9 +30,7 @@ edit("shell/CMakeLists.txt", "ecm_install_configured_files(INPUT plasma-plasmash
 dv = ws / "shell/desktopview.cpp"
 t = dv.read_text()
 x11app = "qGuiApp->nativeInterface<QNativeInterface::QX11Application>()"
-if x11app not in t:
-    sys.exit("add-to-workspace: no QX11Application use in desktopview.cpp")
-dv.write_text(t.replace(x11app, "false"))
+dv.write_text(t.replace(x11app, "false"))  # (Plasma 6.8 has none left)
 # No kactivitymanagerd yet: plasmashell loads without it, as in its own tests.
 edit("shell/main.cpp", "    QApplication app(argc, argv);\n",
      "    QApplication app(argc, argv);\n"
@@ -90,13 +88,13 @@ edit("components/shellprivate/plasmaappletitemmodel.cpp",
 # starts in the home folder (on Android its last folder can be one the app
 # can't read).
 edit("components/shellprivate/widgetexplorer.cpp",
-     "void WidgetExplorer::openWidgetFile()\n{\n    QFileDialog *dialog = new QFileDialog;",
+     "void WidgetExplorer::openWidgetFile()\n{\n    auto *dialog = new QFileDialog;",
      "void WidgetExplorer::openWidgetFile()\n{\n"
      "    // DeskDroid: after the menu's click handler has returned.\n"
      "    QMetaObject::invokeMethod(this, &WidgetExplorer::openWidgetFileNow, Qt::QueuedConnection);\n"
      "}\n\n"
      "void WidgetExplorer::openWidgetFileNow()\n{\n"
-     "    QFileDialog *dialog = new QFileDialog;\n"
+     "    auto *dialog = new QFileDialog;\n"
      "    dialog->setDirectory(QDir::homePath());")
 edit("components/shellprivate/widgetexplorer.cpp",
      "    dialog->show();\n\n    Q_EMIT shouldClose();",
@@ -110,6 +108,22 @@ edit("components/shellprivate/widgetexplorer.cpp",
 
 # MPRIS for the task manager, without its KDED module (no kded here).
 edit("libkmpris/CMakeLists.txt", "add_subdirectory(kded)", "# add_subdirectory(kded)")
+
+# System Settings › Autostart: with no plasma-session here, plasmashell starts
+# the autostart entries once the desktop is drawn (autostart-deskdroid.cpp),
+# with plasma-session's own list (phases, StartAfter, conditions).
+(ws / "shell/deskdroid-autostart.cpp").write_text((here / "autostart-deskdroid.cpp").read_text())
+edit("shell/CMakeLists.txt", "target_sources(plasmashell PRIVATE ${plasma_shell_SRCS})",
+     "target_sources(plasmashell PRIVATE ${plasma_shell_SRCS}\n"
+     "    deskdroid-autostart.cpp # DeskDroid\n"
+     "    ${CMAKE_SOURCE_DIR}/startkde/plasma-session/autostart.cpp\n"
+     "    ${CMAKE_SOURCE_DIR}/startkde/plasmaautostart/plasmaautostart.cpp)\n"
+     "target_link_libraries(plasmashell PRIVATE KF6::KIOGui KF6::JobWidgets) # DeskDroid: autostart")
+edit("shell/shellcorona.cpp", '#include "shellcorona.h"\n',
+     '#include "shellcorona.h"\n\nvoid deskdroidAutostart(); // DeskDroid (deskdroid-autostart.cpp)\n')
+edit("shell/shellcorona.cpp", "    QDBusConnection::sessionBus().asyncCall(ksplashProgressMessage);\n",
+     "    QDBusConnection::sessionBus().asyncCall(ksplashProgressMessage);\n"
+     "    deskdroidAutostart(); // DeskDroid: System Settings › Autostart, once\n")
 
 entry = (here.parent / "kwin-nativedesk" / "qthost_entry.cpp").read_text()
 entry = entry.replace("KWin's main_wayland.cpp: on Android kwin_wayland", "plasmashell's main.cpp: on Android plasmashell")
@@ -174,13 +188,13 @@ edit(lg + "CMakeLists.txt", "install(TARGETS ksmserver-logout-greeter DESTINATIO
 edit(lg + "CMakeLists.txt", "kdbusaddons_generate_dbus_service_file(", "# kdbusaddons_generate_dbus_service_file(")
 sd = ws / lg / "shutdowndlg.cpp"
 t = sd.read_text()
+# Its X11 parts (Plasma 6.8 has dropped them).
 for inc in ("#include <netwm.h>\n", "#include <X11/Xatom.h>\n", "#include <X11/Xutil.h>\n", "#include <fixx11h.h>\n"):
-    if inc not in t:
-        sys.exit(f"add-to-workspace: no {inc.strip()} in shutdowndlg.cpp")
     t = t.replace(inc, "")
-a = t.index("    if (KWindowSystem::isPlatformX11()) {\n        constexpr auto role")
-b = t.index("NET::SkipSwitcher);\n    }\n", a) + len("NET::SkipSwitcher);\n    }\n")
-t = t[:a] + t[b:]
+if "    if (KWindowSystem::isPlatformX11()) {\n        constexpr auto role" in t:
+    a = t.index("    if (KWindowSystem::isPlatformX11()) {\n        constexpr auto role")
+    b = t.index("NET::SkipSwitcher);\n    }\n", a) + len("NET::SkipSwitcher);\n    }\n")
+    t = t[:a] + t[b:]
 # End Session: DeskDroid watches $HOME/open-requests and ends the desktop
 # for an end-session request.
 old = "void KSMShutdownDlg::slotLogout()\n{\n    m_session.requestLogout(SessionManagement::ConfirmationMode::Skip);\n"
@@ -226,41 +240,12 @@ t = t.replace("#include <QFile>\n", "#include <QDir>\n#include <QFile>\n", 1)
 sd.write_text(t)
 for word in ("X11/", "XChangeProperty", "fixx11h"):
     assert word not in t, word
-# KDE's logout screen is the Session screen: Restart Desktop, End Session
-# ("Log Out"; not as the home app, which can only restart), Lock Private
-# Profile while the Private Space is unlocked, Cancel.
-lo = "lookandfeel/org.kde.breeze/contents/logout/Logout.qml"
-edit(lo, 'text: root.showAllOptions ? i18nd("plasma_lookandfeel_org.kde.lookandfeel", "&Log Out")\n'
-         '                                          : i18nd("plasma_lookandfeel_org.kde.lookandfeel", "&Log Out Now")',
-     'text: "End Session" // DeskDroid')
-edit(lo, "                visible: canLogout && (sdtype === ShutdownType.ShutdownTypeNone || root.showAllOptions)\n",
-     "                visible: canLogout && !deskdroidHome // DeskDroid\n")
-edit(lo, "            LogoutButton {\n                id: logoutButton\n",
-     "            LogoutButton { // DeskDroid\n"
-     "                id: restartDesktopButton\n"
-     "                icon.name: \"system-reboot\"\n"
-     "                text: \"Restart Desktop\"\n"
-     "                onClicked: rebootRequested()\n"
-     "                focus: deskdroidHome\n"
-     "            }\n"
-     "            LogoutButton {\n                id: logoutButton\n")
-edit(lo, "            LogoutButton {\n                id: cancelButton\n",
-     "            LogoutButton { // DeskDroid: the Private Space's apps keep memory\n"
-     "                id: lockPrivateButton\n"
-     "                icon.name: \"object-locked\"\n"
-     "                text: \"Lock Private Profile\"\n"
-     "                onClicked: lockScreenRequested()\n"
-     "                visible: deskdroidPrivate\n"
-     "            }\n"
-     "            LogoutButton {\n                id: cancelButton\n")
-# No "Logging out in 30 seconds" countdown: the screen waits for a button.
-edit(lo, "        running: !showAllOptions\n", "        running: false // DeskDroid: no countdown\n")
-edit(lo, "            opacity: countDownTimer.running ? 1 : 0\n",
-     "            visible: false // DeskDroid: no countdown\n            opacity: countDownTimer.running ? 1 : 0\n")
+# (The Session screen's QML moved to plasma-desktop's shell package in
+# Plasma 6.8: patches/desktoppackage/shell-from-desktop.py edits it there.)
 # --logout: show the logout prompt at start (SessionManagement starts it).
 mn = lg + "main.cpp"
-edit(mn, "        parser.addOption(lnfOption);\n",
-     "        parser.addOption(lnfOption);\n"
+edit(mn, "        parser.addOption(testingOption);\n",
+     "        parser.addOption(testingOption);\n"
      "        parser.addOption(QCommandLineOption(u\"logout\"_s, u\"DeskDroid: show the logout prompt now\"_s));\n")
 edit(mn, "        windowed = parser.isSet(testingOption);\n",
      "        windowed = parser.isSet(testingOption);\n"

@@ -37,7 +37,7 @@ PartyPage {
                 Text {
                     text: backend.fexZip
                         ? "Installing from the FEX .zip " + backend.fexZip + ": no download for what's in it."
-                        : "FEX .zip: none chosen. With DeskDroid's FEX .zip (deskdroid-fex-….zip) on your phone, FEX-Emu installs from it instead of a download; the zip with the x86 system in it needs no download at all."
+                        : "FEX .zip: none chosen, and none needed: FEX-Emu comes with DeskDroid. A FEX .zip (deskdroid-fex-….zip) on your phone is only for trying another FEX build, or for installing the x86 system without a download when the zip has it."
                     font.family: Party.body; font.pixelSize: 15
                     color: Party.text
                     wrapMode: Text.WrapAnywhere

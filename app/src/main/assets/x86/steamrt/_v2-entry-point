@@ -1,0 +1,321 @@
+#!/bin/sh
+# DeskDroid's stand-in for the Steam Linux Runtime's _v2-entry-point
+# (steamrt64/pv-runtime/steam-runtime-steamrt/_v2-entry-point), which runs a
+# command inside pressure-vessel's bubblewrap container. Android can't make
+# that container ("pressure-vessel-wrap: E: opendir(/proc/self/root):
+# Permission denied"), so Steam's web helper (steamwebhelper.sh), which Steam
+# starts through it, never came up: "steamwebhelper is not responding".
+#
+# steam-x86.sh points STEAM_RUNTIME_STEAMRT at this folder, which
+# steamwebhelper.sh takes the entry point from. The command runs directly, in
+# the x86 system (Ubuntu 24.04, newer than the runtime), with the runtime's
+# libraries after the system's for anything the system lacks.
+#   _v2-entry-point [options] -- COMMAND [ARGS...]
+me=deskdroid-entry-point
+log() { printf '%s\n' "$me[$$]: $*" >&2 || :; }
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    --deploy|--log-to-file|--keep-logs|--suite|--use-timestamp|--verb) shift; [ "$#" -gt 0 ] && shift ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+[ "$#" -gt 0 ] || { log "no command to run"; exit 125; }
+
+# As the real one: Steam's old runtime (LD_LIBRARY_PATH, STEAM_RUNTIME) isn't
+# for programs of the new one.
+unset LD_LIBRARY_PATH STEAM_RUNTIME
+
+# The real runtime's files (a /usr tree), for libraries the system lacks.
+real="${DESKDROID_STEAMRT_REAL:-$HOME/.local/share/Steam/steamrt64/pv-runtime/steam-runtime-steamrt}"
+files=""
+for d in "$real"/*_platform_*/files "$real"/*/files; do
+  [ -d "$d/lib/x86_64-linux-gnu" ] && { files="$d"; break; }
+done
+path="/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/lib/i386-linux-gnu:/usr/lib/i386-linux-gnu"
+if [ -n "$files" ]; then
+  path="$path:$files/lib/x86_64-linux-gnu:$files/lib/i386-linux-gnu"
+else
+  log "no runtime files under $real: only the system's libraries"
+fi
+export LD_LIBRARY_PATH="$path"
+
+log "no container on Android: running $1 directly (runtime files: ${files:-none})"
+# What the program would miss, once per start, for DeskDroid's Save log.
+case "$1" in
+  */steamwebhelper_sniper_wrap.sh)
+    w="${1%/*}/steamwebhelper"
+    [ -f "$w" ] || w="${1%/*}/../steamrt64/steamwebhelper"
+    if [ -f "$w" ] && command -v ldd >/dev/null 2>&1; then
+      miss=$(LD_LIBRARY_PATH="${w%/*}:${1%/*}:$path" ldd "$w" 2>/dev/null | grep 'not found' | tr -s ' \t\n' ' ')
+      [ -n "$miss" ] && log "steamwebhelper would miss:$miss"
+    fi
+    # While Steam is being brought up (not with ~/.config/deskdroid-steam-quiet):
+    # Chromium's own log (Steam points it at logs/cef_log.txt), and what each
+    # of the helper's processes is doing shortly before Steam gives up on it
+    # (10 s): busy (ticks of processor time going up) or waiting.
+    if [ ! -e "$HOME/.config/deskdroid-steam-quiet" ]; then
+      # --log-severity is CEF's own switch; --v alone left the log as it was.
+      set -- "$@" --enable-logging --v=1 --log-severity=verbose
+      # DeskDroid's /tmp library notes where each thread is, 6 s in (fex/xtmp.c).
+      export DESKDROID_STEAM_STACKS=1
+      (
+        # Shell builtins only: starting a program for each process takes
+        # longer under FEX than the helper lives.
+        look() {
+          at=$1
+          # This helper and what it started: its children, and theirs.
+          mine=" $root "
+          for pass in 1 2 3; do
+            for p in /proc/[0-9]*; do
+              read -r st <"$p/stat" 2>/dev/null || continue
+              set -- ${st##*) }
+              case "$mine" in *" ${p#/proc/} "*) continue ;; esac
+              case "$mine" in *" $2 "*) mine="$mine${p#/proc/} " ;; esac
+            done
+          done
+          for pid in $mine; do
+            read -r st <"/proc/$pid/stat" 2>/dev/null || continue
+            set -- ${st##*) }
+            run="" n=0
+            for k in /proc/$pid/task/*; do
+              read -r ts <"$k/stat" 2>/dev/null || continue
+              n=$((n + 1))
+              ts=${ts##*) }
+              [ "${ts%% *}" = R ] && { read -r cm <"$k/comm" 2>/dev/null; run="$run $cm"; }
+            done
+            end=""
+            # A process that has ended (Z, until its parent collects it): how,
+            # as wait() would give it: a signal's number, or 256 times an exit code.
+            [ "$1" = Z ] && { eval "end=\${$#}"; end=", ended with status $end (signal $((end & 127)), exit code $((end >> 8)))"; }
+            log "after ${at}s: process $pid (parent $2) state $1, ticks ${12}+${13}, $n threads, running:${run:- none}$end"
+          done
+        }
+        root=$$
+        sleep 1; look 1; sleep 1; look 2; sleep 2; look 4; sleep 4; look 8
+      ) &
+    fi ;;
+  *)
+    # A game (anything but Steam's own web helper): the phone's GPU, when the
+    # desktop's GPU server is up. It is the server the desktop's Linux apps
+    # use ($XDG_RUNTIME_DIR/virgl.sock; with the dd-hd backend it draws desktop
+    # OpenGL through Zink on the phone's Vulkan driver), and a socket takes
+    # x86 programs as well as ARM ones: the x86 system's own Mesa has the
+    # driver for it (virpipe), 64- and 32-bit. Steam itself stays on the CPU
+    # (steam-x86.sh: llvmpipe), as before.
+    # Vulkan isn't there for x86 programs yet, so Proton turns Direct3D into
+    # OpenGL (wined3d) rather than Vulkan (DXVK).
+    # ~/.config/deskdroid-steam-software-gl keeps games on the CPU.
+    sock="${XDG_RUNTIME_DIR:-/nonexistent}/virgl.sock"
+    # [ -S ] alone missed the socket here: with the GPU server up and
+    # virgl.sock listed by ls as a socket ("srwx------"), games still got
+    # "no GPU server" and drew on the CPU. ls's own answer counts too.
+    is_sock() { [ -S "$1" ] && return 0; case "$(ls -ld "$1" 2>/dev/null)" in s*) return 0 ;; esac; return 1; }
+    if is_sock "$sock" && [ ! -e "$HOME/.config/deskdroid-steam-software-gl" ]; then
+      export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=virpipe VTEST_SOCKET_NAME="$sock"
+      export PROTON_USE_WINED3D="${PROTON_USE_WINED3D:-1}"
+      log "OpenGL on the phone's GPU (virpipe, $sock); Proton with wined3d=$PROTON_USE_WINED3D"
+    else
+      log "OpenGL on the CPU (llvmpipe): no GPU server at $sock, or deskdroid-steam-software-gl"
+      # Each check on its own, to see which one said no.
+      t_s=no; [ -S "$sock" ] && t_s=yes
+      t_e=no; [ -e "$sock" ] && t_e=yes
+      t_off=no; [ -e "$HOME/.config/deskdroid-steam-software-gl" ] && t_off=yes
+      log "checks: -S $t_s, -e $t_e, ls -ld: $(ls -ld "$sock" 2>&1 | head -n 1), software-gl file: $t_off (HOME=$HOME)"
+      # Why there's no socket (the GPU server not running, or another folder):
+      # what the runtime folder holds, for Save log.
+      log "runtime folder: XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-unset}: $(ls -la "${XDG_RUNTIME_DIR:-/nonexistent}" 2>&1 | grep -i 'virgl\|venus\|gpu\|No such' | tr '\n' ';')"
+      # On the CPU too, Direct3D goes to OpenGL (wined3d, on llvmpipe) rather
+      # than to Vulkan (DXVK on lavapipe): under FEX, DXVK on lavapipe got to
+      # "Found device: llvmpipe" and Garry's Mod had no window after a minute.
+      # PROTON_USE_WINED3D=0 in ~/.config/deskdroid-steam-env keeps DXVK.
+      export PROTON_USE_WINED3D="${PROTON_USE_WINED3D:-1}"
+    fi
+    game=1 ;;
+esac
+[ -n "${game:-}" ] || exec "$@"
+
+# A game: what it and Proton say goes where "Steam logs" (DeskDroid's
+# Settings) collects it, Steam's logs folder, as .txt: a game that ends in
+# its first seconds leaves nothing in Steam's own logs.
+#   deskdroid-game-<app id>.txt   the command, the OpenGL it gets, its output
+#   proton-<app id>.txt           Proton's own log (PROTON_LOG), the last 4 MB
+# Not with ~/.config/deskdroid-steam-quiet.
+if [ -e "$HOME/.config/deskdroid-steam-quiet" ]; then exec "$@"; fi
+logs="$HOME/.local/share/Steam/logs"
+id="${SteamAppId:-${SteamGameId:-game}}"
+out="$logs/deskdroid-game-$id.txt"
+mkdir -p "$logs"
+# The last launches only.
+if [ -f "$out" ] && [ "$(wc -c <"$out" 2>/dev/null || echo 0)" -gt 1000000 ]; then
+  tail -c 300000 "$out" >"$out.new" 2>/dev/null && mv -f "$out.new" "$out"
+fi
+export PROTON_LOG="${PROTON_LOG:-1}" PROTON_LOG_DIR="${PROTON_LOG_DIR:-$logs}"
+# What Wine notes in Proton's log. Proton's own choice (exceptions, DLL loads)
+# says nothing about a game that waits: Garry's Mod loaded unicode.dll, the
+# step before it makes its window, and the log ended there with no error.
+# So also: windows (win), the X11 driver (x11drv, event, xim) and OpenGL
+# contexts (wgl), with Direct3D's warnings; without +unwind, which filled the
+# log with stack walks. WINEDEBUG in a game's launch options or in
+# ~/.config/deskdroid-steam-env wins.
+[ -n "${WINEDEBUG+set}" ] || export WINEDEBUG="+timestamp,+pid,+tid,+seh,+threadname,+debugstr,+loaddll,+win,+x11drv,+event,+xim,+wgl,warn+d3d,warn+d3d9"
+# Proton's gamepad helper for launcher windows (xalia.exe, a .NET program on
+# Wine's Mono): under FEX it was busy for the whole of the game's start, and
+# it asks every other window what it holds. PROTON_USE_XALIA=1 brings it back.
+export PROTON_USE_XALIA="${PROTON_USE_XALIA:-0}"
+# A Linux game (not Proton's: Wine has its own use for the signals): how it
+# ends. Garry's Mod's Linux version ran half a minute, then "pure virtual
+# method called" and nothing about where. DeskDroid's /tmp library (fex/xtmp.c)
+# notes the callers at abort, _exit and a fatal signal, as library+offset, in
+# deskdroid-tmp-steam.log; the last of those notes are copied below the
+# game's output when it ends.
+case " $* " in
+  *"/proton "*) ;;
+  *) export DESKDROID_GAME_STACKS=1 ;;
+esac
+{
+  echo "=== $(date) $me[$$]: $*"
+  echo "GALLIUM_DRIVER=${GALLIUM_DRIVER:-} VTEST_SOCKET_NAME=${VTEST_SOCKET_NAME:-} PROTON_USE_WINED3D=${PROTON_USE_WINED3D:-} DISPLAY=${DISPLAY:-}"
+  echo "WINEDEBUG=$WINEDEBUG PROTON_USE_XALIA=$PROTON_USE_XALIA XMODIFIERS=${XMODIFIERS:-} SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-} LD_PRELOAD=${LD_PRELOAD:-}"
+  # Which OpenGL an x86 program gets here, once per launch (the "run" verb
+  # comes first and is short).
+  case " $* " in *" waitforexitandrun "*)
+    if command -v glxinfo >/dev/null 2>&1; then
+      timeout 30 glxinfo -B 2>&1 | grep -v 'LD_PRELOAD cannot' | head -n 30
+    else
+      echo "no glxinfo in the x86 system"
+    fi ;;
+  esac
+} >>"$out" 2>&1
+plog="$PROTON_LOG_DIR/steam-$id.log"
+
+# This launch's processes, in $mine (with $top, the process they are all
+# under, and this script and what is above it in $above): everything Steam's reaper holds (Wine's
+# processes and a game's helpers leave their parents), else what this script
+# started.
+launch_pids() {
+  # Steam's reaper above this script, else this script.
+  top=$$ r=$$ topname="" above=" "
+  for up in 1 2 3 4 5 6 7 8; do
+    read -r st <"/proc/$r/stat" 2>/dev/null || break
+    above="$above$r "
+    nm=${st#*\(}; nm=${nm%\)*}
+    [ "$nm" = reaper ] && { top=$r topname=$nm; break; }
+    set -- ${st##*\) }
+    r=$2
+    [ "${r:-0}" -gt 1 ] 2>/dev/null || break
+  done
+  mine=" $top "
+  for pass in 1 2 3 4 5 6; do
+    for p in /proc/[0-9]*; do
+      case "$mine" in *" ${p#/proc/} "*) continue ;; esac
+      read -r st <"$p/stat" 2>/dev/null || continue
+      set -- ${st##*\) }
+      case "$mine" in *" $2 "*) mine="$mine${p#/proc/} " ;; esac
+    done
+  done
+}
+
+# Where a game with no window is. There is no debugger for a program under
+# FEX on a phone, so, from /proc: every process of this launch (all that
+# Steam's reaper holds: Wine's processes leave their parents), and for each
+# thread its state, its ticks of processor time (going up between two looks:
+# busy; the same: waiting) and the system call it is in, as the kernel's
+# (ARM) number and first arguments. Then the X server's windows, to tell a
+# game that never made its window from one whose window isn't shown.
+# Shell builtins for the walk (a program per process is slow under FEX).
+where() {
+  at=$1
+  echo "--- ${at}s in: this launch's processes (state, ticks user+system, threads); per thread: state, ticks, system call"
+  echo "    (ARM numbers: 98 futex, 73 ppoll, 72 pselect6, 22 epoll_pwait, 63 read, 64 write, 212 recvmsg, 207 recvfrom, 211 sendmsg, 115 clock_nanosleep, 101 nanosleep, 260 wait4, 95 waitid; \"running\" or -1: not in one)"
+  launch_pids
+  own=""
+  read -r own <"/proc/$$/comm" 2>/dev/null || :
+  echo "    all under process $top${topname:+ ($topname)}"
+  np=0
+  for pid in $mine; do
+    [ "$pid" = "$$" ] && continue
+    read -r st <"/proc/$pid/stat" 2>/dev/null || continue
+    nm=${st#*\(}; nm=${nm%\)*}
+    # Not the shells and tools between Steam and the game.
+    case "$nm" in sh|dash|bash|sleep|tail|timeout|reaper|steam-launch-wr*) continue ;; esac
+    set -- ${st##*\) }
+    # Nor this script's own helper that is doing the looking.
+    [ "$2" = "$$" ] && [ "$nm" = "$own" ] && continue
+    np=$((np + 1))
+    [ "$np" -le 40 ] || { echo "  (more processes not shown)"; break; }
+    echo "  process $pid ($nm) parent $2: state $1, ticks ${12}+${13}, ${18} threads"
+    nt=0
+    for k in "/proc/$pid/task"/*; do
+      read -r ts <"$k/stat" 2>/dev/null || continue
+      nt=$((nt + 1))
+      [ "$nt" -le 64 ] || { echo "    (more threads not shown)"; break; }
+      tn=${ts#*\(}; tn=${tn%\)*}
+      set -- ${ts##*\) }
+      sc="not readable"
+      read -r sc <"$k/syscall" 2>/dev/null || :
+      # The number and the first three arguments are enough.
+      set -- "$1" "${12}" "${13}" $sc
+      echo "    thread ${k##*/} ($tn): $1, ticks $2+$3, call: ${4:-?} ${5:-} ${6:-} ${7:-}"
+    done
+    # What its file numbers are (a thread waiting in read or ppoll on one:
+    # a pipe to Wine's server, or the socket to the X server), for the
+    # game's own programs.
+    case "$nm" in
+      *.exe|*.ex|*.e|wineserver|hl2*|gmod*)
+        echo "    files: $(ls -l "/proc/$pid/fd" 2>&1 | sed -n 's/^.* \([0-9][0-9]*\) -> /\1=/p' | head -n 80 | tr '\n' ' ')" ;;
+    esac
+  done
+  [ "$np" -gt 0 ] || echo "  none found under process $top"
+  if command -v xwininfo >/dev/null 2>&1; then
+    echo "--- ${at}s in: the X server's windows (those with a name)"
+    timeout 20 xwininfo -root -tree 2>&1 | grep -v 'LD_PRELOAD cannot\|has no name' | head -n 80
+  fi
+}
+
+# Proton's log as proton-<id>.txt every half minute while the game runs,
+# not only at its end: Steam logs taken while a game shows "Running" with no
+# window then hold what Wine was doing. And where the game is (above), half a
+# minute in and a few times after.
+(
+  t=0
+  while sleep 30; do
+    t=$((t + 30))
+    case "$t" in 30|60|120|300|600) where "$t" >>"$out" 2>&1 ;; esac
+    [ -f "$plog" ] && tail -c 4000000 "$plog" >"$logs/proton-$id.txt" 2>/dev/null
+  done
+) &
+copier=$!
+"$@" >>"$out" 2>&1
+status=$?
+kill "$copier" 2>/dev/null
+echo "=== exit status $status" >>"$out"
+# A game that ended on a signal can leave helpers behind: Garry's Mod's Linux
+# version aborted and its two browser processes stayed, so Steam kept showing
+# the game as running and wouldn't update it (a change of beta waited). They
+# are ended here; a game that ends by itself keeps what it started.
+if [ "$status" -ge 128 ]; then
+  sleep 2
+  launch_pids
+  for pid in $mine; do
+    case "$above" in *" $pid "*) continue ;; esac
+    read -r st <"/proc/$pid/stat" 2>/dev/null || continue
+    nm=${st#*\(}; nm=${nm%\)*}
+    set -- ${st##*\) }
+    # Not what is above this script (Steam's wrappers, the shells between).
+    case "$nm" in sh|dash|bash|reaper|steam-launch-wr*|_v2-entry-point|sleep|gameoverlayui) continue ;; esac
+    [ "$1" = Z ] && continue
+    echo "left behind: process $pid ($nm), ended now" >>"$out"
+    kill "$pid" 2>/dev/null
+  done
+fi
+if [ -n "${DESKDROID_GAME_STACKS:-}" ] && [ "$status" -ne 0 ] && [ -f "${DESKDROID_TMP:-/nonexistent}/deskdroid-tmp-steam.log" ]; then
+  {
+    echo "--- how its programs ended (deskdroid-tmp-steam.log, the last notes)"
+    grep -E ': (start [0-9]+-bit game program|abort\(\)|_exit\(|_Exit\(|quick_exit\(|exit_group\(|signal [0-9]+ |registers:|stack, )' "$DESKDROID_TMP/deskdroid-tmp-steam.log" 2>/dev/null | tail -n 40
+  } >>"$out" 2>&1
+fi
+[ -f "$plog" ] && tail -c 4000000 "$plog" >"$logs/proton-$id.txt" 2>/dev/null
+exit $status

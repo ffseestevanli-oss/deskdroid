@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
+import io.deskdroid.app.ui.FlavorScreen
 import io.deskdroid.app.ui.HomeScreen
 import io.deskdroid.app.ui.KeepRunningScreen
 import io.deskdroid.app.ui.Navigator
@@ -17,6 +18,7 @@ class MainActivity : Activity(), Navigator {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.attach(this)
+        Flavor.load(this)
         window.statusBarColor = Party.BG
         window.navigationBarColor = Party.BG
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
@@ -29,8 +31,10 @@ class MainActivity : Activity(), Navigator {
 
     // The Debian desktop (proot) is out of the app for now: its install screens and
     // lock aren't reachable. Its code stays until it's deleted for good.
+    // A new install starts with "Choose your flavor" (Party or Sober), then the setup.
     private fun firstScreen(): Screen =
-        if (!Prefs.setupDone(this)) KeepRunningScreen(this, this) else HomeScreen(this, this)
+        if (!Prefs.setupDone(this) && !Flavor.chosen(this)) FlavorScreen(this, this)
+        else if (!Prefs.setupDone(this)) KeepRunningScreen(this, this) else HomeScreen(this, this)
 
     override fun onResume() {
         super.onResume()

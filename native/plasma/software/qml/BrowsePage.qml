@@ -9,6 +9,7 @@ import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import "."
+import "Versions.js" as Versions
 
 PartyPage {
     id: page
@@ -96,7 +97,7 @@ PartyPage {
     function isInstalled(a) { return a.installed !== null && a.installed !== undefined }
     function sectionOf(a) { return a.section || "deskdroid" }
     function inTab(id) { return backend.apps.filter(a => sectionOf(a) === id) }
-    function updatesIn(list) { return list.filter(a => isInstalled(a) && !a.local && a.installed !== a.version).length }
+    function updatesIn(list) { return list.filter(a => isInstalled(a) && !a.local && Versions.isUpdate(a.installed, a.version)).length }
 
     readonly property var names: {
         const m = {}
