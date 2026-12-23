@@ -2,6 +2,8 @@
 
 **KDE Plasma, ported to Android natively.** KWin and plasmashell are built with the Android NDK: no root, no proot, no Linux image. It's a pocket computer: your home launcher on the phone, and a desktop computer when you plug in a monitor, a keyboard and a mouse. It runs KDE apps natively, Flathub apps, and x86-64 Linux software through Box64 and FEX.
 
+**DeskDroid is for everyone who's ever wanted a real computer in their pocket, without leaning on emulation to get there.** The desktop and its KDE apps are native Android code on your phone's own GPU, and ARM64 Linux apps from Flathub run natively too. Box64 and FEX are there for the x86 programs that need them, not as the foundation.
+
 **[Download the latest APK](https://github.com/ffseestevanli-oss/deskdroid/releases/latest)** · Website: **https://ffseestevanli-oss.github.io/deskdroid/** · License: GPL-3.0 · Status: **Beta**
 
 <!-- Demo video link goes here once it's recorded. -->
@@ -16,7 +18,7 @@
 
 DeskDroid runs Plasma as Android code. KWin, plasmashell and the KDE apps are built with the Android NDK and draw with the phone's own GPU driver. There is no proot, no Linux image for the desktop itself, and no GPU forwarding. Under it sits **ddmask**, DeskDroid's loader, which lets ordinary Linux (glibc) programs and Flatpaks run inside an Android app, and hands x86-64 programs to Box64 or FEX.
 
-You can use it like Samsung DeX, as a desktop for your Android apps, or like an actual Linux computer running actual desktop software. Both live on the same desktop.
+It's an actual Linux computer running actual desktop software. Your Android apps are listed in the same menu and open on the phone's own screen, so with a monitor connected the desktop stays on the monitor and Android stays on the phone.
 
 ## How it differs
 
@@ -25,7 +27,7 @@ You can use it like Samsung DeX, as a desktop for your Android apps, or like an 
 | A Linux distro in an app | Termux with proot-distro, Andronix, UserLAnd | A full Linux system image under proot or chroot; the desktop is a guest, shown through an X11 or VNC viewer |
 | Android's desktop mode | Samsung DeX, Android desktop windowing | Android apps in windows; no Linux desktop apps on their own |
 | Replace Android | postmarketOS with Plasma Mobile | A different operating system, flashed onto the phone |
-| **DeskDroid** | | **Plasma itself is Android code** (NDK, Android's libc, the phone's own GPU driver). Linux programs are the guests, through ddmask, Box64 and FEX. Android apps sit in the same menu, and it can be your home launcher. |
+| **DeskDroid** | | **Plasma itself is Android code** (NDK, Android's libc, the phone's own GPU driver). Linux programs are the guests, through ddmask, Box64 and FEX. Android apps are listed in the same menu and open on the phone's screen, and it can be your home launcher. |
 
 DeskDroid is an ordinary app: no unlocked bootloader, no root and no system changes.
 
@@ -45,7 +47,7 @@ Light enough to be a daily home launcher. With the screen off, the compositor dr
 - Keyboard and mouse work like on a PC. On the phone screen you get direct touch or touchpad mode, a three-finger tap, edge swipes, and the phone's keyboard (swipe typing and suggestions included) whenever a text field has focus.
 
 **Android integration**
-- **Launcher mode:** DeskDroid can be your home app. Your Android apps are in Kickoff and in a phone app drawer with a Private Space section.
+- **Launcher mode:** DeskDroid can be your home app. Your Android apps are in Kickoff and in a phone app drawer with a Private Space section; they open on the phone's own screen, not in desktop windows.
 - Files open in Android apps through Open With, Android widgets can sit on the desktop, and Restart or Power Off opens Android's power menu.
 
 **Installing software**
@@ -84,7 +86,7 @@ Builds are numbered and install over each other, keeping your files and settings
 
 ## Fork it, contribute
 
-DeskDroid started with one person wanting a real computer that fits in a pocket. If you want one too, fork it and make it yours: forks are welcome, whether you send changes back or not. Help is especially wanted with:
+DeskDroid started with one person wanting a real computer that fits in a pocket, without a stack of emulators underneath. If you've ever wanted one too, fork it and make it yours: forks are welcome, whether you send changes back or not. Help is especially wanted with:
 
 - **Device testing**, especially Snapdragon (Adreno) and Mali phones. A Save log zip from a phone that misbehaves helps a lot.
 - **GPU paths:** KWin on more drivers, and Vulkan for x86 programs.
