@@ -1,0 +1,196 @@
+From 0051ff344ade312e0191d0d0e0f2cdcc5fc861fa Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 15:29:59 +0000
+Subject: [PATCH 2/2] MPRIS: the song's title, artist, album and cover, as
+ Sasha sends them
+
+The phone's media notification, Plasma and Bluetooth showed the player's
+name: Metadata had only what Qt's backend read, often nothing. Winamp's own
+TagLib tags now fill it (title, artist, album, album artist, genre, track
+and disc), then a stream's title, then the file name, with mpris:artUrl from
+the folder's cover or the one in the tags (saved to the cache). Metadata is
+sent again whenever it changes: new song, duration, tags.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XNwWZL7NDEPgZgBj3VswMz
+---
+ src/mpris2_adaptors.h | 30 ++++++++++++++---
+ src/winamp_window.h   | 76 +++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 101 insertions(+), 5 deletions(-)
+
+diff --git a/src/mpris2_adaptors.h b/src/mpris2_adaptors.h
+index 8c01e045..3af0593b 100644
+--- a/src/mpris2_adaptors.h
++++ b/src/mpris2_adaptors.h
+@@ -74,6 +74,19 @@ public:
+     std::function<qint64()> trackLength, trackPosition;
+     std::function<void(qint64)> seekTrack;
+     std::function<void()> playTrack, stopTrack;
++    // Winamp's own tags (TagLib), the file name and the cover: they win over
++    // what Qt's backend read, which is often nothing.
++    std::function<QVariantMap()> trackInfo;
++
++    // Sends Metadata again when it changed: the phone's media notification,
++    // Plasma and Bluetooth show only what was last sent.
++    void refreshMetadata() {
++        if (!m_player) return;
++        const QVariantMap now = metadata();
++        if (now == m_sentMetadata) return;
++        m_sentMetadata = now;
++        emitPropertyChanged("Metadata", now);
++    }
+ 
+     // Gapless playback swaps the QMediaPlayer that is actually playing.
+     // Follow that object so status, metadata, and volume stay on the live one.
+@@ -89,11 +102,12 @@ public:
+         connect(m_player, &QMediaPlayer::playbackStateChanged, this, [this]() {
+             emitPropertyChanged("PlaybackStatus", playbackStatus());
+         });
+-        connect(m_player, &QMediaPlayer::metaDataChanged, this, [this]() {
+-            emitPropertyChanged("Metadata", metadata());
+-        });
++        connect(m_player, &QMediaPlayer::metaDataChanged, this, [this]() { refreshMetadata(); });
++        connect(m_player, &QMediaPlayer::durationChanged, this, [this]() { refreshMetadata(); });
++        connect(m_player, &QMediaPlayer::sourceChanged, this, [this]() { refreshMetadata(); });
+         emitPropertyChanged("PlaybackStatus", playbackStatus());
+-        emitPropertyChanged("Metadata", metadata());
++        m_sentMetadata = metadata();
++        emitPropertyChanged("Metadata", m_sentMetadata);
+         emitPropertyChanged("Volume", volume());
+     }
+ 
+@@ -136,7 +150,12 @@ public:
+         if (!album.isEmpty()) map["xesam:album"] = album;
+ 
+         if (source.isValid()) map["xesam:url"] = source.toString();
+-        
++
++        if (trackInfo) {
++            const QVariantMap ours = trackInfo();
++            for (auto it = ours.constBegin(); it != ours.constEnd(); ++it)
++                map.insert(it.key(), it.value());
++        }
+         return map;
+     }
+ 
+@@ -194,6 +213,7 @@ private:
+ 
+     QMediaPlayer *m_player;
+     QAudioOutput *m_audioOutput;
++    QVariantMap m_sentMetadata;
+ };
+ #endif
+ 
+diff --git a/src/winamp_window.h b/src/winamp_window.h
+index 3f0f294e..ec084d43 100644
+--- a/src/winamp_window.h
++++ b/src/winamp_window.h
+@@ -55,6 +55,8 @@
+ #include "milkdrop.h"
+ #include "media_library.h"
+ #include "tag_metadata.h"
++#include <QStandardPaths>
++#include "cover_art.h"
+ 
+ #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+ #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+@@ -154,6 +156,7 @@ public:
+         mprisPlayer->seekTrack = [this](qint64 ms) { seekTrackMs(ms); };
+         mprisPlayer->playTrack = [this] { playOrResume(false); };
+         mprisPlayer->stopTrack = [this] { stopPlayback(); };
++        mprisPlayer->trackInfo = [this] { return mprisTrackInfo(); };
+         QDBusConnection dbus = QDBusConnection::sessionBus();
+         dbus.registerObject("/org/mpris/MediaPlayer2", this);
+         dbus.registerService("org.mpris.MediaPlayer2.winamp");
+@@ -3880,6 +3883,9 @@ private:
+     bool usingNextPlayer;  // Track which player is active
+ #if defined(QT_DBUS_LIB) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+     Mpris2PlayerAdaptor *mprisPlayer = nullptr;
++    QString mprisFile;      // the file mprisFacts and mprisArt are for
++    MediaFacts mprisFacts;
++    QString mprisArt;
+ #endif
+     
+     // Real EQ DSP processing (ported from Windows eq10dsp.cpp / In.cpp)
+@@ -4487,8 +4493,78 @@ private:
+         const QString song = player && player->playbackState() != QMediaPlayer::StoppedState
+             ? tuiDisplayTitle().simplified() : QString();
+         setWindowTitle(song.isEmpty() ? name : song + " - " + name);
++#if defined(QT_DBUS_LIB) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
++        if (mprisPlayer) mprisPlayer->refreshMetadata();
++#endif
+     }
+ 
++#if defined(QT_DBUS_LIB) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
++    // The song as MPRIS shows it (the phone's media notification, Plasma,
++    // Bluetooth): tags read with TagLib, a stream's title, or the file name,
++    // and the cover from the tags or the folder.
++    QVariantMap mprisTrackInfo() {
++        QVariantMap m;
++        if (currentFile.isEmpty()) return m;
++        const QUrl url(currentFile);
++        const bool remote = !url.scheme().isEmpty() && !url.isLocalFile() && url.scheme().size() > 1;
++        const QString path = url.isLocalFile() ? url.toLocalFile() : currentFile;
++        if (!remote && path != mprisFile) {
++            mprisFile = path;
++            mprisFacts = TagMetadata::readFacts(path);
++            mprisArt = mprisCoverUrl(path);
++        }
++        QString title, artist;
++        if (!remote && mprisFacts.tags.valid) {
++            title = mprisFacts.tags.title.trimmed();
++            artist = mprisFacts.tags.artist.trimmed();
++        }
++        if (title.isEmpty() && !metaTitle.isEmpty()) {     // "Artist - Title", or a stream's title
++            const int dash = metaTitle.indexOf(QStringLiteral(" - "));
++            if (dash > 0 && artist.isEmpty()) {
++                artist = metaTitle.left(dash).trimmed();
++                title = metaTitle.mid(dash + 3).trimmed();
++            } else {
++                title = metaTitle;
++            }
++        }
++        if (title.isEmpty()) title = remote ? currentFile : QFileInfo(path).completeBaseName();
++        m.insert(QStringLiteral("xesam:title"), title);
++        if (!artist.isEmpty()) m.insert(QStringLiteral("xesam:artist"), QStringList{artist});
++        if (!remote) {
++            const MediaTags &t = mprisFacts.tags;
++            if (!t.album.trimmed().isEmpty()) m.insert(QStringLiteral("xesam:album"), t.album.trimmed());
++            if (!mprisFacts.albumArtist.trimmed().isEmpty())
++                m.insert(QStringLiteral("xesam:albumArtist"), QStringList{mprisFacts.albumArtist.trimmed()});
++            if (!t.genre.trimmed().isEmpty()) m.insert(QStringLiteral("xesam:genre"), QStringList{t.genre.trimmed()});
++            if (t.track > 0) m.insert(QStringLiteral("xesam:trackNumber"), t.track);
++            if (mprisFacts.disc > 0) m.insert(QStringLiteral("xesam:discNumber"), mprisFacts.disc);
++            if (!mprisArt.isEmpty()) m.insert(QStringLiteral("mpris:artUrl"), mprisArt);
++        }
++        return m;
++    }
++
++    // A cover next to the file, else the one in its tags, saved once to the
++    // cache (one file, replaced for each song).
++    QString mprisCoverUrl(const QString &path) {
++        const QString folder = CoverArt::folderPicture(path);
++        const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
++        const QString cached = cacheDir + QStringLiteral("/mpris-cover");
++        if (!folder.isEmpty()) return QUrl::fromLocalFile(folder).toString();
++        const QByteArray picture = CoverArt::embeddedPicture(path);
++        if (picture.isEmpty()) return QString();
++        const bool png = picture.startsWith("\x89PNG");
++        QDir().mkpath(cacheDir);
++        // A new name for each song: players that cache by URL show the new cover.
++        const QString file = cached + QLatin1Char('-') +
++            QString::number(qHash(path), 16) + (png ? QStringLiteral(".png") : QStringLiteral(".jpg"));
++        for (const QString &old : QDir(cacheDir).entryList({QStringLiteral("mpris-cover-*")}, QDir::Files))
++            QFile::remove(cacheDir + QLatin1Char('/') + old);
++        QFile out(file);
++        if (!out.open(QIODevice::WriteOnly) || out.write(picture) != picture.size()) return QString();
++        return QUrl::fromLocalFile(file).toString();
++    }
++#endif
++
+     void updateTrayTooltip() {
+         titleTimer.start();
+         if (!trayIcon) return;
+-- 
+2.43.0
+

@@ -4,8 +4,8 @@
 # adpk.sh packs.
 #   native/winamp/build.sh <winamp source> <out dir>
 # <winamp source>: lord3nd3r/winamp-linux with Steven's steventechno branch
-# checked out (README.md). 0001-power-saving.patch is applied to a copy
-# unless the source already has it.
+# checked out (README.md). The patches here (0*.patch) are applied to a
+# copy, each unless the source already has it.
 # Needs clang, lld, cmake, ninja, qemu-aarch64 with binfmt_misc (Qt's moc,
 # rcc and uic from the SDK run as aarch64 programs), and org.kde.Sdk//6.11
 # for aarch64 in $FLATPAK_USER_DIR (default ~/.cache/deskdroid/flathub-adpk,
@@ -36,10 +36,12 @@ b0253f7f4a2ad920a667c4c04b1040da371f7d53abfe1dc94ad696214056124f https://deb.deb
 DEBS
 rm -rf "$DEP"; for d in "$DEB"/*.deb; do dpkg-deb -x "$d" "$DEP"; done
 
-# The source, with the power-saving patch.
+# The source, with DeskDroid's patches (each one only if it isn't in yet).
 SRC="$W/src"; rm -rf "$SRC"; mkdir -p "$SRC"
 (cd "$SRC_IN" && git archive HEAD) | tar -x -C "$SRC"
-grep -q kDspSinkBufferMs "$SRC/src/winamp_window.h" || patch -d "$SRC" -p1 -s < "$HERE/0001-power-saving.patch"
+for p in "$HERE"/0*.patch; do
+  patch -d "$SRC" -p1 -s -R --dry-run -f < "$p" >/dev/null 2>&1 || patch -d "$SRC" -p1 -s < "$p"
+done
 
 # A sysroot: the SDK as /usr, projectM as /dep/usr.
 SR="$W/sysroot"; mkdir -p "$SR"

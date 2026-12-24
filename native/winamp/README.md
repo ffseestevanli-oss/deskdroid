@@ -33,13 +33,24 @@ with `tools/flathub-adpk` (store id `winamp`, Flatpak id
   MP3 with the EQ on): playing minimized 1222 → 522 ticks, playing visible
   2080 → 1388, idle visible 579 → 141, idle minimized 22 → 0.
 
+- **Song info for Android** (`0002-mpris-metadata.patch`, as Sasha's MPRIS
+  patch): MPRIS Metadata had only what Qt's backend read, often nothing, so
+  the phone's media notification showed the player's name. It now carries
+  Winamp's own TagLib tags (title, artist, album, album artist, genre, track,
+  disc), a stream's title or the file name, and `mpris:artUrl` (the folder's
+  cover, or the one in the tags saved to the app's cache), sent again
+  whenever it changes.
+
+A DeskDroid-only change to an edition build adds `.1`, `.2`... to its
+version (1.5.2-14.1), so Steven's next build (1.5.2-15) is still newer.
+
 ## Build
 
     git clone https://github.com/lord3nd3r/winamp-linux && cd winamp-linux
     git fetch <steventechno.bundle> steventechno:steventechno && git checkout steventechno
     native/winamp/build.sh <winamp-linux> <out>
-    DDAPP_BIN=... WINAMP_VERSION=1.5.2-14 native/winamp/adpk.sh <out> winamp-1.5.2-14.adpk
-    tools/store-publish.py winamp-1.5.2-14.adpk
+    DDAPP_BIN=... WINAMP_VERSION=1.5.2-14.1 native/winamp/adpk.sh <out> winamp-1.5.2-14.1.adpk
+    tools/store-publish.py winamp-1.5.2-14.1.adpk
 
 The version is Winamp's (`project(... VERSION)`) then the edition's build
 number (`kEditionBuild` in `src/constants.h`), so each new edition build is

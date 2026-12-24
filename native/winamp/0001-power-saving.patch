@@ -1,8 +1,8 @@
 From 507f3866d085380d464585f52021250008cdff81 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 14:27:34 +0000
-Subject: [PATCH] Power saving for phones: timers and sample copies stop when
- nothing shows them
+Subject: [PATCH 1/2] Power saving for phones: timers and sample copies stop
+ when nothing shows them
 
 The display timer runs at 20 fps only while it shows playback. Hidden or
 minimized (on Wayland: not exposed, which is also how DeskDroid's sleeping
