@@ -8,13 +8,18 @@ with `tools/flathub-adpk` (store id `winamp`, Flatpak id
 
 ## What differs from the desktop build
 
-- **No AVS.** The Advanced Visualization Studio engine is 32-bit x86 code
-  and isn't built for arm64, so the Visualizer tab shows the spectrum.
-  Milkdrop (projectM 3.1.12, Debian trixie's arm64 build, 4,193 presets) is
+- **AVS** (from build 16, 64-bit): Steven's `packaging/avs/build.sh`,
+  cross-compiled with aarch64-linux-gnu-g++ (vis_avs builds only with GCC),
+  and its engine linked as a normal glibc program instead of a static one, so
+  it runs through DeskDroid's glibc loader like the player. Checked under
+  qemu with build 1167's glibc and the KDE runtime: it loads a preset and
+  draws. Milkdrop (projectM 3.1.12, Debian trixie's arm64 build, 4,193 presets) is
   there.
 - **No CDs, DVDs or Blu-rays** (`-DENABLE_DISC=OFF`).
-- **Power saving** (`0001-power-saving.patch`, for the Winamp project too;
-  `-DWINAMP_PHONE_POWER=ON` adds the phone-only parts):
+- **Power saving**: in Winamp itself since build 15. Builds 12 to 14 used
+  DeskDroid's own patch (in this folder's history, `0001-power-saving.patch`;
+  `-DWINAMP_PHONE_POWER=ON` added the phone-only parts), which is not applied
+  any more:
   - the main window's 20 fps display timer runs only while it shows
     playback; hidden or minimized (on Wayland: not exposed, which is also
     how every window looks while the phone sleeps) only the CUE-end and
@@ -49,8 +54,8 @@ version (1.5.2-14.1), so Steven's next build (1.5.2-15) is still newer.
     git clone https://github.com/lord3nd3r/winamp-linux && cd winamp-linux
     git fetch <steventechno.bundle> steventechno:steventechno && git checkout steventechno
     native/winamp/build.sh <winamp-linux> <out>
-    DDAPP_BIN=... WINAMP_VERSION=1.5.2-14.1 native/winamp/adpk.sh <out> winamp-1.5.2-14.1.adpk
-    tools/store-publish.py winamp-1.5.2-14.1.adpk
+    DDAPP_BIN=... WINAMP_VERSION=1.5.2-17 native/winamp/adpk.sh <out> winamp-1.5.2-17.adpk
+    tools/store-publish.py winamp-1.5.2-17.adpk
 
 The version is Winamp's (`project(... VERSION)`) then the edition's build
 number (`kEditionBuild` in `src/constants.h`), so each new edition build is

@@ -6,7 +6,7 @@
 # <winamp source>: lord3nd3r/winamp-linux with Steven's steventechno branch
 # checked out (README.md). The patches here (0*.patch) are applied to a
 # copy, each unless the source already has it.
-# Needs clang, lld, cmake, ninja, qemu-aarch64 with binfmt_misc (Qt's moc,
+# Needs clang, lld, aarch64-linux-gnu-g++ (AVS), cmake, ninja, qemu-aarch64 with binfmt_misc (Qt's moc,
 # rcc and uic from the SDK run as aarch64 programs), and org.kde.Sdk//6.11
 # for aarch64 in $FLATPAK_USER_DIR (default ~/.cache/deskdroid/flathub-adpk,
 # as for tools/flathub-adpk).
@@ -66,10 +66,27 @@ TC
 export PKG_CONFIG_SYSROOT_DIR="$SR"
 export PKG_CONFIG_LIBDIR="$SR/usr/lib/aarch64-linux-gnu/pkgconfig:$SR/usr/share/pkgconfig:$PCD"
 export QEMU_LD_PREFIX="$SR"
-# AVS is 32-bit x86 and isn't built: the Visualizer tab shows the spectrum.
 cmake -S "$SRC" -B "$W/build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$W/aarch64.cmake" \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/app -DENABLE_DISC=OFF -DWINAMP_PHONE_POWER=ON
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/app -DENABLE_DISC=OFF
 cmake --build "$W/build" --target winamp
+# AVS (64-bit since build 16): Steven's packaging/avs/build.sh, cross-compiled.
+# Its engine is linked as a normal glibc program, not a static one: on the
+# phone ddflatpak maps /app and /usr only for programs that go through glibc.
+if [ -e "$SRC/packaging/avs/build.sh" ] && grep -q aarch64 "$SRC/packaging/avs/build.sh"; then
+  # vis_avs builds only with GCC: the distribution's aarch64 cross compiler
+  # (aarch64-linux-gnu-g++), whose glibc and libstdc++ are older than the runtime's.
+  for t in gcc g++; do
+    cat > "$W/aarch64-$t" <<CC
+#!/bin/sh
+for a in "\$@"; do [ "\$a" = -static ] || set -- "\$@" "\$a"; shift; done
+exec aarch64-linux-gnu-$t "\$@"
+CC
+    chmod +x "$W/aarch64-$t"
+  done
+  rm -rf "$W/build/avs" "$W/build/_deps/vis_avs/build"
+  CC="$W/aarch64-gcc" CXX="$W/aarch64-g++" bash "$SRC/packaging/avs/build.sh" "$W/build" \
+    -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64
+fi
 rm -rf "$W/inst"; DESTDIR="$W/inst" cmake --install "$W/build" >/dev/null
 
 A="$OUT/app"; ID=org.deskdroid.WinampSE
