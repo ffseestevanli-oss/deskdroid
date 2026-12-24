@@ -38,8 +38,8 @@ with `tools/flathub-adpk` (store id `winamp`, Flatpak id
     git clone https://github.com/lord3nd3r/winamp-linux && cd winamp-linux
     git fetch <steventechno.bundle> steventechno:steventechno && git checkout steventechno
     native/winamp/build.sh <winamp-linux> <out>
-    DDAPP_BIN=... WINAMP_VERSION=1.5.2-12 native/winamp/adpk.sh <out> winamp-1.5.2-12.adpk
-    tools/store-publish.py winamp-1.5.2-12.adpk
+    DDAPP_BIN=... WINAMP_VERSION=1.5.2-14 native/winamp/adpk.sh <out> winamp-1.5.2-14.adpk
+    tools/store-publish.py winamp-1.5.2-14.adpk
 
 The version is Winamp's (`project(... VERSION)`) then the edition's build
 number (`kEditionBuild` in `src/constants.h`), so each new edition build is
