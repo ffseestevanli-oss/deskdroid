@@ -54,8 +54,8 @@ version (1.5.2-14.1), so Steven's next build (1.5.2-15) is still newer.
     git clone https://github.com/lord3nd3r/winamp-linux && cd winamp-linux
     git fetch <steventechno.bundle> steventechno:steventechno && git checkout steventechno
     native/winamp/build.sh <winamp-linux> <out>
-    DDAPP_BIN=... WINAMP_VERSION=1.5.2-17 native/winamp/adpk.sh <out> winamp-1.5.2-17.adpk
-    tools/store-publish.py winamp-1.5.2-17.adpk
+    DDAPP_BIN=... WINAMP_VERSION=1.5.2-22 native/winamp/adpk.sh <out> winamp-1.5.2-22.adpk
+    tools/store-publish.py winamp-1.5.2-22.adpk
 
 The version is Winamp's (`project(... VERSION)`) then the edition's build
 number (`kEditionBuild` in `src/constants.h`), so each new edition build is
