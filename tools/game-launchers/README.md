@@ -20,6 +20,31 @@ FEX it is; nothing here depends on which emulator runs the x86 side.
 The engine is in the runtime, so a fix there reaches every game without
 rebuilding the game packages.
 
+## Games
+
+| Game | Package | How it runs | State |
+|---|---|---|---|
+| The Sims 3 | `game-sims3` | Your Windows copy, through `runtime-wine` (Wine, DXVK, FEX-Emu) | In Agora (1.1) |
+| Garry's Mod | `game-gmod` | Your Steam copy's 64-bit Linux build, through Steam on FEX-Emu (its own launcher, not in `games/`) | Built (1.0) |
+| The Sims (Plumbob Engine) | `game-plumbob` | [Plumbob Engine](https://github.com/testinglol/plumbob-engine) (GPL-3.0), a free new engine for The Sims 1 (C#/.NET 9 and SDL3), built for aarch64 so nothing is emulated, playing your own copy's `GameData` and `UIGraphics` | Listed; build and game-file support to come |
+
+### Plumbob Engine (planned)
+
+Plumbob Engine reads the files of a Sims 1 install (Complete or Legacy
+Collection) and never changes them; no game files ship with it. Its releases
+are for macOS arm64, Windows x64 and Linux x64 only, so DeskDroid needs its
+own `dotnet publish -r linux-arm64 --self-contained` build with an aarch64
+SDL3 (the engine's `tools/package_linux.sh` is the x64 recipe to start from).
+It is not a Wine game, so it gets its own package like `game-gmod`, not a
+`games/` folder (build.sh would try to pack one as a Wine game). Still to do:
+
+- the build: an aarch64 package on the KDE or freedesktop runtime, with its
+  SDL_GPU on the phone's Vulkan driver (Venus) or OpenGL;
+- game-file support: finding the person's `GameData`/`UIGraphics` folder
+  (the engine's `--game <dir>` or `SIMS_GAME_DIR`), a folder picker, and its
+  save folder (`$XDG_DATA_HOME/PlumbobEngine`) in the app's home;
+- an original icon, never the game's own plumbob artwork.
+
 ## What a start does
 
 1. `game-run.sh` (Android's shell): FEX and the x86 system installed? If not,
