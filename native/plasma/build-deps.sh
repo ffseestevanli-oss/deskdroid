@@ -828,6 +828,9 @@ build_kwin() {
   python3 "$HERE/kwin-nativedesk/xwayland-android.py" "$s"
   # Plasma 6.8: a render device for Android's EGL, which has no DRM node.
   python3 "$HERE/kwin-nativedesk/render-device-android.py" "$s"
+  # Blur behind apps that are see-through but don't ask for it (Etherium's
+  # glass tab strip).
+  python3 "$HERE/kwin-nativedesk/blur-behind-apps.py" "$s"
   # Android is Linux underneath: /proc/self/exe, the same scheduler and so on.
   grep -rl --include=CMakeLists.txt 'CMAKE_SYSTEM_NAME MATCHES "Linux"' "$s" | xargs sed -i 's/CMAKE_SYSTEM_NAME MATCHES "Linux"/CMAKE_SYSTEM_NAME MATCHES "Linux|Android"/'
   # The "kill this frozen window" helper is X11 only, and the wrapper that

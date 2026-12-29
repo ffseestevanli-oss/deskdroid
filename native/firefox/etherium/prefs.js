@@ -234,3 +234,6 @@ pref("layout.css.prefers-color-scheme.content-override", 0);
 // drawing its tabs and buttons in it. Customize Toolbar › Title Bar turns
 // tabs in the title bar back on.
 pref("browser.tabs.inTitlebar", 0);
+// The window can be see-through, so the tab strip can carry on the title
+// bar's frosted glass (chrome/userChrome.css; KWin blurs behind it).
+pref("widget.transparent-windows", true);

@@ -138,4 +138,27 @@
     border-top: 3px solid transparent;
     border-image: var(--dd-rainbow) 1;
   }
+
+  /* Glass: the tab strip carries on the title bar's frosted glass (DD Party
+     Glass: #990045 at 30% over KWin's blur, #2A1030 at 24% when the window
+     isn't focused), as tabs sat on Windows 7's Aero glass. The window is
+     see-through (prefs.js: widget.transparent-windows) and KWin blurs what
+     shows through it; the address bar, bookmarks and pages stay solid. */
+  :root, body, #navigator-toolbox, #titlebar {
+    background: transparent !important;
+  }
+  #TabsToolbar {
+    background-color: rgba(153, 0, 69, 0.30) !important;
+  }
+  :root:-moz-window-inactive #TabsToolbar {
+    background-color: rgba(42, 16, 48, 0.24) !important;
+  }
+  #nav-bar, #PersonalToolbar, #sidebar-main, #sidebar-box {
+    background-color: var(--dd-surface) !important;
+  }
+  #navigator-toolbox { border-bottom-color: var(--dd-border) !important; }
+  .tabbrowser-tab:not([selected]):hover .tab-background {
+    background-color: rgba(255, 255, 255, 0.08) !important;
+  }
+  .tabbrowser-tab:not([selected]) .tab-label { color: var(--dd-text) !important; text-shadow: 0 0 6px rgba(0, 0, 0, 0.8); }
 }
