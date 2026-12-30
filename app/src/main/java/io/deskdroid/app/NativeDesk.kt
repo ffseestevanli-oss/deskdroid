@@ -620,6 +620,8 @@ object NativeDesk {
                     }
                     return
                 }
+                // The system tray's Wi-Fi, Bluetooth and Volume items (TrayControls.kt).
+                if (TrayControls.handle(c, path)) return
                 // The system tray's Battery and Network items: the phone's own settings.
                 if (path.startsWith("deskdroid:settings:")) {
                     Handler(Looper.getMainLooper()).post { openPhoneSettings(c, path.removePrefix("deskdroid:settings:")) }
@@ -699,15 +701,22 @@ object NativeDesk {
     }
 
     /** A page of Android's Settings (battery, network), on the phone's screen when the desktop is on a monitor. */
-    private fun openPhoneSettings(c: android.content.Context, page: String) {
+    fun openPhoneSettings(c: android.content.Context, page: String) {
         val action = when (page) {
+            "wifi-panel" -> android.provider.Settings.Panel.ACTION_WIFI
+            "volume-panel" -> android.provider.Settings.Panel.ACTION_VOLUME
+            "sound" -> android.provider.Settings.ACTION_SOUND_SETTINGS
+            "bluetooth" -> android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+            "bluetooth-pair" -> "android.settings.BLUETOOTH_PAIRING_SETTINGS"
+            "location" -> android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
             "battery" -> android.content.Intent.ACTION_POWER_USAGE_SUMMARY
             "network" -> if (android.os.Build.VERSION.SDK_INT >= 29) android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY
                          else android.provider.Settings.ACTION_WIRELESS_SETTINGS
             "wifi" -> android.provider.Settings.ACTION_WIFI_SETTINGS
             else -> android.provider.Settings.ACTION_SETTINGS
         }
-        for (a in listOf(action, android.provider.Settings.ACTION_SETTINGS)) {
+        val fallback = if (page == "bluetooth-pair") android.provider.Settings.ACTION_BLUETOOTH_SETTINGS else android.provider.Settings.ACTION_SETTINGS
+        for (a in listOf(action, fallback).distinct()) {
             val intent = android.content.Intent(a).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 if (onMonitor) c.startActivity(intent, phoneScreenOptions()) else (activity?.get() ?: c).startActivity(intent)
@@ -841,7 +850,7 @@ object NativeDesk {
         SleepMode.stop()
         if (running) nativeStop()
         running = false
-        PhoneStatus.stop()
+        PhoneStatus.stop(c)
         SharedClipboard.stop()
         DesktopMedia.stop()
         c.stopService(android.content.Intent(c, NativeDeskService::class.java))

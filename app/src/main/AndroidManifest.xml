@@ -5,6 +5,22 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- glibc programs (ddmask): DNS servers for their resolv.conf. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!--
+      The system tray's Wi-Fi item (TrayControls.kt): nearby networks (Android
+      ties Wi-Fi scans and the network's name to location) and joining one.
+      Bluetooth item: paired devices, which are connected, turning it on.
+      Both are asked for from the tray item, the first time it needs them.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
 
     <!-- Messages, SMS mode (no Google): the phone's own SMS through the Telephony APIs.
          Granted when the user makes DeskDroid the default SMS app, or asks for them alone. -->

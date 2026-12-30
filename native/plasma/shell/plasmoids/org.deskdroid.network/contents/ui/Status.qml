@@ -22,6 +22,13 @@ QtObject {
         x.open("GET", file);
         x.send();
     }
+    // Read again shortly after the item asked for a change (DeskDroid writes
+    // status.json right after it), not at the next 2 s tick.
+    function soon() { soonTimer.restart(); }
+    property Timer soonTimer: Timer {
+        interval: 700
+        onTriggered: status.read()
+    }
     property Timer timer: Timer {
         interval: 2000
         running: true

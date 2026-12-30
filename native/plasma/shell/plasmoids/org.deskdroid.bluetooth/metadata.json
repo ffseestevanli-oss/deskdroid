@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Category": "System Information",
+        "Description": "The phone's Bluetooth: on or off, and its paired and connected devices",
+        "EnabledByDefault": true,
+        "FormFactors": [
+            "desktop"
+        ],
+        "Icon": "network-bluetooth",
+        "Id": "org.deskdroid.bluetooth",
+        "License": "GPL-2.0+",
+        "Name": "Bluetooth"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-NotificationAreaCategory": "Hardware"
+}

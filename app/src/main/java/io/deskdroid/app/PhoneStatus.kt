@@ -28,6 +28,7 @@ object PhoneStatus {
 
     @Synchronized fun start(c: Context) {
         if (thread != null) return
+        TrayControls.start(c)
         val t = HandlerThread("phone-status").also { it.start() }
         val h = Handler(t.looper)
         thread = t; handler = h
@@ -60,7 +61,8 @@ object PhoneStatus {
         h.removeCallbacks(r); h.post(r)
     }
 
-    @Synchronized fun stop() {
+    @Synchronized fun stop(c: Context? = null) {
+        c?.let { TrayControls.stop(it) }
         thread?.quitSafely()
         thread = null; handler = null; tick = null
     }
@@ -92,6 +94,9 @@ object PhoneStatus {
             .put("cpu", cpu)
             .put("cores", cores)
             .put("network", net)
+            .put("wifi", part { TrayControls.wifi(c) })
+            .put("bluetooth", part { TrayControls.bluetooth(c) })
+            .put("volume", part { TrayControls.volume(c) })
             .put("profile", PowerProfile.effective)
             .put("profileChosen", Prefs.powerProfile(c))
             .put("profileBySaver", PowerProfile.forcedBySaver)
@@ -100,6 +105,11 @@ object PhoneStatus {
         val tmp = File(c.filesDir, "status.json.new")
         tmp.writeText(json.toString())
         tmp.renameTo(out)
+    }
+
+    /** One tray item's part of status.json; a failure leaves it out, not the whole file. */
+    private inline fun part(f: () -> org.json.JSONObject): Any = try { f() } catch (e: Exception) {
+        AppLog.i("Native desktop: status: $e"); org.json.JSONObject.NULL
     }
 
     /**

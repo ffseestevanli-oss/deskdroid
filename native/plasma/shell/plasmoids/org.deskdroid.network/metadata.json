@@ -2,7 +2,7 @@
     "KPackageStructure": "Plasma/Applet",
     "KPlugin": {
         "Category": "System Information",
-        "Description": "The phone's network connection: Wi-Fi, mobile data or none",
+        "Description": "The phone's network connection: Wi-Fi (nearby networks, join one), mobile data or none",
         "EnabledByDefault": true,
         "FormFactors": [
             "desktop"
